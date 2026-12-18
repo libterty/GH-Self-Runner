@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.retry
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# 明文的機密不進版控。唯一進版控的機密是 CI runner 的 PAT，用 ansible-vault 加密成 inventories/<環境>/ci-runner.vault。
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# inventory 實際的值（使用者名稱、CA 路徑、主機位址）不進版控，只 commit 範例檔
+inventories/*/hosts.yml
+inventories/*/host_vars/*.yml
+!inventories/*/host_vars/*.example.yml
+
+# bundle.yml 打包出來的 airgap 檔案（只擋根目錄的 bundle/，不擋 roles/bundle 這個 role）
+/bundle/
+
+# 本機暫存：交接文件（handoff skill）、實驗輸出
+tmp/
+
+# Node（rulesync 用 npx 跑）
+node_modules/
+
+# 作業系統與編輯器
+.DS_Store
+.idea/
+
+# Claude Code 的 subagent 用 worktree 隔離時，worktree 建在這裡；沒排除的話 rulesync-check 會把它當成多出來的檔案
+.claude/worktrees/
+
+# 本機的計畫與調查紀錄，不進版控（要長期留的結論寫進 spec、ADR 或 runbook）
+/docs/plans/
+/docs/reports/
