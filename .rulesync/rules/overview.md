@@ -104,6 +104,7 @@ globs: ["**/*"]
 | 共用池的部署、日常檢查、調並行數、升版、換 token、回退、移除、常見故障 | `docs/runbook/runbook-ci-runner.md` |
 | 把一個 repo 加進共用池或拿掉 | `docs/runbook/runbook-ci-runner-add-repo.md` |
 | 共用池的架構圖解 | `docs/guide/guide-ci-runner-architecture.md` |
+| 被服務的 repo 要放的 workflow 範本（探測、隔離的自我檢查） | `examples/consumer-workflows/` |
 | 調查與量測報告、工作計畫 | 本機的 `docs/reports/`、`docs/plans/`，不進版控；要長期留的結論寫進 spec、ADR 或 runbook |
 | 協作慣例（溝通、執行、授權邊界） | `.rulesync/rules/working-agreements.md`（產生 `.claude/rules/working-agreements.md`） |
 | 這份文件的來源 | `.rulesync/rules/overview.md`，改完跑 `make rulesync` |
