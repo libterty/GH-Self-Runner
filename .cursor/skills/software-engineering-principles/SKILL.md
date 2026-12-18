@@ -1,10 +1,10 @@
 ---
 name: software-engineering-principles
-description: 要做設計取捨時使用：加不加抽象層、介面、設定項、相容層或新依賴，要不要重寫或拆掉既有程式，備援或手動路徑怎麼接， 正確性、安全、效能、簡單互相衝突時誰優先；review 時判斷有沒有過度設計、相容層該拆還是該留，也用這份。 另外定義各工程 skill 共用的證據等級（Fact／Hypothesis）與抽象門檻。 照既有結構加一段邏輯、修一個 bug、改文字這類不牽涉上述決定的實作不用載入。 已經有具體症狀、要查該用哪個 pattern 時用 design-pattern-selection；效能看 performance-engineering， 安全看 security-hints，格式、lint、型別、測試門檻看 code-quality-standards。
+description: 要做設計取捨時使用：加不加抽象層、介面、設定項、相容層或新依賴，要不要重寫或拆掉既有程式，備援或手動路徑怎麼接， 正確性、安全、效能、簡單互相衝突時誰優先；review 時判斷有沒有過度設計、相容層該拆還是該留，也用這份。 另外定義各工程 skill 共用的證據等級（Fact／Hypothesis）與抽象門檻。 照既有結構加一段邏輯、修一個 bug、改文字這類不牽涉上述決定的實作不用載入。 效能看 performance-engineering， 安全看 security-hints，格式、lint、型別、測試門檻看 code-quality-standards。
 ---
 # 軟體工程取捨準則
 
-這份是其他工程 skill 的底層：`design-pattern-selection`、`performance-engineering`、`security-hints` 都照這裡的優先順序、證據等級與抽象門檻。專案自己的慣例跟這裡衝突時，先看慣例有沒有寫下理由（ADR、spec）；有就照慣例，沒有就提出來問。
+這份是其他工程 skill 的底層：`performance-engineering`、`security-hints` 都照這裡的優先順序、證據等級與抽象門檻。專案自己的慣例跟這裡衝突時，先看慣例有沒有寫下理由（ADR、spec）；有就照慣例，沒有就提出來問。
 
 一般實作時直接照這些原則寫，不用每次附一段原則說明。偏離原則、或有值得記下的取捨時，才寫出理由。
 
@@ -33,7 +33,7 @@ description: 要做設計取捨時使用：加不加抽象層、介面、設定�
 
 feature flag 的依據另外看變更類型：新功能、功能調整要不要包開關，照 `development-workflow`〈什麼要包功能開關、什麼部署就生效〉的變更分類，那張表就是加開關的依據。其他情況（例如替風險高的修正加一個回退用的開關）才需要另外的 Fact。
 
-抽象門檻（`design-pattern-selection` 也照這個）：
+抽象門檻：
 
 - **介面（Protocol）**：至少兩個真的會用到的實作才定。測試替身算一個，前提是測試真的需要換掉它（它會打網路、碰資料庫、或結果不可重現）。只有一個實作、測試也不需要換時，直接依賴具體類別。
 - **擴充點**（註冊表、plugin 載入、用設定檔選實作）：等同類實作到第三個，或「加新實作時不能改呼叫端」成為真實需求，才建。兩個實作直接在組裝的地方選就夠了。
@@ -45,7 +45,7 @@ feature flag 的依據另外看變更類型：新功能、功能調整要不要�
 ### 相容層：真實需求要守，過時的要拆
 
 - 舊設計已經沒人需要、這次需求也允許改時，拆掉舊路徑、deprecated API、失效的 fallback，並完成遷移。不再疊一層 wrapper 或暫時的 adapter。
-- 真實的相容性需求一定要守：公開 API 的呼叫端、資料庫 migration、還在用舊版的用戶端、滾動部署期間新舊版本同時在線、通訊協定的向後相容。新舊要並存時用 Expand-Contract（見 `design-pattern-selection`）。
+- 真實的相容性需求一定要守：公開 API 的呼叫端、資料庫 migration、還在用舊版的用戶端、滾動部署期間新舊版本同時在線、通訊協定的向後相容。新舊要並存時用 Expand-Contract：先加上新的、讓新舊同時能用，把呼叫端全部遷到新的，確認沒人用舊的之後才拆掉舊的。
 - 「應該沒人在用了」是 Hypothesis。確認之前當成有相容性需求，並提出來問。確認的依據是 API 契約、文件、存取紀錄或部署流程。
 
 ### 模組責任要清楚

@@ -2,19 +2,16 @@
 name: code-quality-standards
 description: >-
   寫或審 Python 程式碼與測試時套用：型別註記與 `Any`、錯誤處理、註解與 docstring、import 時不可以有的副作用、 依賴怎麼宣告在
-  `pyproject.toml`、某個測試該不該寫、mock 到哪一層、測試替身怎麼模擬錯誤、需要真資料庫的測試放哪裡、
-  ruff／mypy／coverage 門檻怎麼用、`make check` 或 CI 紅燈怎麼查。
-  使用者說「這個測試要不要寫」「清掉沒用的測試」「coverage 不夠」「本機綠 CI 紅」「mypy 報錯」「品質關卡」 「加一個依賴」「一 import
-  就去連資料庫」時一定要用。 不適用於 log 寫法（logging-standards）、檔名與目錄（file-naming-conventions）、
-  FastAPI 的 import 路徑、組裝與分層（python-fastapi-development）、資料庫與
-  migration（database-design-management）、 要不要引入某個 design
-  pattern（design-pattern-selection）。
+  `pyproject.toml`、某個測試該不該寫、mock 到哪一層、測試替身怎麼模擬錯誤、需要真資料庫的測試放哪裡、 ruff 怎麼用、要不要加
+  coverage 門檻、`make check` 或 CI 紅燈怎麼查。 使用者說「這個測試要不要寫」「清掉沒用的測試」「coverage 不夠」「本機綠
+  CI 紅」「品質關卡」 「加一個依賴」「一 import 就去連資料庫」時一定要用。 不適用於 log
+  寫法、檔名與目錄（file-naming-conventions）。
 ---
 # 程式碼品質與測試
 
 這份管型別、錯誤處理、註解，以及「這個測試該不該寫」。
 
-實際生效的規則值（行寬、啟用哪些 ruff 規則、mypy 多嚴格、coverage 門檻）一律直接讀 `pyproject.toml` 的 `[tool.ruff]`、`[tool.mypy]`、`[tool.pytest.ini_options]`、`[tool.coverage.*]`。不要在文件或 skill 裡抄一份設定：複本會漂移，讀的人以為自己知道規則，等 CI 紅了才發現不是。
+實際生效的規則值（行寬、啟用哪些 ruff 規則、pytest 的選項）一律直接讀 `pyproject.toml` 的 `[tool.ruff]`、`[tool.pytest.ini_options]`。目前沒有 mypy 與 coverage 的設定，所以沒有型別檢查，也沒有 coverage 門檻；之後要加，設定一樣只寫在 `pyproject.toml`。不要在文件或 skill 裡抄一份設定：複本會漂移，讀的人以為自己知道規則，等 CI 紅了才發現不是。
 
 ## 品質關卡
 
@@ -23,34 +20,33 @@ description: >-
 | 指令 | 做什麼 |
 |---|---|
 | `make format` | ruff 自動修正格式與能自動修的 lint |
-| `make test` | 跑 pytest，**不量 coverage** |
+| `make test` | 跑 pytest，不量 coverage |
 | `make check` | 合併前的完整關卡，跑哪些項目見 `Makefile` 的 `check` target |
 
-每一項實際跑什麼看 `Makefile`，CI 跑哪些步驟看 `.github/workflows/ci.yml`。推之前跑 `make check`。
+每一項實際跑什麼看 `Makefile`。推之前跑 `make check`。
 
 下面幾種做法會讓本機綠、CI 紅：
 
 - **只格式化自己改的檔。** format-check 檢查的是 `Makefile` 裡列的整批目錄，不只你改的檔。看到 `would be reformatted` 列出你以為不是你的檔案，先用 `git log --oneline origin/main..HEAD -- <檔案>` 查它是不是這條分支帶進來的，不要當成既有問題略過。
-- **只跑 `make test`。** coverage 門檻只在帶 `--cov` 時檢查，`make test` 全綠不代表 `make test-cov` 會過。
+- **只跑 `make test`。** `make check` 另外還有 lint、shell 與文件的檢查，`make test` 全綠不代表 `make check` 會過。
 - **把檢查接 pipe 再接 `&&`。** 結束碼會變成 pipe 最後那個指令的，檢查失敗照樣往下走，見協作慣例〈執行指令〉（`.rulesync/rules/working-agreements.md`）。`Makefile` 已經設了 `pipefail`，這條管的是在 shell 直接打的指令。
 
 **CI 紅在沒改到的測試、本機卻是綠的**：先比對 CI log 裡裝到的套件版本與 `uv.lock`。CI 沒照 lock 檔裝（例如用 `uv pip install -e .` 而不是 `uv sync --locked`）時，`pyproject.toml` 只寫下限，CI 裝到的是 PyPI 當下的最新版，上游一出新版，所有 PR 會一起紅。重現時另建一個 venv 裝 CI 那一版，不要動專案的 `.venv`。如果是測試寫死了舊版套件的行為（常見於 fake／mock 類套件），改測試，不要急著釘版本。
 
 ## Coverage 門檻
 
-| 項目 | 做法 |
-|---|---|
-| 門檻在哪 | `pyproject.toml` 的 `[tool.coverage.report] fail_under`，範本已經填了預設值 |
-| 量什麼 | 看 `[tool.coverage.run] branch`。branch coverage 與 statement coverage 的數字不能互相比，改了 `branch` 要重新推導門檻 |
-| 怎麼啟用 | `--cov` 旗標，也就是 `make test-cov`（`make check` 含這一項） |
-| 為什麼不放進 `addopts` | 放進去之後單跑一個測試檔也會用全套門檻評斷，跟被測的東西無關就失敗 |
-| 排除自動產生的程式碼 | 設在 `[tool.coverage.run]` 的 `omit` |
+**目前沒有 coverage 門檻。** `pyproject.toml` 沒有 `[tool.coverage.*]` 設定，依賴裡也沒有 pytest-cov，`make test` 與 `make check` 都不量 coverage。測試要不要寫照下面〈測試：該不該寫〉一條條判斷，不靠覆蓋率的數字把關。
 
-- 新專案從第一支程式碼就照門檻寫測試。
-- 接手既有、測試不足的程式時，第一次把門檻改成實測值，不用期望值。比現實高的門檻第一天就讓所有 PR 紅，接著就會被人刪掉。
+之後要加門檻時照這幾條：
+
+- 門檻寫在 `pyproject.toml` 的 `[tool.coverage.report] fail_under`，自動產生的程式碼用 `[tool.coverage.run]` 的 `omit` 排除。
+- 帶 `--cov` 的跑法另開一個 make target，再決定要不要放進 `make check`。不要放進 pytest 的 `addopts`：放進去之後單跑一個測試檔也會用全套門檻評斷，跟被測的東西無關就失敗。
+- 先決定量 branch 還是 statement（`[tool.coverage.run] branch`）。兩種數字不能互相比，換了就要重新推導門檻。
+- 第一次的門檻用實測值，不用期望值。比現實高的門檻第一天就讓所有 PR 紅，接著就會被人刪掉。
 - **之後只能往上調。** 往上調的方法是去測沒被測到的程式碼，不是移動那條線。為了讓測試過而調低門檻，就算調完仍高於某個歷史值，也違反這條。
 - 剩下沒覆蓋的部分如果都是沒有呼叫端的程式碼，那就是天花板。要不要再往上，是「這段程式碼留不留」的決定，不是寫測試的問題。
-- 新增可部署的程式碼（新的服務、新的 worker 進入點）時，同一個變更就附上測試。
+
+新增可部署的程式碼（新的服務、新的 worker 進入點）時，同一個變更就附上測試。
 
 ## 型別註記
 
@@ -108,7 +104,7 @@ commit 前自查：`grep -rn ": Any" src/ | grep -v "dict\[str, Any\]"`。
 - 只 catch 你預期而且會處理的例外型別。不用裸 `except:`，也不寫 `except Exception: pass`。
 - 轉換例外時用 `raise NewError(...) from e`，保留原本的 traceback。
 - 自訂例外類別只在有人會依型別分流處理時才加。不要為了讓結構看起來完整，先蓋一層「丟出再翻譯」的機制，門檻見 software-engineering-principles〈只做目前需求要的（YAGNI）〉。
-- 回給 client 的錯誤不帶 stack trace、SQL、內部路徑，細節留在內部 log（見 security-hints）。log 的寫法照 logging-standards。
+- 回給 client 的錯誤不帶 stack trace、SQL、內部路徑，細節留在內部 log（見 security-hints）。
 
 ```python
 # 路由層：把領域例外對應成 HTTP 狀態碼
@@ -150,7 +146,7 @@ module 層（import 時就會執行的程式碼）不可以：
 - 設定 logger
 - 啟動執行緒或背景工作
 
-這些全部放進明確的初始化函式，由進入點呼叫：CLI 與 worker 的 `main()`、Web 服務的 app factory、serverless handler 的第一行（用旗標確保只做一次）。Web API 專案的組裝寫法另外照 python-fastapi-development。
+這些全部放進明確的初始化函式，由進入點呼叫：CLI 與 worker 的 `main()`、Web 服務的 app factory、serverless handler 的第一行（用旗標確保只做一次）。
 
 import 時的副作用把「載入程式碼」跟「啟動程式」綁在一起：測試一 import 就去連資料庫；設定在 import 那一刻就凍結，測試改環境變數已經來不及；import 的先後順序變成沒寫出來的依賴。
 
@@ -159,7 +155,7 @@ import 時的副作用把「載入程式碼」跟「啟動程式」綁在一起�
 ## 依賴宣告
 
 - 唯一的宣告來源是 `pyproject.toml`。不新增 `requirements.txt` 或任何第二份清單。
-- 執行期需要的放 `[project] dependencies`；只有某個可部署單元執行期才需要的，放 `[project.optional-dependencies]` 對應的 extra；pytest、ruff、mypy 這類開發工具放 `[dependency-groups]` 的 `dev`。判準是執行期需不需要，不是測試會不會用到。
+- 執行期需要的放 `[project] dependencies`；只有某個可部署單元執行期才需要的，放 `[project.optional-dependencies]` 對應的 extra；pytest、ruff 這類開發工具放 `[dependency-groups]` 的 `dev`。判準是執行期需不需要，不是測試會不會用到。
 - 改完 `pyproject.toml` 跑 `uv lock`，`uv.lock` 一起 commit。CI 用 `uv sync --locked` 時，lock 檔沒同步會直接失敗；用 `--frozen` 時不檢查，會照舊的 lock 檔裝。
 
 ## 測試：該不該寫
@@ -282,7 +278,7 @@ def test_order_event_rejects_unknown_status() -> None:
 - 重複共用模組那邊已經有的測試
 - 測框架的預設行為
 
-刪完之後 coverage 掉到門檻以下，代表那段程式碼只有空洞測試在碰。補一條測它真正行為的測試，或確認它沒有呼叫端之後把程式碼刪掉。
+刪完之後某段程式碼變得沒有任何測試碰到，代表它原本只有空洞測試在碰。補一條測它真正行為的測試，或確認它沒有呼叫端之後把程式碼刪掉。
 
 ### 單元測試能證明到哪裡
 
@@ -291,7 +287,7 @@ def test_order_event_rejects_unknown_status() -> None:
 ## 收尾清單
 
 - [ ] 在 repo 根目錄跑 `make check` 全過，結束碼沒有被 pipe 吃掉
-- [ ] 新程式碼有測試，coverage 門檻沒有調低
+- [ ] 新程式碼有測試
 - [ ] 沒有新的 `Any`，或每一個都有註解說明
 - [ ] `# type: ignore` 都帶錯誤碼與原因
 - [ ] import 新模組沒有副作用

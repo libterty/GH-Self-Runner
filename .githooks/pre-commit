@@ -8,6 +8,21 @@ cd "$(git rev-parse --show-toplevel)"
 changed=$(git diff --cached --name-only)
 touches() { printf '%s\n' "$changed" | grep -qE "$1"; }
 
+# 看板重產完會整份 git add 進來。README 還有沒暫存的改動時，那些改動會被一起帶進 commit，
+# 使用者用 `git add -p` 只暫存一部分時就會被整檔帶進去。所以先全部檢查過，有一份不乾淨就
+# 停下來，任何看板都不重產、也不 git add。
+dirty=0
+require_clean() {
+    if ! git diff --quiet -- "$1"; then
+        echo "[錯誤] $1 還有沒暫存的改動。先 git add（或 stash）再 commit，hook 才能安全地重產看板。"
+        dirty=1
+    fi
+}
+if touches '^docs/PRD/'; then require_clean docs/PRD/README.md; fi
+if touches '^docs/(PRD|spec)/'; then require_clean docs/spec/README.md; fi
+if touches '^docs/adr/'; then require_clean docs/adr/README.md; fi
+[ "$dirty" = 0 ] || exit 1
+
 if touches '^docs/PRD/'; then
     prd_files=()
     while IFS= read -r f; do

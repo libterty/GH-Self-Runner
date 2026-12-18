@@ -4,8 +4,8 @@ description: >-
   安全工程準則，使用者沒要求 security review 也要套用。觸發：新增或修改 API、webhook、背景工作；認證、授權、多租戶隔離；
   資料庫與儲存的查詢；檔案上傳、URL 抓取、shell 指令、反序列化、HTML 輸出；token、密碼、secret、加密；
   金額、額度、庫存、核准這類業務邏輯；新增依賴、CI/CD、容器與雲端權限；LLM 輸出與 agent 工具。 純文字、註解、純樣式的修改只做快速確認。
-  不適用於：log 怎麼寫、欄位怎麼取（logging-standards，這份只管哪些東西不能進 log、哪些事件要稽核）；
-  要不要加某個依賴（software-engineering-principles）；prompt、工具說明與評測（llm-agent-development）。
+  不適用於：log 的格式與欄位（這份只管哪些東西不能進 log、哪些事件要稽核）；
+  要不要加某個依賴（software-engineering-principles）。
 ---
 # 安全工程準則
 
@@ -72,10 +72,10 @@ description: >-
 
 ### 錯誤、日誌與稽核
 
-- 認證、授權、輸入驗證這類安全控制自己失效時（授權服務不通、policy 載入失敗）一律拒絕（fail-closed）。只有放行的最壞後果是多耗資源時才可以 fail-open，選法與「放行要看得到」的規則見 `design-pattern-selection`〈落地時的形狀〉的 Fail-Open／Fail-Closed 一列。
+- 認證、授權、輸入驗證這類安全控制自己失效時（授權服務不通、policy 載入失敗）一律拒絕（fail-closed）。只有放行的最壞後果是多耗資源時才可以 fail-open（例如限流服務不通時先放行），而且放行要看得到：每次放行都記 log、計數並設告警，不能靜默放行。
 - 回給 client 的錯誤不帶 stack trace、SQL、檔案路徑、secret、內部 IP 或主機名稱、token 內容。內部 log 保留除錯需要的資訊，但一樣不記 secret 與密碼。
 - 要能稽核的事件：登入登出、認證失敗、權限變更、管理操作、secret 或金鑰操作、敏感資料匯出、破壞性操作、授權拒絕（可抽樣）、安全政策變更。稽核紀錄要答得出誰、做了什麼、對哪個資源、何時、從哪裡、結果、correlation ID。
-- log 不記密碼、私鑰、完整 token、session cookie、信用卡資料與不必要的個資。不可信輸入寫進 log 前要防 log injection（換行偽造、欄位污染），用結構化 log。log 的寫法照 `logging-standards`。
+- log 不記密碼、私鑰、完整 token、session cookie、信用卡資料與不必要的個資。不可信輸入寫進 log 前要防 log injection（換行偽造、欄位污染），用結構化 log。
 
 ### 供應鏈與 CI
 
@@ -86,7 +86,7 @@ description: >-
 
 - LLM 輸出永遠是不可信輸入。prompt 裡寫「不要做危險的事」不是授權控制。使用者訊息、上傳檔案、網頁、email、RAG 文件、工具輸出都可能夾帶指令，不能讓它們用自然語言蓋過系統的安全政策；資料與指令分開，高風險決策保留內容來源。
 - 每個工具有明確的能力邊界：給 `read_order(order_id)` 這種窄工具，不給 `execute(command)`。轉帳、改權限、破壞性刪除、正式環境部署、讀 secret、對外發訊息、不可逆操作，要由確定性的 policy 或伺服器端授權把關，必要時要人核准，不能只靠模型判斷。
-- 限制遞迴深度、重試、工具呼叫次數、花費、token、對外請求數與執行時間，避免無限迴圈與成本放大。agent 的其他開發規則見 `llm-agent-development`。
+- 限制遞迴深度、重試、工具呼叫次數、花費、token、對外請求數與執行時間，避免無限迴圈與成本放大。
 
 ## 驗證
 

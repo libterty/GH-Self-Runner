@@ -34,6 +34,9 @@ is_meta_file() {
 # ==============================================================================
 # spec、ADR、其他 PRD 都用檔名指向 PRD。改名或刪除不會報錯，只會讓那些連結變成死連結。
 # 唯一放行的搬法是「同名搬進 __ARCHIVED__/」（align-spec 的封存步驟），檔名沒變，主鍵就沒變。
+# 封存時內容常一起改（例如 status 改成已實作），改得多時 git 的改名偵測會把它當成
+# 「刪除 docs/PRD/<名>.md」加「新增 docs/PRD/__ARCHIVED__/<名>.md」兩筆，所以同一份變更裡
+# 這一對 D＋A 也算合法封存。
 # 仍然擋下：改名、封存時順手改名、刪除（含已封存的）、從 __ARCHIVED__/ 搬回來、搬出
 # PRD 目錄、從外面搬進來、搬進 __ARCHIVED__/ 底下更深的目錄。
 lock_filenames() {
@@ -44,15 +47,30 @@ lock_filenames() {
         changes=$(git diff --cached --name-status -M)
     fi
 
-    violations=$(printf '%s\n' "$changes" | awk '
-        $1 ~ /^R/ {
-            archived = $2
-            sub(/^docs\/PRD\//, "docs/PRD/__ARCHIVED__/", archived)
-            if ($2 ~ /^docs\/PRD\/[^\/]+\.md$/ && $3 == archived) next
+    # 兩輪：先記下所有新增的路徑，才能在 END 判斷每一筆刪除有沒有對應的同名封存。
+    violations=$(printf '%s\n' "$changes" | awk -F'\t' '
+        function archived_of(path,    a) {
+            a = path
+            sub(/^docs\/PRD\//, "docs/PRD/__ARCHIVED__/", a)
+            return a
         }
-        ($1 ~ /^R/ && $2 ~ /^docs\/PRD\/.*\.md$/ && $2 !~ /(_template|README|playbook)\.md$/) ||
-        ($1 ~ /^R/ && $3 ~ /^docs\/PRD\/.*\.md$/ && $3 !~ /(_template|README|playbook)\.md$/) ||
-        ($1 ~ /^D/ && $2 ~ /^docs\/PRD\/.*\.md$/ && $2 !~ /(_template|README|playbook)\.md$/)
+        function is_prd(path) {
+            return path ~ /^docs\/PRD\/.*\.md$/ && path !~ /(_template|README|playbook)\.md$/
+        }
+        function is_root_prd(path) { return path ~ /^docs\/PRD\/[^\/]+\.md$/ }
+        {
+            n++; st[n] = $1; src[n] = $2; dst[n] = $3; line[n] = $0
+            if ($1 ~ /^A/) added[$2] = 1
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                if (st[i] ~ /^R/ && is_root_prd(src[i]) && dst[i] == archived_of(src[i])) continue
+                if (st[i] ~ /^D/ && is_root_prd(src[i]) && (archived_of(src[i]) in added)) continue
+                if ((st[i] ~ /^R/ && (is_prd(src[i]) || is_prd(dst[i]))) ||
+                    (st[i] ~ /^D/ && is_prd(src[i])))
+                    print line[i]
+            }
+        }
     ')
 
     if [ -n "$violations" ]; then

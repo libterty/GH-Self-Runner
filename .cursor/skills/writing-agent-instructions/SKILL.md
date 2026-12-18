@@ -1,6 +1,6 @@
 ---
 name: writing-agent-instructions
-description: 寫或改給 coding agent 讀的指示：CLAUDE.md（.rulesync/rules/overview.md）、.rulesync/rules/ 的規則、 .rulesync/skills/ 的 skill，以及要不要把一條回饋寫成規則、該寫在哪一層。使用者說「把這條記進 CLAUDE.md」 「寫一個 skill」「這個 skill 要改」「規則太長了」時使用。給 LLM 產品用的 prompt 與工具說明見 llm-agent-development；給人讀的文件見 runbook、align-spec、report。
+description: 寫或改給 coding agent 讀的指示：CLAUDE.md（.rulesync/rules/overview.md）、.rulesync/rules/ 的規則、 .rulesync/skills/ 的 skill，以及要不要把一條回饋寫成規則、該寫在哪一層。使用者說「把這條記進 CLAUDE.md」 「寫一個 skill」「這個 skill 要改」「規則太長了」時使用。給人讀的文件見 runbook、align-spec、report。
 ---
 # 寫給 agent 的指示
 

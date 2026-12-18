@@ -4,7 +4,6 @@ description: >-
   管兩件互不相干的事。一是時戳格式：在 API 回應、匯出檔、報表、log 欄位裡寫時間，或用 Python 產生時間時套用，
   使用者說「時間格式」「時區差了幾小時」時用。二是 Mermaid 語法：在 Markdown 的 mermaid 區塊或 *.mmd 檔畫圖時套用， 避免在
   GitHub、IDE 預覽與 mermaid-cli 之間解析失敗，使用者說「畫流程圖」「畫架構圖」「Mermaid 渲染不出來」時用。
-  不適用於資料庫的時間欄位與按日統計（「按日統計對不上」用 database-design-management）、要貼進簡報的圖（用 slide-svg）。
 ---
 # 時戳與 Mermaid 圖的寫法
 
@@ -27,7 +26,7 @@ description: >-
 
 ### 按日期分組前先換時區
 
-在資料庫按日統計，或把日期跟時刻並列給人看時，先換成業務所在的時區再取日期，不要直接用 `created_at::date`。寫法與原因見 `database-design-management`〈時間〉。
+在資料庫按日統計，或把日期跟時刻並列給人看時，先換成業務所在的時區再取日期，不要直接用 `created_at::date`：它照連線的時區（通常是 UTC）切日，台灣早上 8 點前的資料會算到前一天。PostgreSQL 的 `timestamptz` 欄位寫成 `(created_at AT TIME ZONE 'Asia/Taipei')::date`。
 
 ## Mermaid
 

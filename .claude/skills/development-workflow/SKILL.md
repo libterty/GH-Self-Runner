@@ -4,7 +4,7 @@ description: >-
   從接到任務到開 PR 的開發流程與完成定義（DoD）：依變更類型走哪條路、需求不清楚時先問什麼、什麼改動要包功能開關、 提交前要過哪些關卡、大改動怎麼開
   subagent review、合併分支前要檢查什麼。開始實作一個功能、修 bug、重構，或準備 回報「做完了」之前使用。PRD 與 spec 的寫法見
   create-prd、prd-to-spec、align-spec；commit 與 PR 的格式見
-  conventional-commits、generate-pr-message；有人回報 LLM agent 回答有問題時用 fix-agent-bug。
+  conventional-commits、generate-pr-message。
 ---
 # 開發流程與完成定義
 
@@ -16,8 +16,6 @@ description: >-
 | bug fix | 先寫出會失敗的測試或最小重現，再修；spec 寫錯就順手改 |
 | refactor | 外部行為不變；先確認既有測試涵蓋要動的地方，不夠就先補測試再動 |
 | 只改文件 | 照該類文件的 skill，不需要 PRD |
-
-LLM agent 的行為問題（回答錯、流程不對）走 `fix-agent-bug`。
 
 ## 什麼要包功能開關、什麼部署就生效
 
@@ -55,11 +53,10 @@ LLM agent 的行為問題（回答錯、流程不對）走 `fix-agent-bug`。
 ## 完成定義：回報「做完了」之前
 
 1. **在 repo 根目錄跑過 `make check`**，每一項跑什麼以 `Makefile` 的 `check` target 為準。CI 不跑 pytest，只有本機這一步會跑到。新增的程式碼要有測試。
-2. **改到 LLM 的 prompt、工具說明或路由時**，跑相關的評測題，判讀方式見 `llm-agent-development`。只改確定性邏輯（純程式判斷）時，單元測試加突變測試就夠。
-3. **牽涉權限、SDK 行為、網路、冷啟動時**，在部署環境打一次真實請求，理由見 CLAUDE.md〈驗證信心的層級〉。部署前提是程式已經 merge，見協作慣例〈哪些動作要當次授權〉。
-4. **文件同步**：行為變了就改 spec；操作方式變了就改 runbook；新的詞彙進 `CONTEXT.md`。改了一個設計決定時，把每份受影響的文件逐句重讀，不要只 grep 舊關鍵字。
-5. **大改動開 subagent review**，做法見下一節。小修正自己核對就好。
-6. **回報照實說**：哪些驗證跑了、結果是什麼；哪些沒跑、為什麼。
+2. **牽涉權限、SDK 行為、網路、冷啟動時**，在部署環境打一次真實請求，理由見 CLAUDE.md〈驗證信心的層級〉。部署前提是程式已經 merge，見協作慣例〈哪些動作要當次授權〉。
+3. **文件同步**：行為變了就改 spec；操作方式變了就改 runbook；新的詞彙進 `CONTEXT.md`。改了一個設計決定時，把每份受影響的文件逐句重讀，不要只 grep 舊關鍵字。
+4. **大改動開 subagent review**，做法見下一節。小修正自己核對就好。
+5. **回報照實說**：哪些驗證跑了、結果是什麼；哪些沒跑、為什麼。
 
 ## 大改動的 review
 
@@ -84,8 +81,7 @@ LLM agent 的行為問題（回答錯、流程不對）走 `fix-agent-bug`。
 
 | 東西 | 會怎樣 | 怎麼查 |
 |---|---|---|
-| 資料庫 migration 的 revision id | 兩支各新增一支 migration，指向同一個 parent，或宣告同一個 id | 合併前對 `origin/main` 跑一次 head 檢查，見 `database-design-management` |
 | ADR 編號 | 兩支各新增同一個編號 | `ls docs/adr` 對一次最大編號 |
 | 索引表（`.rulesync/rules/overview.md` 的文件地圖、各 `README.md` 的一覽） | 一邊加的列在合併時被另一邊的版本蓋掉 | 合併後 `grep -c` 數一次列數，跟兩邊相加比 |
 
-長命分支要先合併 `main` 再開 PR，上面三項在合併之後再查一次。
+長命分支要先合併 `main` 再開 PR，上面兩項在合併之後再查一次。
