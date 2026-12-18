@@ -375,3 +375,15 @@ def test_a_dry_run_skips_the_digest_only_of_images_it_would_import() -> None:
 
     assert checked("docker.io/library/other:1") is True
     assert checked("docker.io/library/new:1") is False
+
+
+def test_the_import_names_the_image_platform() -> None:
+    """ctr 預設只匯入主機架構的映像；arm64 主機上的 amd64 單一平台 tarball 會被濾掉。"""
+    task = next(
+        t
+        for t in tasks_in(ROLES / "airgap_images" / "tasks" / "import.yml")
+        if str(t.get("name", "")).startswith("Import the image")
+    )
+    argv = task["ansible.builtin.command"]["argv"]
+    assert argv[argv.index("--platform") + 1] == "linux/{{ image_arch }}"
+    assert argv.index("--platform") < len(argv) - 1
