@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# 文件治理的 pre-commit hook。`make install` 會設定 core.hooksPath=.githooks 讓它生效；
+# CI 另外跑 `make docs-check`，沒裝 hook 的人推上去一樣會被擋。
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+changed=$(git diff --cached --name-only)
+touches() { printf '%s\n' "$changed" | grep -qE "$1"; }
+
+if touches '^docs/PRD/'; then
+    prd_files=()
+    while IFS= read -r f; do
+        [ -n "$f" ] && prd_files+=("$f")
+    done < <(git diff --cached --name-only --diff-filter=ACMR -- 'docs/PRD/*.md')
+    bash scripts/docs-governance-prd.sh ${prd_files[@]+"${prd_files[@]}"}
+    git add docs/PRD/README.md
+fi
+
+if touches '^docs/(PRD|spec)/'; then
+    # exit 3：有標籤被自動拔掉，要使用者確認後自己 git add，所以這次 commit 先停下來。
+    bash scripts/docs-governance-spec.sh || exit $?
+    git add docs/spec/README.md
+fi
+
+if touches '^docs/adr/'; then
+    bash scripts/docs-governance-adr.sh
+    git add docs/adr/README.md
+fi

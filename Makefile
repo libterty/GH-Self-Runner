@@ -8,32 +8,38 @@ SHELL := bash
 # rulesync 的版本要鎖住：不同版本產出的檔案不一樣，沒鎖時會在不同機器上互相改來改去。
 # 要升版就改這裡，重跑 `make rulesync`，把產出一起 commit。
 RULESYNC_VERSION := 16.21.0
+# CI 傳 PR 的 base（例如 origin/main），讓文件的檔名鎖比對整個 PR；本機留空。
+DOCS_BASE ?=
 
 .PHONY: help doctor install format format-check test hygiene-check shellcheck \
-	rulesync rulesync-check check
+	rulesync rulesync-check docs docs-check check
 
 help:
 	@echo "設定"
 	@echo "  make doctor          檢查需要的工具裝了沒，缺什麼就印出安裝指令（只檢查，不安裝）"
-	@echo "  make install         安裝依賴（uv sync）"
+	@echo "  make install         安裝依賴（uv sync），並啟用 .githooks/ 的 pre-commit"
 	@echo ""
 	@echo "日常"
 	@echo "  make format          ruff 自動修正與排版"
 	@echo "  make test            跑 pytest"
 	@echo "  make rulesync        從 .rulesync/ 重產 CLAUDE.md、.claude/、.cursor/"
+	@echo "  make docs            重產 PRD、spec、ADR 三個看板（會拔掉已實作 PRD 的施工標籤）"
 	@echo ""
 	@echo "提交前"
-	@echo "  make check           format-check test hygiene-check shellcheck rulesync-check"
+	@echo "  make check           format-check test hygiene-check shellcheck rulesync-check docs-check"
 	@echo "  make format-check    ruff lint 與排版檢查，不改檔"
 	@echo "  make hygiene-check   掃 git 追蹤的檔案有沒有金鑰與憑證"
 	@echo "  make shellcheck      檢查 scripts/ 與 .githooks/ 的 shell"
 	@echo "  make rulesync-check  重產 AI 設定並確認跟暫存區一致"
+	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查"
 
 doctor:
 	@bash scripts/doctor.sh
 
 install:
 	uv sync --locked
+	git config core.hooksPath .githooks
+	@echo "已啟用 .githooks/pre-commit（文件治理）。"
 
 format:
 	uv run --locked ruff check --fix .
@@ -67,4 +73,15 @@ rulesync-check:
 		exit 1; \
 	fi
 
-check: format-check test hygiene-check shellcheck rulesync-check
+# spec 腳本在拔掉已實作 PRD 的標籤時回 3（被改到的檔案要自己 git add），不算失敗，繼續重產 ADR 看板。
+docs:
+	bash scripts/docs-governance-prd.sh dashboard
+	rc=0; bash scripts/docs-governance-spec.sh || rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 3 ]
+	bash scripts/docs-governance-adr.sh dashboard
+
+docs-check:
+	bash scripts/docs-governance-prd.sh check $(DOCS_BASE)
+	bash scripts/docs-governance-spec.sh check
+	bash scripts/docs-governance-adr.sh check $(DOCS_BASE)
+
+check: format-check test hygiene-check shellcheck rulesync-check docs-check
