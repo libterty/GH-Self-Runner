@@ -1,12 +1,24 @@
-"""ansible.cfg、.ansible-lint 與 Makefile 裡 Ansible 工具的版本。"""
+"""ansible.cfg、.ansible-lint、site.yml 的 preflight 與 Makefile 裡 Ansible 工具的版本。"""
 
 from __future__ import annotations
 
 import configparser
 import fnmatch
+import posixpath
 import re
 
-from helpers import ROOT, load_yaml
+import pytest
+from helpers import (
+    ROOT,
+    flatten,
+    jinja_env,
+    load_yaml,
+    module_of,
+    play_tasks,
+    playbook_plays,
+)
+
+PREFLIGHT = ROOT / "roles" / "preflight" / "tasks" / "main.yml"
 
 
 def test_ansible_cfg_has_no_default_inventory():
@@ -52,3 +64,66 @@ def test_ansible_check_syntax_checks_every_example_inventory():
     assert "$(INVENTORIES_DIR)/*/hosts.example.yml" in recipe
     assert "--syntax-check" in recipe
     assert "ansible-lint --profile production" in recipe
+
+
+def test_site_preflight_asserts_inventory_before_any_change():
+    plays = playbook_plays(ROOT / "site.yml")
+    # preflight 一定是第一個 play；之後只能是 import_playbook（順序見 test_playbooks.py）
+    preflight, *rest = plays
+    assert all("ansible.builtin.import_playbook" in play for play in rest)
+    assert "tasks" not in preflight and "roles" not in preflight
+    assert preflight["gather_facts"] is False
+    tasks = list(flatten(preflight["pre_tasks"]))
+    assert {module_of(t) for t in tasks} == {"ansible.builtin.include_role"}
+    assert [t["ansible.builtin.include_role"] for t in tasks] == [
+        {"name": "preflight"},
+        {"name": "observability_fs", "tasks_from": "disk.yml", "apply": {"become": True}},
+    ], "inventory 的 assert 先，資料磁碟接在後面"
+    assert len(play_tasks(preflight)) == len(tasks)
+    # preflight role 裡只有 assert，不准做任何變更
+    role_tasks = list(flatten(load_yaml(PREFLIGHT)))
+    assert {module_of(t) for t in role_tasks} == {"ansible.builtin.assert"}
+
+
+def test_preflight_asserts_cover_the_environment_and_required_values():
+    tasks = list(flatten(load_yaml(PREFLIGHT)))
+    conditions = " ".join(" ".join(t["ansible.builtin.assert"]["that"]) for t in tasks)
+    for key in ("github_runner_environments", "target_arch", "lgtm_min_free_gb"):
+        assert key in conditions, key
+
+
+def _preflight_holds(**variables) -> bool:
+    env = jinja_env()
+    env.filters["basename"] = posixpath.basename
+    tasks = list(flatten(load_yaml(PREFLIGHT)))
+    return all(
+        env.from_string("{{ (" + condition + ") | bool }}").render(**variables) == "True"
+        for task in tasks
+        for condition in task["ansible.builtin.assert"]["that"]
+    )
+
+
+GOOD = {
+    "inventory_dir": "/repo/inventories/local",
+    "github_runner_environments": ["local"],
+    "target_arch": "amd64",
+    "lgtm_min_free_gb": 25,
+}
+
+
+@pytest.mark.parametrize(
+    ("override", "ok"),
+    [
+        ({}, True),
+        ({"target_arch": "arm64"}, True),
+        # -e 從指令列傳進來的是字串
+        ({"lgtm_min_free_gb": "0"}, True),
+        ({"lgtm_min_free_gb": 12.5}, True),
+        ({"inventory_dir": "/repo/inventories/other"}, False),
+        ({"target_arch": "x86_64"}, False),
+        ({"lgtm_min_free_gb": "-1"}, False),
+        ({"lgtm_min_free_gb": "lots"}, False),
+    ],
+)
+def test_preflight_stops_a_wrong_environment_or_value(override, ok):
+    assert _preflight_holds(**{**GOOD, **override}) is ok

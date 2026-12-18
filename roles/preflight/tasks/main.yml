@@ -1,0 +1,25 @@
+# site.yml 的 preflight：動主機之前檢查 inventory。只有 assert，不碰任何主機，也不需要 root。
+# 資料磁碟的剩餘空間由 site.yml 接著 include observability_fs 的 disk.yml 量，不在這個 role。
+
+# inventories/<環境>/ 的目錄名稱要在 github_runner_environments 裡。deploy_runner.yml 自己也擋，
+# 這裡先擋是為了讓 site.yml 在裝 k3s 之前就停，不會把 k3s 與觀測元件裝到錯的主機上
+- name: Check that this inventory is an environment GH-Self-Runner deploys to
+  ansible.builtin.assert:
+    that:
+      - inventory_dir | basename in github_runner_environments
+    fail_msg: >-
+      GH-Self-Runner 只部署在 {{ github_runner_environments | join('、') }}（group_vars/all/github_runner.yml
+      的 github_runner_environments），這次的 inventory 是 {{ inventory_dir | basename }}。
+    quiet: true
+
+- name: Check the values every host must set
+  ansible.builtin.assert:
+    that:
+      - target_arch in ['amd64', 'arm64']
+      # -e 從指令列傳進來的是字串，所以比對寫法而不是型別
+      - (lgtm_min_free_gb | string) is match('^[0-9]+([.][0-9]+)?$')
+    fail_msg: >-
+      inventory 的值不對：target_arch 要是 amd64 或 arm64（目前是 {{ target_arch }}），
+      lgtm_min_free_gb 要是不小於 0 的數字（目前是 {{ lgtm_min_free_gb }}）。
+      預設值在 group_vars/all/，覆寫寫在 inventories/<環境>/host_vars/<主機>.yml。
+    quiet: true
