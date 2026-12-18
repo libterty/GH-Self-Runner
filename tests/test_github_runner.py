@@ -168,10 +168,19 @@ def test_the_runner_nameservers_are_public_addresses() -> None:
 
 @pytest.mark.parametrize(
     "address",
-    ["127.0.0.53", "172.16.11.254", "10.43.0.10", "192.168.1.1", "169.254.1.1", "100.64.0.1", "x"],
+    [
+        "127.0.0.53",
+        "172.16.0.53",
+        "192.0.2.53",
+        "10.43.0.10",
+        "192.168.1.1",
+        "169.254.1.1",
+        "100.64.0.1",
+        "x",
+    ],
 )
 def test_the_nameserver_check_rejects_private_and_local_addresses(address: str) -> None:
-    """反例：主機的 stub、公司 DNS、叢集 DNS、link-local、CGNAT 都會被擋下。"""
+    """反例：主機的 stub、區網 DNS、文件範例位址、叢集 DNS、link-local、CGNAT 都會被擋下。"""
     assert _public_only_violations(["1.1.1.1", address])
 
 

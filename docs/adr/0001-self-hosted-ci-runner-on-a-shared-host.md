@@ -7,7 +7,7 @@ notes: "repo 的每一位 admin 都能讓自己改過的 workflow 在主機上�
 
 # self-hosted runner 放在正式主機，只跑 CI、不放 secret、由 Ansible 升版
 
-> 出處：這份 ADR 搬自 talkbox-infra@3b40341 的 ADR-0008，原始情境是 talkbox-infra（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
 ## Context and Problem Statement
 
@@ -50,14 +50,14 @@ runner 放在哪、能做什麼：
 * **只跑 CI，不跑 CD**：runner 跟它要部署的服務在同一台主機上，部署要 root，給了 runner 就等於給每一位 repo admin 主機的 root；部署也可能重啟 runner 自己。
 * **不放 secret**：同一個 repo 的分支 PR 拿得到 repo 的 secret，放了等於交給所有 repo admin 與之後的每一個 job。runner 上的 job 生效的 `permissions` 也不能有 `write`。
 * **repo 層級**：組織層級的 runner group 可以限定 workflow，但要組織擁有者設定與維護，試行階段先不做；日後要跑 CD 時再另開 PRD 評估。
-* **接受的殘餘風險**（提出者 2026-12-10 確認）：repo 的 10 位 admin 任何一位都能讓自己改過的 workflow 在主機上以 `gh-runner` 身分執行程式。隔離做到位的話，拿不到 root、k3s、機密檔與 GPU，但能連外、在資源上限內佔用 CPU 與記憶體、改掉 `gh-runner` 家目錄裡的快取影響之後的 job，也能偷 runner 的憑證去冒充 runner 收 job。
+* **接受的殘餘風險**（提出者 2026-12-10 確認）：repo 的任何一位 admin都能讓自己改過的 workflow 在主機上以 `gh-runner` 身分執行程式。隔離做到位的話，拿不到 root、k3s、機密檔與 GPU，但能連外、在資源上限內佔用 CPU 與記憶體、改掉 `gh-runner` 家目錄裡的快取影響之後的 job，也能偷 runner 的憑證去冒充 runner 收 job。
 * **repo 改成 public 之前一定要先移除 runner**：public repo 的 fork PR 可以在主機上執行程式碼，而改成 public 這個動作本身不會有任何警告。
 
 升版選擇「關掉自動更新，由 Ansible 升版」。自動更新要寫入安裝目錄，而安裝目錄的執行檔必須是 root 擁有，job 才改不了 runner 本身；兩者不能同時成立。
 
 下載選擇「playbook 直接連外下載」，作為「playbook 只讀 `bundle/`」的例外。runner 本來就要連外到 GitHub 才能收 job，主機不連外這個前提對它不成立；繞道 bundle 只是多一道手續，不多任何保護。runner 的 tarball 仍然用 `versions.yml` 釘的 sha256 驗證，不符就停。
 
-runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放行主機的 DNS stub `127.0.0.53`。`IPAddressAllow` 只能按位址放行、不能限 port，放行 stub 等於讓 job 連到本機的 k3s API、kubelet、443 與 NodePort（2026-12-10 在 正式主機 實測連得上）。代價是 job 查不到公司內部的主機名稱、DNS 查詢繞過公司 DNS；提出者 2026-12-10 確認可以接受。
+runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放行主機的 DNS stub `127.0.0.53`。`IPAddressAllow` 只能按位址放行、不能限 port，放行 stub 等於讓 job 連到本機的 k3s API、kubelet、443 與 NodePort（2026-12-10 在 正式主機 實測連得上）。代價是 job 查不到內網的主機名稱、DNS 查詢繞過內網 DNS；提出者 2026-12-10 確認可以接受。
 
 ### Consequences
 
