@@ -154,7 +154,7 @@ dashboard JSON 的寫法：
 
 「runner 不能接 job」的 15 分鐘與「探測程式沒有出現」的 20 分鐘是暫定值。
 
-dashboard `ci-runner`（`roles/observability_fs/files/dashboards/ci-runner.json`）只查 Loki：job 排隊時間的 p95 與 p50（依 repo、事件類型、優先級）、選定時間範圍內的 p95 與 job 數、探測成功率（`success` 加 `covered`）、探測的 `queue_seconds`（只算 `success`）、探測失敗數（依結果，不含 `success` 與 `covered`）、`job_cancelled_before_start` 數量、每個 repo 的名額（`repo_slots` 的佔用與上限）與因 repo 上限沒分到名額的次數（`slot_repo_capped`），加告警清單。
+dashboard `ci-runner`（`roles/observability_fs/files/dashboards/ci-runner.json`）只查 Loki：job 排隊時間的 p95 與 p50（依 repo、事件類型、優先級）、選定時間範圍內的 p95 與 job 數、探測成功率（`success` 加 `covered` 占全部樣本的比例；分子用同一個 repo 的全部樣本乘 0 補齊，全部失敗時顯示 0%，那段時間沒有任何探測樣本才是無資料）、探測的 `queue_seconds`（只算 `success`）、探測失敗數（依結果，不含 `success` 與 `covered`）、`job_cancelled_before_start` 數量、每個 repo 的名額（`repo_slots` 的佔用與上限）與因 repo 上限沒分到名額的次數（`slot_repo_capped`），加告警清單。
 
 ### 誰連得到 monitoring
 

@@ -269,7 +269,7 @@ Ansible 本身跑不動（例如 k3s 起不來導致 `Wait until the node is Rea
 照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈全部移除〉。核心是：
 
 ```bash
-make deploy-runner ENV=local ANSIBLE_ARGS='-e github_runner_state=absent'
+make remove-runner ENV=local
 ```
 
 k3s 與觀測元件不受影響。
@@ -398,7 +398,7 @@ sudo k3s kubectl get pods -A
 # 主機：Grafana 的 port-forward（第 6 節），Mac 另開一個終端機接 ssh -N -L 3000:127.0.0.1:3000 gh-self-runner-arm64@orb
 sudo k3s kubectl -n monitoring port-forward svc/grafana 3000:80
 # 移除共用池（第 8 節）
-make deploy-runner ENV=local ANSIBLE_ARGS='-e github_runner_state=absent'
+make remove-runner ENV=local
 # 整台拿掉 local（第 8 節）
 orb delete gh-self-runner-arm64
 ```

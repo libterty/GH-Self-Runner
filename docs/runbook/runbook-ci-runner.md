@@ -479,10 +479,10 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 2. 在 Mac 上：
 
    ```bash
-   make deploy-runner ENV=local ANSIBLE_ARGS='-e github_runner_state=absent'
+   make remove-runner ENV=local
    ```
 
-   移除不用 PAT，但加密檔存在時 make 仍會加 `--ask-vault-pass`，照樣輸入 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。最後印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。
+   移除不用 PAT，不讀加密檔，也不問 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。最後印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。
 3. 在主機上確認叢集裡沒有留下東西：
 
    ```bash
@@ -618,4 +618,4 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | 重啟 listener | 主機 | `sudo k3s kubectl -n ci-runners rollout restart deployment/ci-listener` | 第 12 節 |
 | 回退到 GitHub-hosted | Mac | `gh variable set CI_SELF_HOSTED --body false -R libterty/floci-bedrock-cli-demo-ci` | 第 10 節 |
 | 讓 listener 立刻停止分名額 | 主機 | `sudo k3s kubectl -n ci-runners scale deployment/ci-listener --replicas=0` | 第 10 節 |
-| 移除共用池 | Mac | `make deploy-runner ENV=local ANSIBLE_ARGS='-e github_runner_state=absent'` | 第 11 節 |
+| 移除共用池 | Mac | `make remove-runner ENV=local` | 第 11 節 |

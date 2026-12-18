@@ -110,7 +110,7 @@ GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deplo
 
 | 順序 | 來源 | 什麼時候用 |
 |---|---|---|
-| 1 | PAT 加密檔的 `listener`、`probe` 鍵 | 加密檔存在，而且不是 `--check`。`make deploy-runner` 與 `make deploy-site` 在加密檔存在時加 `--ask-vault-pass`，vault 密碼在 playbook 一開始就問 |
+| 1 | PAT 加密檔的 `listener`、`probe` 鍵 | 加密檔存在，不是 `--check`，也不是移除（`github_runner_state: absent`）。`make deploy-runner` 與 `make deploy-site` 在加密檔存在時加 `--ask-vault-pass`，vault 密碼在 playbook 一開始就問 |
 | 2 | 環境變數 `CI_LISTENER_PAT`、`CI_PROBE_PAT` | 加密檔不存在，或裡面沒有那一把 |
 | 3 | 不回顯的提示 | 前兩者都沒有。listener 的 PAT 沒給就停下；探測的 PAT 沒給就跳過探測 |
 
@@ -257,7 +257,7 @@ listener 每 30 秒（`psiInterval`）讀一次 kubelet 的 `/stats/summary`（`
 | runner（ServiceAccount `ci-runner`，不掛 token） | 執行 job、連公網 | 讀任何 Secret、連 kube API |
 | 探測（ServiceAccount `ci-probe`，不掛 token） | 讀自己的 PAT；觸發 `ci-probe.yml`、讀 run 與 job 狀態、取消自己建立的探測 run、刪除自己建立而且成功的探測 run | 連 kube API、讀 listener 的 PAT |
 
-- **listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret**，所以 ValidatingAdmissionPolicy `ci-runner-pod-template` 鎖住它建的 Pod（只對 `system:serviceaccount:ci-runners:ci-listener` 建的 Pod 生效，`failurePolicy: Fail`）。listener 建的 Pod 只准：volume 全是 emptyDir、不掛 hostPath 與 Secret volume、ServiceAccount 是 `ci-runner` 且明寫 `automountServiceAccountToken: false`、每個 container 的映像是當次部署的 runner 映像、不要求 `nvidia.com/gpu` 這類延伸資源、不設 `runtimeClassName`、`priorityClassName` 是 `ci-runner-low`、沒有 `imagePullSecrets`、不是 privileged、不 `allowPrivilegeEscalation`、沒有 `envFrom`、`secretKeyRef` 只能指向 `jit-<Pod 名稱>`、沒有 hostNetwork、hostPID、hostIPC、帶 label `app.kubernetes.io/component: runner`。
+- **listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret**，所以 ValidatingAdmissionPolicy `ci-runner-pod-template` 鎖住它建的 Pod（只對 `system:serviceaccount:ci-runners:ci-listener` 建的 Pod 生效，`failurePolicy: Fail`）。listener 建的 Pod 只准：volume 全是 emptyDir、不掛 hostPath 與 Secret volume、ServiceAccount 是 `ci-runner` 且明寫 `automountServiceAccountToken: false`、每個 container 的映像是當次部署的 runner 映像、不要求 `nvidia.com/gpu` 這類延伸資源、不設 `runtimeClassName`、`priorityClassName` 是 `ci-runner-low`、沒有 `imagePullSecrets`、不是 privileged、不 `allowPrivilegeEscalation`、沒有 `envFrom`、`secretKeyRef` 只能指向 `jit-<Pod 名稱>`、沒有 hostNetwork、hostPID、hostIPC、帶 label `app.kubernetes.io/name: ci-runner` 與 `app.kubernetes.io/component: runner`。這兩個 label 就是 runner 的 NetworkPolicy 用來選 Pod 的 label（見〈runner Pod 的網路〉），少鎖一個，listener 就能建出 NetworkPolicy 選不到、網路不受限的 Pod。
 - listener 的 Role 有 secrets 的 `create` 與 `delete`（JIT 設定的 Secret 名稱是動態的，不能用 `resourceNames` 限制），所以 ValidatingAdmissionPolicy `ci-listener-secrets` 只准它建立、更新、刪除名稱 `jit-` 開頭、型別 `Opaque` 的 Secret。**少了這組規則，listener 能刪掉 `ci-listener-pat`、`ci-probe-pat` 再用自己的內容重建，或建一個 `kubernetes.io/service-account-token` 的 Secret 讓叢集替別的 ServiceAccount 簽 token，而且不會有任何東西報錯。**
 - 不給 `nodes/proxy`：它能通往 kubelet 執行容器命令的介面。讀 PSI 只要 `nodes/stats` 的 `get`。
 - 兩個 PAT 放在不同的 Secret，以檔案掛給各自的 Pod（`defaultMode: 0440`），不用環境變數。
@@ -315,7 +315,7 @@ Pod Security `restricted` 只強制執行身分、提權兩列與「不掛 hostP
 
 ### runner Pod 的網路
 
-NetworkPolicy `ci-runner-public-egress-only` 選中所有 runner Pod（label `app.kubernetes.io/component: runner`）：
+NetworkPolicy `ci-runner-public-egress-only` 選中所有 runner Pod（label `app.kubernetes.io/name: ci-runner` 與 `app.kubernetes.io/component: runner`）。`ci-runners` 沒有預設拒絕的 NetworkPolicy，沒被選中的 Pod 網路完全不受限，所以 admission 規則 `ci-runner-pod-template` 要求 listener 建的 Pod 帶齊這兩個 label，`tests/test_runner_admission.py` 鎖住 admission 檢查的 label 涵蓋 podSelector 的每一個鍵與值：
 
 - 不接受任何 ingress。
 - egress 只允許公網位址：`0.0.0.0/0` 扣掉 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16`、`127.0.0.0/8`、`100.64.0.0/10`（`github_runner_denied_networks`）。這擋掉叢集（Pod 網段 `10.42.0.0/16`、Service 網段 `10.43.0.0/16`，含 CoreDNS、k3s API 的 ClusterIP、Loki）、主機自己的私有 IP 與區網。叢集是單一 IPv4，Pod 沒有 IPv6 位址。
@@ -376,7 +376,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | 要做什麼 | 怎麼做 | 系統行為 |
 |---|---|---|
 | 拿掉一個 repo | 從 repo 清單拿掉，跑 `make deploy-runner` | listener 的設定少了那個 repo，listener 重建後不再連它的兩個 scale set。GitHub 上的兩個 scale set 不會自動刪 |
-| 全部移除 | `make deploy-runner ENV=<環境> ANSIBLE_ARGS='-e github_runner_state=absent'` | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`，最後印出要到 GitHub 手動刪除的 scale set。不要 PAT |
+| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`，最後印出要到 GitHub 手動刪除的 scale set。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼：加密檔弄丟或忘了 vault 密碼時仍然能移除 |
 
 GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，移除時 playbook 不碰 GitHub，由 repo admin 照 [`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈全部移除〉在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
 
