@@ -91,15 +91,26 @@ func run(ctx context.Context, getenv func(string) string, stdout, stderr io.Writ
 	for i, t := range cfg.targets {
 		repos[i] = t.Repo
 	}
-	// Report jobs that started in the period just before this run began, so
-	// consecutive CronJob runs cover consecutive windows even though a probe
-	// round can take much longer than a poll.
-	(&queuetime.Reconciler{API: client, Repos: repos, Emit: emit, Now: opts.Now}).Reconcile(ctx, queuetime.Window{
-		Since: start.Add(-cfg.lookback),
-		From:  start.Add(-cfg.period),
-		To:    start,
-	})
+	// Report jobs that started in the last whole period before this run began.
+	// The window sits on clock boundaries, not on this process's start time, so
+	// consecutive runs tile the timeline however late each one started.
+	w := reconcileWindow(start, cfg.period, cfg.lookback)
+	(&queuetime.Reconciler{API: client, Repos: repos, ScaleSetPrefix: cfg.scaleSetPrefix, Emit: emit, Now: opts.Now}).Reconcile(ctx, w)
 	return 0
+}
+
+// reconcileWindow returns [floor(start, period) - period, floor(start, period)).
+// Because the boundaries come from the clock and not from start, two runs whose
+// start times differ by any jitter below one period cover adjacent windows:
+// no job falls between them and none is in both. The period must equal the
+// CronJob's interval, otherwise the windows are still disjoint but leave gaps
+// or lag. Since is lookback before the aligned boundary, not before start, so
+// it never falls inside the window: loadConfig keeps lookback >= period, and a
+// start-based Since with the shortest lookback would drop runs created between
+// From and start from both cycles.
+func reconcileWindow(start time.Time, period, lookback time.Duration) queuetime.Window {
+	to := start.Truncate(period)
+	return queuetime.Window{Since: to.Add(-lookback), From: to.Add(-period), To: to}
 }
 
 func loadConfig(getenv func(string) string) (config, error) {

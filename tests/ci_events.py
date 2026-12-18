@@ -26,6 +26,8 @@ EVENT_FIELDS: dict[str, set[str]] = {
     "probe_delete_failed": {"repo", "run_id", "http_status", "reason"},
     "probe_cycle": {"repos", "samples", "failed"},
     "probe_cancel_failed": {"repo", "run_id", "http_status"},
+    "probe_stale_cancelled": {"repo", "run_id"},
+    "probe_stale_sweep_failed": {"repo", "http_status"},
     "job_queue_time": {
         "repo",
         "event_type",

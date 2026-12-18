@@ -1,7 +1,9 @@
 // Package queuetime reconciles real CI jobs against the GitHub API and prints
 // how long each one waited for a runner. It is the only source for the p95
-// queue-time target; probe runs are excluded because they measure whether a
-// runner can take a job at all, not how long real work waits.
+// queue-time target. Probe runs are excluded because they measure whether a
+// runner can take a job at all, not how long real work waits; jobs that did
+// not run on the repo's shared pool scale sets (GitHub-hosted runners, other
+// labels) are excluded because their wait says nothing about the pool.
 package queuetime
 
 import (
@@ -46,8 +48,11 @@ type jobKey struct {
 type Reconciler struct {
 	API   API
 	Repos []string
-	Emit  *event.Emitter
-	Now   func() time.Time
+	// ScaleSetPrefix is the listener's scaleSetPrefix. Only jobs whose labels
+	// name the repo's push or pr scale set are reported.
+	ScaleSetPrefix string
+	Emit           *event.Emitter
+	Now            func() time.Time
 
 	seen map[jobKey]struct{}
 }
@@ -87,6 +92,10 @@ func (r *Reconciler) reconcileRepo(ctx context.Context, repo string, w Window) {
 		return
 	}
 	gapReported := false
+	poolLabels := map[string]bool{
+		job.ScaleSetName(r.ScaleSetPrefix, repo, job.KindPush): true,
+		job.ScaleSetName(r.ScaleSetPrefix, repo, job.KindPR):   true,
+	}
 	for _, run := range runs {
 		if isProbeRun(run) {
 			continue
@@ -100,9 +109,24 @@ func (r *Reconciler) reconcileRepo(ctx context.Context, repo string, w Window) {
 			continue
 		}
 		for _, j := range jobs {
+			if !onPool(j, poolLabels) {
+				continue
+			}
 			r.report(repo, run, j, w)
 		}
 	}
+}
+
+// onPool reports whether the job asked for one of the repo's pool scale sets.
+// The scale set name is the runs-on label, so a job that mixes it with
+// ubuntu-latest still counts: it did wait for the pool.
+func onPool(j ghrest.Job, poolLabels map[string]bool) bool {
+	for _, l := range j.Labels {
+		if poolLabels[l] {
+			return true
+		}
+	}
+	return false
 }
 
 func isProbeRun(run ghrest.Run) bool { return run.IsProbe() }

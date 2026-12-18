@@ -11,8 +11,9 @@
 //
 // The PAT behind this program can trigger, cancel and delete any workflow run
 // in the repos, so the limits live here: only the probe workflow is
-// dispatched, and only a run whose title, workflow path and event all match
-// the probe ID we generated is ever cancelled or deleted.
+// dispatched, a run is cancelled only if its title, workflow path and event
+// say it is a probe run that has not started, and deleted only if they all
+// match the probe ID we generated.
 package probe
 
 import (
@@ -56,6 +57,7 @@ const (
 
 const (
 	titlePrefix   = "ci-probe "
+	probeIDPrefix = "probe-" // newProbeID
 	probeJobName  = "probe"
 	eventDispatch = "workflow_dispatch"
 )
@@ -111,14 +113,9 @@ func ParseTargets(s, defaultRef string) ([]Target, error) {
 	return out, nil
 }
 
-type pendingCancel struct {
-	repo    string
-	probeID string
-	runID   int64
-}
-
-// Prober runs probe rounds. Keep one Prober across rounds so cancels that
-// failed can be retried; it is not safe for concurrent use.
+// Prober runs probe rounds. It is not safe for concurrent use. It keeps no
+// state between rounds: a probe run left behind by an earlier round, even one
+// from an earlier process, is found again by the sweep at the start of Run.
 type Prober struct {
 	API          API
 	Emit         *event.Emitter
@@ -139,8 +136,6 @@ type Prober struct {
 	ScaleSetPrefix string
 	// DeleteSucceeded deletes a probe run once it succeeded.
 	DeleteSucceeded bool
-
-	pending []pendingCancel
 }
 
 type sample struct {
@@ -151,10 +146,12 @@ type sample struct {
 	queue  time.Duration
 }
 
-// Run retries cancels left over from earlier rounds, then probes every target
-// in order and prints probe_cycle. samples always equals repos.
+// Run cancels probe runs left over from earlier rounds, then probes every
+// target in order and prints probe_cycle. samples always equals repos.
 func (p *Prober) Run(ctx context.Context) {
-	p.retryPending(ctx)
+	for _, t := range p.Targets {
+		p.sweepStale(ctx, t.Repo)
+	}
 
 	failed := 0
 	for _, t := range p.Targets {
@@ -190,7 +187,7 @@ func newProbeID() string {
 		// would still be unique enough via the clock, but fail loudly instead.
 		panic("probe: no randomness: " + err.Error())
 	}
-	return "probe-" + hex.EncodeToString(b[:])
+	return probeIDPrefix + hex.EncodeToString(b[:])
 }
 
 func (p *Prober) emitSample(repo, probeID string, s sample) {
@@ -403,13 +400,11 @@ func (p *Prober) timedOut(ctx context.Context, repo, probeID string, run ghrest.
 }
 
 func (p *Prober) cancelAndTrack(ctx context.Context, repo, probeID string, run ghrest.Run) {
+	// A failed cancel is only reported: the next round's sweep finds the run
+	// again, whether or not it is the same process.
 	err := p.cancelIfOwned(ctx, repo, probeID, run)
-	if err == nil {
-		return
-	}
-	if !errors.Is(err, errNotOwned) {
+	if err != nil && !errors.Is(err, errNotOwned) {
 		p.Emit.Emit("probe_cancel_failed", cancelFailedFields(repo, run.ID, err))
-		p.pending = append(p.pending, pendingCancel{repo: repo, probeID: probeID, runID: run.ID})
 	}
 }
 
@@ -421,8 +416,8 @@ func cancelFailedFields(repo string, runID int64, err error) map[string]any {
 	return f
 }
 
-// cancelIfOwned is the only place a cancel request is built. It refuses
-// anything that is not the probe run we dispatched, before any request.
+// cancelIfOwned cancels the probe run we dispatched. It refuses anything that
+// is not that run, before any request.
 func (p *Prober) cancelIfOwned(ctx context.Context, repo, probeID string, run ghrest.Run) error {
 	if !owned(run, probeID) {
 		return errNotOwned
@@ -430,29 +425,50 @@ func (p *Prober) cancelIfOwned(ctx context.Context, repo, probeID string, run gh
 	return p.API.CancelRun(ctx, repo, run.ID)
 }
 
-// retryPending retries cancels that failed earlier. Each is re-verified first:
-// a run that no longer matches its probe ID is dropped, never cancelled.
-func (p *Prober) retryPending(ctx context.Context) {
-	still := p.pending[:0:0]
-	for _, pc := range p.pending {
-		run, err := p.API.GetRun(ctx, pc.repo, pc.runID)
-		if err != nil {
-			if statusOf(err) == 404 {
-				continue
+// sweepStale cancels probe runs of repo that an earlier round left unstarted
+// (its cancel failed or the process died), so they cannot take a runner from
+// a real job later. A run is cancelled only if it is a run of the probe
+// workflow, from workflow_dispatch, titled with a generated probe ID, still
+// not started, and older than Timeout (so a round that is still running
+// cannot lose its own run). Failures are only reported.
+func (p *Prober) sweepStale(ctx context.Context, repo string) {
+	runs, err := p.API.ListProbeRuns(ctx, repo)
+	if err != nil {
+		if ctx.Err() == nil {
+			f := map[string]any{"repo": repo}
+			if st := statusOf(err); st != 0 {
+				f["http_status"] = st
 			}
-			p.Emit.Emit("probe_cancel_failed", cancelFailedFields(pc.repo, pc.runID, err))
-			still = append(still, pc)
-			continue
+			p.Emit.Emit("probe_stale_sweep_failed", f)
 		}
-		if run.Status == "completed" || !owned(run, pc.probeID) {
-			continue
-		}
-		if err := p.cancelIfOwned(ctx, pc.repo, pc.probeID, run); err != nil {
-			p.Emit.Emit("probe_cancel_failed", cancelFailedFields(pc.repo, pc.runID, err))
-			still = append(still, pc)
-		}
+		return
 	}
-	p.pending = still
+	cutoff := p.Now().Add(-p.Timeout)
+	for _, run := range runs {
+		if !isStaleProbe(run, cutoff) {
+			continue
+		}
+		if err := p.API.CancelRun(ctx, repo, run.ID); err != nil {
+			p.Emit.Emit("probe_cancel_failed", cancelFailedFields(repo, run.ID, err))
+			continue
+		}
+		p.Emit.Emit("probe_stale_cancelled", map[string]any{"repo": repo, "run_id": run.ID})
+	}
+}
+
+// isStaleProbe is the sweep's ownership check. The probe ID is not known any
+// more, so the title only has to carry a generated one (see newProbeID).
+// in_progress and completed runs are left alone: a runner took the job, or
+// it is already over.
+func isStaleProbe(run ghrest.Run, cutoff time.Time) bool {
+	switch run.Status {
+	case "completed", "in_progress":
+		return false
+	}
+	return run.IsProbe() &&
+		run.Event == eventDispatch &&
+		strings.HasPrefix(run.DisplayTitle, titlePrefix+probeIDPrefix) &&
+		run.CreatedAt.Before(cutoff)
 }
 
 func findByTitle(runs []ghrest.Run, probeID string) (ghrest.Run, bool) {

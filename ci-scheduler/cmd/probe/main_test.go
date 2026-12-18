@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/queuetime"
 )
 
 const sentinel = "ghp_MAIN_SENTINEL_9876543210"
@@ -191,5 +193,92 @@ func TestSkipWindowZeroTurnsSkippingOffAndBadValuesStop(t *testing.T) {
 		if _, err := loadConfig(with("PROBE_SKIP_WINDOW", bad)); err == nil {
 			t.Errorf("PROBE_SKIP_WINDOW=%q accepted", bad)
 		}
+	}
+}
+
+func TestReconcileWindowIsAlignedToPeriodBoundaries(t *testing.T) {
+	const period = 5 * time.Minute
+	const lookback = 6 * time.Hour
+	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
+
+	// The example from issue #4: start delay differs between two cycles.
+	first := reconcileWindow(at(10, 0, 10), period, lookback)
+	second := reconcileWindow(at(10, 5, 40), period, lookback)
+
+	if !first.From.Equal(at(9, 55, 0)) || !first.To.Equal(at(10, 0, 0)) {
+		t.Fatalf("first window [%v, %v), want [09:55:00, 10:00:00)", first.From, first.To)
+	}
+	if !second.From.Equal(at(10, 0, 0)) || !second.To.Equal(at(10, 5, 0)) {
+		t.Fatalf("second window [%v, %v), want [10:00:00, 10:05:00)", second.From, second.To)
+	}
+	if !first.To.Equal(second.From) {
+		t.Fatalf("windows not contiguous: %v vs %v", first.To, second.From)
+	}
+	// A job that started at 10:00:20 sits in exactly one of the two windows.
+	job := at(10, 0, 20)
+	in := func(w queuetime.Window) bool { return !job.Before(w.From) && job.Before(w.To) }
+	if in(first) || !in(second) {
+		t.Fatalf("job at 10:00:20: first=%v second=%v, want only second", in(first), in(second))
+	}
+	// Since counts back from the aligned boundary (10:05), not from the start.
+	if !second.Since.Equal(at(10, 5, 0).Add(-lookback)) {
+		t.Fatalf("since %v, want 10:05:00 minus lookback", second.Since)
+	}
+}
+
+// Since is counted back from the aligned boundary, not from the start time:
+// with the shortest allowed lookback (equal to period) a start-based Since
+// lands after From, and a run created just before the start drops out of
+// both cycles (Greptile on #16: start 10:05:40, run created 10:00:20).
+func TestReconcileWindowSinceNeverFallsInsideTheWindow(t *testing.T) {
+	const period = 5 * time.Minute
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	for _, lookback := range []time.Duration{period, 7 * time.Minute, 6 * time.Hour} {
+		for jitter := time.Duration(0); jitter < period; jitter += 10 * time.Second {
+			w := reconcileWindow(base.Add(period+jitter), period, lookback)
+			if w.Since.After(w.From) {
+				t.Fatalf("lookback %v, start +%v: Since %v is after From %v", lookback, jitter, w.Since, w.From)
+			}
+			if !w.Since.Equal(w.To.Add(-lookback)) {
+				t.Fatalf("lookback %v, start +%v: Since %v, want To-lookback %v", lookback, jitter, w.Since, w.To.Add(-lookback))
+			}
+		}
+	}
+}
+
+func TestReconcileWindowsTileForAnyJitterBelowOnePeriod(t *testing.T) {
+	const period = 5 * time.Minute
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	prev := reconcileWindow(base, period, time.Hour)
+	for i := 1; i <= 50; i++ {
+		jitter := time.Duration(i*37%300) * time.Second // 0 to 299s
+		w := reconcileWindow(base.Add(time.Duration(i)*period+jitter), period, time.Hour)
+		if !w.From.Equal(prev.To) || w.To.Sub(w.From) != period {
+			t.Fatalf("cycle %d (+%v): [%v, %v) after [%v, %v)", i, jitter, w.From, w.To, prev.From, prev.To)
+		}
+		prev = w
+	}
+}
+
+func TestRunReportsGapOverTheAlignedWindow(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+	}))
+	defer ts.Close()
+	start := time.Date(2026, 12, 14, 10, 5, 40, 0, time.UTC)
+	opts := fastOpts(ts.URL)
+	opts.HTTP = ts.Client()
+	opts.Now = func() time.Time { return start }
+	opts.Sleep = func(context.Context, time.Duration) error { return nil }
+
+	e := map[string]string{"GITHUB_TOKEN_FILE": tokenFile(t, "tok"), "PROBE_REPOS": "o/a", "PROBE_TIMEOUT": "1s"}
+	var out, errb bytes.Buffer
+	if code := run(context.Background(), env(e), &out, &errb, opts); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), `"event":"reconcile_gap"`) ||
+		!strings.Contains(out.String(), `"from":"2026-12-14T10:00:00Z"`) ||
+		!strings.Contains(out.String(), `"to":"2026-12-14T10:05:00Z"`) {
+		t.Fatalf("want a gap over [10:00:00, 10:05:00):\n%s", out.String())
 	}
 }

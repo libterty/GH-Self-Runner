@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -272,7 +273,9 @@ func TestDispatchFailureIsASampleWithStatusAndNeverCancelsOrPolls(t *testing.T) 
 	if len(h.api.cancelled) != 0 {
 		t.Fatal("must not cancel")
 	}
-	for _, c := range h.api.calls {
+	// The sweep lists before the dispatch; nothing may be polled after it.
+	after := h.api.calls[slices.Index(h.api.calls, "dispatch o/a")+1:]
+	for _, c := range after {
 		if strings.HasPrefix(c, "list") || strings.HasPrefix(c, "get") {
 			t.Fatalf("must not poll after failed dispatch: %v", h.api.calls)
 		}
@@ -388,16 +391,10 @@ func TestCancelIfOwnedRefusesMismatchedRunsWithoutSendingCancel(t *testing.T) {
 	}
 }
 
-func TestCancelFailureIsReportedAndRetriedNextRoundOnlyIfIDStillMatches(t *testing.T) {
+func TestCancelFailureIsReportedAndTheSampleStaysATimeout(t *testing.T) {
 	h := newHarness("o/a")
 	h.scriptRun(42, "id1", func() []ghrest.Job { return nil })
-	failCancel := true
-	h.api.cancel = func(string, int64) error {
-		if failCancel {
-			return &ghrest.APIError{Status: 500}
-		}
-		return nil
-	}
+	h.api.cancel = func(string, int64) error { return &ghrest.APIError{Status: 500} }
 
 	h.p.Run(context.Background())
 
@@ -408,52 +405,157 @@ func TestCancelFailureIsReportedAndRetriedNextRoundOnlyIfIDStillMatches(t *testi
 	if h.sample(t, 0)["result"] != "timeout" {
 		t.Fatal("the sample is still a timeout")
 	}
+}
 
-	// Next round: the run is still ours and still queued -> retried.
-	failCancel = false
+// staleRun is a probe run a previous round left queued, old enough that no
+// running round can still own it.
+func staleRun(id int64, probeID string) ghrest.Run {
+	r := probeRun(id, probeID)
+	r.CreatedAt = t0.Add(-time.Hour)
+	return r
+}
+
+func (h *harness) listRuns(runs ...ghrest.Run) {
+	h.api.list = func(string) ([]ghrest.Run, error) { return runs, nil }
+}
+
+func TestSweepCancelsAnUnfinishedProbeRunFromAnEarlierProcessBeforeDispatching(t *testing.T) {
+	h := newHarness("o/a")
+	h.listRuns(staleRun(7, "probe-aaaa"))
 	h.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
-	h.p.Run(context.Background())
-	if len(h.api.cancelled) != 2 {
-		t.Fatalf("retry missing: %v", h.api.cancelled)
-	}
 
-	// Third round: nothing pending any more.
-	h.p.Run(context.Background())
-	if len(h.api.cancelled) != 2 {
-		t.Fatalf("cancel retried after success: %v", h.api.cancelled)
+	h.p.Run(context.Background()) // a brand new Prober: no memory of probe-aaaa
+
+	if len(h.api.cancelled) != 1 || h.api.cancelled[0] != "o/a 7" {
+		t.Fatalf("cancelled: %v", h.api.cancelled)
+	}
+	if idx := slices.Index(h.api.calls, "cancel o/a"); idx < 0 || idx > slices.Index(h.api.calls, "dispatch o/a") {
+		t.Fatalf("sweep must run before the dispatch: %v", h.api.calls)
+	}
+	ev := h.events(t, "probe_stale_cancelled")
+	if len(ev) != 1 || ev[0]["repo"] != "o/a" || ev[0]["run_id"] != float64(7) {
+		t.Fatalf("probe_stale_cancelled events: %v", ev)
 	}
 }
 
-func TestPendingCancelIsDroppedWithoutCancellingWhenRunNoLongerMatches(t *testing.T) {
+func TestSweepNeverCancelsRunsThatAreNotStaleProbeRuns(t *testing.T) {
+	inProgress := staleRun(2, "probe-b")
+	inProgress.Status = "in_progress"
+	completed := staleRun(3, "probe-c")
+	completed.Status = "completed"
+	otherWorkflow := staleRun(4, "probe-d")
+	otherWorkflow.Path = ".github/workflows/ci.yml"
+	otherEvent := staleRun(5, "probe-e")
+	otherEvent.Event = "push"
+	handTyped := staleRun(6, "manual-test") // title does not carry a generated probe ID
+	young := probeRun(8, "probe-f")
+	young.CreatedAt = t0.Add(-14 * time.Minute) // inside Timeout: a running round may own it
+
 	h := newHarness("o/a")
-	h.scriptRun(42, "id1", func() []ghrest.Job { return nil })
+	h.listRuns(inProgress, completed, otherWorkflow, otherEvent, handTyped, young)
+	h.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
+
+	h.p.Run(context.Background())
+
+	if len(h.api.cancelled) != 0 {
+		t.Fatalf("cancelled runs that are not stale probe runs: %v", h.api.cancelled)
+	}
+}
+
+func TestSweepAcceptsPathWithRefSuffixAndAnyUnfinishedStatus(t *testing.T) {
+	h := newHarness("o/a")
+	a, b := staleRun(1, "probe-a"), staleRun(2, "probe-b")
+	a.Path += "@refs/heads/main"
+	b.Status = "waiting"
+	h.listRuns(a, b)
+	h.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
+
+	h.p.Run(context.Background())
+
+	if len(h.api.cancelled) != 2 {
+		t.Fatalf("cancelled: %v", h.api.cancelled)
+	}
+}
+
+func TestSweepCoversEveryTargetEvenWhenARepoIsCovered(t *testing.T) {
+	h := newHarness("o/a", "o/b")
+	h.p.SkipWindow = 10 * time.Minute
+	h.listRuns(staleRun(7, "probe-aaaa"))
+	h.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
+
+	h.p.Run(context.Background())
+
+	if !slices.Equal(h.api.cancelled, []string{"o/a 7", "o/b 7"}) {
+		t.Fatalf("cancelled: %v", h.api.cancelled)
+	}
+}
+
+func TestSweepCancelFailureIsReportedAndDoesNotChangeTheRound(t *testing.T) {
+	h := newHarness("o/a")
+	h.listRuns(staleRun(7, "probe-aaaa"))
 	h.api.cancel = func(string, int64) error { return &ghrest.APIError{Status: 500} }
+	h.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
+
 	h.p.Run(context.Background())
 
-	h.api.get = func(string, int64) (ghrest.Run, error) { return probeRun(42, "reused-by-someone"), nil }
-	h.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
-	before := len(h.api.cancelled)
-	h.p.Run(context.Background())
-	h.p.Run(context.Background())
-	if len(h.api.cancelled) != before {
-		t.Fatalf("cancelled a run whose ID no longer matches: %v", h.api.cancelled)
+	ev := h.events(t, "probe_cancel_failed")
+	if len(ev) != 1 || ev[0]["run_id"] != float64(7) || ev[0]["http_status"] != float64(500) {
+		t.Fatalf("cancel_failed events: %v", ev)
+	}
+	if len(h.events(t, "probe_stale_cancelled")) != 0 {
+		t.Fatal("a failed cancel must not be reported as cancelled")
+	}
+	if h.sample(t, 0)["result"] != "dispatch_failed" || len(h.events(t, "probe_cycle")) != 1 {
+		t.Fatalf("the round must carry on: %s", h.out.String())
 	}
 }
 
-func TestPendingCancelIsDroppedWhenRunAlreadyCompleted(t *testing.T) {
+func TestSweepListFailureIsReportedAndTheRoundCarriesOn(t *testing.T) {
 	h := newHarness("o/a")
-	h.scriptRun(42, "id1", func() []ghrest.Job { return nil })
-	h.api.cancel = func(string, int64) error { return &ghrest.APIError{Status: 409} }
+	h.api.list = func(string) ([]ghrest.Run, error) { return nil, &ghrest.APIError{Status: 502} }
+
 	h.p.Run(context.Background())
 
-	done := probeRun(42, "id1")
-	done.Status, done.Conclusion = "completed", "cancelled"
-	h.api.get = func(string, int64) (ghrest.Run, error) { return done, nil }
-	h.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
-	before := len(h.api.cancelled)
-	h.p.Run(context.Background())
-	if len(h.api.cancelled) != before {
-		t.Fatal("must not cancel a completed run")
+	ev := h.events(t, "probe_stale_sweep_failed")
+	if len(ev) != 1 || ev[0]["repo"] != "o/a" || ev[0]["http_status"] != float64(502) {
+		t.Fatalf("probe_stale_sweep_failed events: %v", ev)
+	}
+	if len(h.api.dispatched) != 1 {
+		t.Fatal("a failed sweep must not stop the probe")
+	}
+}
+
+func TestCancelFailedInOneProcessIsRetriedByTheNextProcess(t *testing.T) {
+	// Round 1 times out and its cancel fails; the process then exits.
+	h1 := newHarness("o/a")
+	h1.p.NewID = func() string { return "probe-1" }
+	h1.scriptRun(42, "probe-1", func() []ghrest.Job { return nil })
+	h1.api.cancel = func(string, int64) error { return &ghrest.APIError{Status: 500} }
+	h1.p.Run(context.Background())
+	if len(h1.events(t, "probe_cancel_failed")) != 1 {
+		t.Fatal("round 1 must report the failed cancel")
+	}
+
+	// Round 2 is a new Prober, as in the CronJob; the run is old by then.
+	h2 := newHarness("o/a")
+	h2.listRuns(staleRun(42, "probe-1"))
+	h2.api.dispatch = func(string, int) error { return &ghrest.APIError{Status: 403} }
+	h2.p.Run(context.Background())
+	if len(h2.api.cancelled) != 1 || h2.api.cancelled[0] != "o/a 42" {
+		t.Fatalf("round 2 cancelled: %v", h2.api.cancelled)
+	}
+}
+
+func TestSweepStaysQuietWhenTheRoundIsCancelled(t *testing.T) {
+	h := newHarness("o/a")
+	h.api.list = func(string) ([]ghrest.Run, error) { return nil, context.Canceled }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	h.p.Run(ctx)
+
+	if len(h.events(t, "probe_stale_sweep_failed")) != 0 {
+		t.Fatal("a cancelled round is not a sweep failure")
 	}
 }
 

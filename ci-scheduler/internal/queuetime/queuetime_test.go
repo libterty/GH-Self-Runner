@@ -43,13 +43,13 @@ func run(id int64, ev, branch string) ghrest.Run {
 
 func started(id, runID int64, name string, queued time.Duration) ghrest.Job {
 	return ghrest.Job{ID: id, RunID: runID, RunAttempt: 1, Name: name, Status: "completed", Conclusion: "success",
-		RunnerID: 5, RunnerName: "r", CreatedAt: t0, StartedAt: t0.Add(queued), CompletedAt: t0.Add(queued + time.Minute)}
+		RunnerID: 5, RunnerName: "r", Labels: []string{"ci-a-push"}, CreatedAt: t0, StartedAt: t0.Add(queued), CompletedAt: t0.Add(queued + time.Minute)}
 }
 
 func setup(repos ...string) (*Reconciler, *fakeAPI, *bytes.Buffer) {
 	api := &fakeAPI{runs: map[string][]ghrest.Run{}, runsErr: map[string]error{}, jobs: map[int64][]ghrest.Job{}, jobsErr: map[int64]error{}}
 	out := &bytes.Buffer{}
-	return &Reconciler{API: api, Repos: repos, Emit: event.New(out, func() time.Time { return now }), Now: func() time.Time { return now }}, api, out
+	return &Reconciler{API: api, Repos: repos, ScaleSetPrefix: "ci-", Emit: event.New(out, func() time.Time { return now }), Now: func() time.Time { return now }}, api, out
 }
 
 func events(t *testing.T, out *bytes.Buffer, name string) []map[string]any {
@@ -124,7 +124,7 @@ func TestProbeRunsAreExcludedWithoutEvenListingTheirJobs(t *testing.T) {
 func TestJobCancelledBeforeAnyRunnerIsCountedSeparately(t *testing.T) {
 	r, api, out := setup("o/a")
 	api.runs["o/a"] = []ghrest.Run{run(10, "pull_request", "feat/x")}
-	j := ghrest.Job{ID: 7, RunID: 10, RunAttempt: 2, Name: "docs", Status: "completed", Conclusion: "cancelled", CreatedAt: t0, StartedAt: t0, CompletedAt: t0.Add(time.Minute)}
+	j := ghrest.Job{ID: 7, RunID: 10, RunAttempt: 2, Name: "docs", Status: "completed", Conclusion: "cancelled", Labels: []string{"ci-a-pr"}, CreatedAt: t0, StartedAt: t0, CompletedAt: t0.Add(time.Minute)}
 	api.jobs[10] = []ghrest.Job{j}
 
 	r.Reconcile(context.Background(), Window{Since: t0})
@@ -207,7 +207,9 @@ func TestRunsAPIFailureEmitsGapForThatRepoOnlyAndOthersContinue(t *testing.T) {
 	r, api, out := setup("o/a", "o/b")
 	api.runsErr["o/a"] = &ghrest.APIError{Status: 502}
 	api.runs["o/b"] = []ghrest.Run{run(20, "push", "main")}
-	api.jobs[20] = []ghrest.Job{started(1, 20, "lint", time.Second)}
+	onB := started(1, 20, "lint", time.Second)
+	onB.Labels = []string{"ci-b-pr"}
+	api.jobs[20] = []ghrest.Job{onB}
 
 	r.Reconcile(context.Background(), Window{Since: t0})
 
@@ -242,7 +244,7 @@ func TestWindowFromLimitsEmissionAndGapReportsThatWindow(t *testing.T) {
 	api.runs["o/a"] = []ghrest.Run{run(10, "push", "main")}
 	old := started(1, 10, "old", time.Second)        // started t0+1s
 	fresh := started(2, 10, "fresh", 50*time.Minute) // started t0+50m
-	cancelledOld := ghrest.Job{ID: 3, RunID: 10, Status: "completed", Conclusion: "cancelled", CreatedAt: t0, StartedAt: t0, CompletedAt: t0.Add(time.Minute)}
+	cancelledOld := ghrest.Job{ID: 3, RunID: 10, Labels: []string{"ci-a-pr"}, Status: "completed", Conclusion: "cancelled", CreatedAt: t0, StartedAt: t0, CompletedAt: t0.Add(time.Minute)}
 	api.jobs[10] = []ghrest.Job{old, fresh, cancelledOld}
 
 	from := t0.Add(30 * time.Minute)
@@ -286,11 +288,77 @@ func TestWindowToIsExclusiveAndConsecutiveWindowsReportEachJobOnce(t *testing.T)
 	var total []map[string]any
 	for _, w := range []Window{{Since: t0, From: t0, To: mid}, {Since: t0, From: mid, To: t0.Add(40 * time.Minute)}} {
 		out := &bytes.Buffer{}
-		r := &Reconciler{API: api, Repos: []string{"o/a"}, Emit: event.New(out, func() time.Time { return now }), Now: func() time.Time { return now }}
+		r := &Reconciler{API: api, Repos: []string{"o/a"}, ScaleSetPrefix: "ci-", Emit: event.New(out, func() time.Time { return now }), Now: func() time.Time { return now }}
 		r.Reconcile(context.Background(), w)
 		total = append(total, events(t, out, "job_queue_time")...)
 	}
 	if len(total) != 3 {
 		t.Fatalf("each job exactly once across both windows, got %d", len(total))
+	}
+}
+
+func TestOnlyJobsOnTheReposPoolScaleSetsAreReported(t *testing.T) {
+	r, api, out := setup("o/a")
+	api.runs["o/a"] = []ghrest.Run{run(10, "push", "main")}
+	with := func(id int64, labels ...string) ghrest.Job {
+		j := started(id, 10, "j", 10*time.Second)
+		j.Labels = labels
+		return j
+	}
+	api.jobs[10] = []ghrest.Job{
+		with(1, "ci-a-push"),                // 共用池的 push scale set
+		with(2, "ci-a-pr"),                  // 共用池的 pr scale set
+		with(3, "ubuntu-latest"),            // GitHub-hosted
+		with(4, "self-hosted", "linux"),     // 不是共用池
+		with(5, "ci-b-push"),                // 別的 repo 的 scale set
+		with(6, "a-push"),                   // 沒有 prefix 的名字不是這個池
+		with(7),                             // 沒有 label
+		with(8, "ubuntu-latest", "ci-a-pr"), // 混用時只要有池的 label 就算
+	}
+
+	r.Reconcile(context.Background(), Window{Since: t0})
+
+	got := map[float64]bool{}
+	for _, e := range events(t, out, "job_queue_time") {
+		got[e["job_id"].(float64)] = true
+	}
+	want := map[float64]bool{1: true, 2: true, 8: true}
+	if len(got) != len(want) {
+		t.Fatalf("want jobs %v, got %v", want, got)
+	}
+	for id := range want {
+		if !got[id] {
+			t.Fatalf("want jobs %v, got %v", want, got)
+		}
+	}
+}
+
+func TestPoolNameFollowsRepoNameAndPrefix(t *testing.T) {
+	r, api, out := setup("o/My_Repo.CI")
+	r.ScaleSetPrefix = "pool-"
+	api.runs["o/My_Repo.CI"] = []ghrest.Run{run(10, "pull_request", "x")}
+	ok := started(1, 10, "j", time.Second)
+	ok.Labels = []string{"pool-my-repo-ci-pr"}
+	other := started(2, 10, "j", time.Second) // 預設 label 是 ci-a-push
+	api.jobs[10] = []ghrest.Job{ok, other}
+
+	r.Reconcile(context.Background(), Window{Since: t0})
+
+	ev := events(t, out, "job_queue_time")
+	if len(ev) != 1 || ev[0]["job_id"] != float64(1) {
+		t.Fatalf("got %v", ev)
+	}
+}
+
+func TestCancelledBeforeStartOnHostedRunnerIsNotReported(t *testing.T) {
+	r, api, out := setup("o/a")
+	api.runs["o/a"] = []ghrest.Run{run(10, "pull_request", "x")}
+	api.jobs[10] = []ghrest.Job{{ID: 7, RunID: 10, RunAttempt: 1, Status: "completed", Conclusion: "cancelled",
+		Labels: []string{"ubuntu-latest"}, CreatedAt: t0, StartedAt: t0, CompletedAt: t0.Add(time.Minute)}}
+
+	r.Reconcile(context.Background(), Window{Since: t0})
+
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("expected silence, got %s", out.String())
 	}
 }
