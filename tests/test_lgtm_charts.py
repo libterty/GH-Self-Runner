@@ -692,6 +692,20 @@ def test_each_native_sidecar_has_a_startup_probe_on_its_own_health_port(
     assert int(_env(init)["HEALTH_PORT"]["value"]) == port
 
 
+@pytest.mark.parametrize("name", sorted(SIDECARS))
+def test_each_native_sidecar_gets_five_minutes_to_start(
+    rendered: dict[str, Rendered], name: str
+) -> None:
+    """local 的 sidecar 映像是 amd64、靠 Rosetta 跑，Python 冷啟動實測超過 2 分鐘（2026-12-18）。
+
+    原生 sidecar 一個接一個啟動，給太短的寬限，kubelet 會在同步完之前砍掉它，
+    Grafana 的 release 跟著卡住。
+    """
+    init = {c["name"]: c for c in _grafana_pod(rendered)["initContainers"]}[name]
+    probe = init["startupProbe"]
+    assert probe["periodSeconds"] * probe["failureThreshold"] >= 300
+
+
 def test_the_sidecars_have_the_names_github_runner_checks_for(
     rendered: dict[str, Rendered],
 ) -> None:

@@ -40,6 +40,8 @@ rbac:
 # 先同步完、startupProbe 通過，Grafana 才啟動，所以 Grafana 一起來就帶著 dashboard 與規則。
 # chart 在 init 模式下不再 render 一般的 sidecar container，所以每個 sidecar 只出現一次
 # （tests/test_lgtm_charts.py 檢查）。startupProbe 的埠同時決定 sidecar 的 HEALTH_PORT（chart 的 healthPort 範本）。
+# startupProbe 給 5 分鐘（2 秒 × 150）：local 的 sidecar 映像靠 Rosetta 跑，Python 冷啟動實測超過 2 分鐘，
+# 120 秒時 kubelet 在同步完之前就砍掉它，Grafana 的 release 跟著卡住（2026-12-18）。
 # 只收 {{ lgtm_namespace }} namespace、帶 label 的 ConfigMap（resource: configmap，不看 Secret）。
 sidecar:
   image:
@@ -54,7 +56,7 @@ sidecar:
     startupProbe:
       httpGet: {path: /healthz, port: 8084}
       periodSeconds: 2
-      failureThreshold: 60
+      failureThreshold: 150
     label: {{ lgtm_grafana_dashboard_label }}
     labelValue: "true"
     resource: configmap
@@ -76,7 +78,7 @@ sidecar:
     startupProbe:
       httpGet: {path: /healthz, port: 8081}
       periodSeconds: 2
-      failureThreshold: 60
+      failureThreshold: 150
     label: {{ lgtm_grafana_alert_label }}
     labelValue: "true"
     resource: configmap
