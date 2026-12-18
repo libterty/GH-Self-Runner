@@ -527,22 +527,34 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 
 ### 驗證到哪裡
 
-這個 repo 的共用池**還沒在任何環境部署過**。目前的信心只來自單元測試與靜態檢查：
+共用池在 `local`（Mac 上 OrbStack 的 arm64 機器，映像是 amd64、靠 Rosetta 執行）從零完整部署過一次（2026-12-18），驗證 repo 是一個 private repo，只服務它一個。正式主機還沒部署過。
+
+單元測試與靜態檢查鎖住的部分：
 
 - `ci-scheduler` 的 Go 測試鎖住 listener 的挑選、名額、repo 上限、Pending 的分法、對帳、事件與 runner Pod 的範本（含隨機事件下每個 repo 被指派的 job 不超過上限的 property test、`runner-pod.golden.json`），以及探測的略過、刪除與對帳。
 - `tests/` 用 jinja2 render 模板、求值條件式，鎖住 quota 與 `validate.yml` 的加總（`tests/test_github_runner.py`）、admission 規則的 CEL（`tests/test_runner_admission.py`、`tests/test_listener_secret_admission.py`）、listener 與探測的模板、PAT 的讀法與 `make ci-pat-store`（`tests/test_ci_pat_vault.py`）、workflow 的護欄（`tests/test_ci_workflow.py`）。
 - `make ansible-check` 對範例 inventory 跑 syntax-check 與 ansible-lint（production profile）。
 
-這些都不連主機、不打 GitHub。下面每一項都還沒驗，要等本機的 `local` 從零完整部署一次：
+在 `local` 實際看到的：
 
-- `deploy_runner.yml` 從乾淨的 k3s 跑完 `failed=0`，第二次除了兩個 PAT 的 Secret 之外 `changed=0`；listener Running，驗證 repo 的兩個 scale set 都有 `reconciled`。
-- listener 讀得到節點使用率：`capacity_limit` 的 `usage_ok` 是 `true`，上限從最小值往上加；用 listener 自己的身分讀得到 Node 物件與 kubelet 的 summary。
-- fine-grained PAT 被 `actions/scaleset` 接受、REST 查得到排隊中的 job；拿掉 Actions 讀取時 listener 的 log 出現 `demand_read_failed`。
-- 驗證 repo 的 `CI_SELF_HOSTED` 是 `true` 時，push 的 job 在 `<repo>-push-*` 的 runner 上跑完、PR 的進 `<repo>-pr`；改成 `false` 之後全部在 `ubuntu-latest`。
-- 探測：沒有真實 job 時 `probe_sample` 是 `success`、成功的探測 run 被刪掉；有真實 job 時是 `covered`。
-- `runner-selftest.yml` 全部通過；用 runner、listener、探測各自的身分試越權（讀別人的 Secret、exec、attach、`nodes/proxy`、跨 namespace、建立範本以外的 Pod、取消一般 CI run）都被拒絕。
-- 全部移除把 `ci-runners` 與 cluster 層級的物件清乾淨。
+- `make deploy-site ENV=local` 從乾淨的機器跑完 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed。
+- fine-grained PAT 被 `actions/scaleset` 接受，listener Running，驗證 repo 的兩個 scale set 都有 `reconciled`。
+- listener 用自己的身分讀得到節點使用率：`capacity_limit` 從 1 加到 2，`usage_ok` 是 `true`。
+- `CI_SELF_HOSTED` 是 `true` 時，push 的 `lint` 在 `<repo>-push-*` 的 runner 上跑完並成功，`setup-python`、`setup-terraform` 在 runner 映像裡都能用；PR 的 `lint` 被派到 `<repo>-pr-*` 的 runner（沒等它跑完）。改成 `false` 之後，push 的 job 全部在 `ubuntu-latest`。
+- 探測：有真實 job 時是 `covered`；沒有時 `probe_sample` 是 `success`、接著出現 `probe_run_deleted`，GitHub 上查那個 run 回 404。
+- `runner-selftest.yml` 16 項全部通過（非 root、NoNewPrivs、沒有 ServiceAccount token、連不上 docker.sock、kill 得了子程序、連不上叢集與主機、DNS 只用公網 nameserver）。
+- Grafana 的 `CI` 資料夾有 dashboard「CI runner」與 5 條告警規則，規則的 health 都是 `ok`；dashboard 的 12 個查詢都不報錯，排隊時間、探測、名額這幾類有資料，失敗、取消、被 repo 上限擋下這三類的計數在當時沒有事件，是 0 筆。
+- `make remove-runner ENV=local` 刪掉 `ci-runners`、PriorityClass `ci-runner-low`、兩條 admission 規則與 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。**Grafana 的 CI dashboard 與告警規則不會被刪掉**，移除後仍留在 `monitoring` 裡。
+
+`local` 驗不到、或還沒驗的：
+
+- seccomp 的實際阻擋：`local` 的 Rosetta 自己模擬的系統呼叫（例如 `uname`）不進核心，seccomp 擋不到，只能驗設定檔有套上。要在原生 amd64 的主機上驗。
+- 有 AppArmor 的核心（例如 Ubuntu 26.04）：containerd 預設的 AppArmor 設定檔可能讓 job kill 不了子程序，而 PSS restricted 不准 `Unconfined`。`local` 的核心沒有 AppArmor，這條碰不到。
+- 失敗、取消、被 repo 上限擋下這三類事件發生時，dashboard 的計數畫得對不對。
+- 拿掉 Actions 讀取時 listener 的 log 出現 `demand_read_failed`。
+- 用 runner、listener、探測各自的身分試越權（讀別人的 Secret、exec、attach、`nodes/proxy`、跨 namespace、建立範本以外的 Pod、取消一般 CI run）都被拒絕。`runner-selftest.yml` 只從 runner 裡面檢查，不涵蓋 listener 與探測的身分。
+- 移除後刪 GitHub 上的 scale set：是手動步驟，沒有實測。
 - 在分出名額之後、GitHub 指派之後、Pod 建立被 quota 擋下、Pod 停在 Pending、runner 起來前被取消這幾個位置讓 listener crash：重啟後不重複建 runner、不重複佔名額，job 不會無聲遺失，名額不會永久洩漏。
 - 同一個 scale set 同時有多個 job 排隊、capacity 一次加 1 時，GitHub 先指派最舊的 job。
 - 一個 job 寫超過 ephemeral-storage 的 limit 時被逐出，節點沒有進入 DiskPressure。
-
+- 排隊時間與 Rosetta 下的執行效能：`local` 只驗能不能動。
