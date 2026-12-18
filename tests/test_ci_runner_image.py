@@ -2,9 +2,9 @@
 
 規格見 docs/spec/ci-runner.md〈共用一池與 listener〉〈runner Pod 的隔離〉。
 進入點腳本在 tmp_path 裡用假的 env.sh、run.sh 實際跑：
-JIT 設定交給 run.sh、不印出來，沒有 JIT 設定就失敗。
+JIT 設定只經由環境變數交給 run.sh（不放進 argv）、不印出來，沒有 JIT 設定就失敗。
 刻意不測、只能在主機上驗的：docker build 真的建得起來、
-官方映像的 run.sh 吃不吃這份 JIT 設定。
+官方映像的 run.sh 不帶參數時會不會從環境變數讀到這份 JIT 設定。
 
 還沒有的斷言，等對應的檔案搬進來時補回：底層映像的版本跟 group_vars/all/versions.yml 一致、
 USER 的 uid 跟 group_vars/all/github_runner.yml 一致、bundle role 怎麼建映像與寫紀錄檔。
@@ -80,6 +80,7 @@ def test_the_image_runs_as_the_numeric_runner_user_with_the_entrypoint() -> None
 FAKE_ENV = "#!/usr/bin/env bash\necho env > .env\n"
 FAKE_RUN = (
     '#!/usr/bin/env bash\nls -A > "$LOG_DIR/run-saw"\nprintf "%s\\n" "$@" > "$LOG_DIR/run-args"\n'
+    'printf "%s" "${ACTIONS_RUNNER_INPUT_JITCONFIG-}" > "$LOG_DIR/run-env"\n'
     "echo running\n"
 )
 
@@ -115,16 +116,16 @@ def _entrypoint(
 JIT = "eyJ0b2tlbiI6IlNFQ1JFVC1KSVQtQ09ORklHIn0="
 
 
-def test_jit_starts_the_runner_with_the_jit_config_and_needs_no_registration(
+def test_jit_hands_the_jit_config_through_the_environment_not_argv(
     runner: dict[str, Path],
 ) -> None:
     result = _entrypoint(runner, "jit", ACTIONS_RUNNER_INPUT_JITCONFIG=JIT)
     assert result.returncode == 0, result.stderr
     assert "running" in result.stdout
-    assert (runner["log"] / "run-args").read_text(encoding="utf-8").split() == [
-        "--jitconfig",
-        JIT,
-    ]
+    args = (runner["log"] / "run-args").read_text(encoding="utf-8")
+    assert JIT not in args, "JIT 設定不能出現在 run.sh 的命令列"
+    assert "--jitconfig" not in args
+    assert (runner["log"] / "run-env").read_text(encoding="utf-8") == JIT
     saw = (runner["log"] / "run-saw").read_text(encoding="utf-8").split()
     assert ".env" in saw, "先產生 .env 再啟動 runner"
 
