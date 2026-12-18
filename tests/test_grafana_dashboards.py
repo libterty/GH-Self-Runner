@@ -482,6 +482,33 @@ def test_ci_runner_dashboard_has_the_four_views_the_spec_lists() -> None:
     assert [p for p in panels if p["type"] == "alertlist"], "沒有告警清單面板"
 
 
+def test_the_success_rate_shows_zero_when_every_sample_failed() -> None:
+    """分子只查成功樣本的話，全部失敗時分子沒有 series，相除後那個 repo 整條消失，看起來像沒有資料。
+
+    分子要用同一個 repo 的全部樣本乘 0 補齊：全部失敗是 0%，完全沒有探測樣本才是無資料。
+    """
+    rates = [
+        str(t["expr"])
+        for p in _panels(_ci_runner())
+        if p.get("title") == "探測成功率"
+        for t in p.get("targets", [])
+    ]
+    assert len(rates) == 1, rates
+    (expr,) = rates
+    samples = (
+        'count_over_time({namespace="ci-runners", container="probe"} | json'
+        ' | event="probe_sample" [$__auto])'
+    )
+    succeeded = (
+        'count_over_time({namespace="ci-runners", container="probe"} | json'
+        ' | event="probe_sample" | result=~"success|covered" [$__auto])'
+    )
+    assert expr == (
+        f"(sum by (repo) ({succeeded}) or (sum by (repo) ({samples}) * 0))"
+        f" / sum by (repo) ({samples})"
+    )
+
+
 def test_ci_runner_dashboard_shows_the_slots_of_every_repo() -> None:
     """每個 repo 的佔用與因上限沒分的次數。
     listener 的事件只從 listener container 讀：runner Pod 的 stdout 是 job 的輸出，可以偽造。"""

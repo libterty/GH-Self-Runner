@@ -2,7 +2,7 @@
 # bin/ 由 deploy_k3s.yml 的 pre_tasks 建好（只有 root 進得去）。
 - name: Install helm for GH-Self-Runner
   ansible.builtin.copy:
-    src: "{{ bundle_dir }}/helm/linux-{{ target_arch }}/helm"
+    src: "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ target_arch }}/helm"
     dest: "{{ infra_helm_path }}"
     owner: root
     group: root

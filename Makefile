@@ -27,7 +27,8 @@ PYYAML_VERSION := 6.0.4
 SECRETS_TOOL ?= uv run --no-project --python '$(SECRETS_PYTHON)' --with ansible-core==$(ANSIBLE_CORE_VERSION) --with pyyaml==$(PYYAML_VERSION) python scripts/secrets_vault.py
 # ci-pat-store 存哪一把：listener、probe 或 both。
 FOR ?=
-# deploy-runner：這個環境有 PAT 的加密檔時才問 vault 密碼（沒有加密檔就退回環境變數與提示輸入）
+# deploy-runner：這個環境有 PAT 的加密檔時才問 vault 密碼（沒有加密檔就退回環境變數與提示輸入）。
+# remove-runner 不用它：移除不讀加密檔
 CI_PAT_VAULT = $(INVENTORIES_DIR)/$(ENV)/ci-runner.vault
 CI_PAT_VAULT_ARGS = $(if $(wildcard $(CI_PAT_VAULT)),--ask-vault-pass)
 # 語法檢查時對每個存在的 playbook 跑；之後新增的 deploy_*.yml、bundle.yml、site.yml 會自動加進來。
@@ -36,7 +37,7 @@ PLAYBOOKS := $(wildcard site.yml deploy_*.yml bundle.yml)
 .PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
 	rulesync rulesync-check docs docs-check ansible-check deploy-inventory \
 	deploy-bundle deploy-k3s deploy-k3s-check deploy-observability deploy-observability-check \
-	deploy-runner deploy-runner-check ci-pat-store check
+	deploy-runner deploy-runner-check remove-runner ci-pat-store check
 
 help:
 	@echo "設定"
@@ -67,7 +68,7 @@ help:
 	@echo "  make deploy-observability-check ENV=local    deploy_observability.yml --check --diff"
 	@echo "  make deploy-runner ENV=local         deploy_runner.yml：部署共用池、升版（PAT 從 inventories/<環境>/ci-runner.vault 讀，會問 vault 密碼；沒有加密檔時讀 CI_LISTENER_PAT、CI_PROBE_PAT 或照提示輸入）"
 	@echo "  make deploy-runner-check ENV=local   deploy_runner.yml --check --diff（不問 PAT、不建 Secret）"
-	@echo "  移除共用池：make deploy-runner ENV=local ANSIBLE_ARGS='-e github_runner_state=absent'"
+	@echo "  make remove-runner ENV=local         deploy_runner.yml -e github_runner_state=absent：移除共用池（不要 PAT，不讀加密檔、不問 vault 密碼）"
 	@echo "  make ci-pat-store FOR=<listener|probe|both> [ENV=local]  不回顯地讀一把 GitHub PAT，加密進 inventories/<環境>/ci-runner.vault（不進版控，要另外備份）"
 
 doctor:
@@ -187,6 +188,10 @@ deploy-runner: deploy-inventory
 
 deploy-runner-check: deploy-inventory
 	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_runner.yml --check --diff $(ANSIBLE_ARGS)
+
+# 移除共用池：不要 PAT，所以不帶 --ask-vault-pass（deploy_runner.yml 在 absent 時也不讀加密檔）
+remove-runner: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_runner.yml -e github_runner_state=absent $(ANSIBLE_ARGS)
 
 # 值不當程式碼代進 shell：每個值先用 shq 包成單引號字串（內含的 ' 換成 '\'' ），指派給 shell 變數，之後只引用 "$$VAR"。
 shq = '$(subst ','\'',$(1))'

@@ -50,10 +50,23 @@
     checksum: sha256:https://get.helm.sh/{{ bundle_helm_file }}.sha256sum
     mode: "0600"
 
+# 解壓縮到帶版本的目錄：creates 的路徑不含版本的話，改了 helm_version 後舊的 helm 還在，就不會重新解壓縮，
+# helm role 會繼續裝舊版
+- name: Create the directory for this helm version
+  ansible.builtin.file:
+    path: "{{ bundle_dir }}/helm/{{ helm_version }}"
+    state: directory
+    mode: "0700"
+
 - name: Unpack helm
   ansible.builtin.command:
-    argv: [tar, -xzf, "{{ bundle_dir }}/helm/{{ bundle_helm_file }}", -C, "{{ bundle_dir }}/helm"]
-    creates: "{{ bundle_dir }}/helm/linux-{{ target_arch }}/helm"
+    argv:
+      - tar
+      - -xzf
+      - "{{ bundle_dir }}/helm/{{ bundle_helm_file }}"
+      - -C
+      - "{{ bundle_dir }}/helm/{{ helm_version }}"
+    creates: "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ target_arch }}/helm"
 
 # ---------------------------------------------------------------------------
 # 觀測元件（Loki、Grafana、Alloy）的 helm chart：helm pull 固定版本，下載後核對 versions.yml 的 sha256

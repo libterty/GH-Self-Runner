@@ -147,20 +147,39 @@ def test_bundle_packs_exactly_the_union_of_image_lists() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_helm_is_unpacked_to_the_path_the_roles_copy_from() -> None:
-    """helm/linux-<arch>/helm 這個路徑 bundle 一定要產出：helm role 從那裡複製。"""
-    unpack = _named("Unpack helm")
-    assert unpack["ansible.builtin.command"]["creates"] == (
-        "{{ bundle_dir }}/helm/linux-{{ target_arch }}/helm"
-    )
-    copies = [
+HELM_BINARY = "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ target_arch }}/helm"
+
+
+def _helm_role_copies() -> list[str]:
+    return [
         t["ansible.builtin.copy"]["src"]
         for t in tasks_in(ROLES / "helm" / "tasks" / "main.yml")
         if module_of(t) == "ansible.builtin.copy" and "helm" in str(t)
     ]
-    assert "{{ bundle_dir }}/helm/linux-{{ target_arch }}/helm" in copies
+
+
+def test_helm_is_unpacked_to_the_path_the_roles_copy_from() -> None:
+    """helm/<版本>/linux-<arch>/helm 這個路徑 bundle 一定要產出：helm role 從那裡複製。"""
+    unpack = _named("Unpack helm")["ansible.builtin.command"]
+    assert unpack["creates"] == HELM_BINARY
+    assert unpack["argv"][-2:] == ["-C", "{{ bundle_dir }}/helm/{{ helm_version }}"]
+    made = _named("Create the directory for this helm version")["ansible.builtin.file"]
+    assert made["path"] == "{{ bundle_dir }}/helm/{{ helm_version }}"
+    assert HELM_BINARY in _helm_role_copies()
     download = _named("Download helm")["ansible.builtin.get_url"]
     assert download["checksum"].startswith("sha256:https://get.helm.sh/")
+
+
+def test_a_new_helm_version_is_unpacked_again_and_installed() -> None:
+    """creates 與 helm role 的 src 都要含 helm_version。
+
+    不含的話升版後舊的 helm 還在，不會重新解壓縮，主機也會繼續裝到舊版。
+    """
+    unpack = _named("Unpack helm")["ansible.builtin.command"]
+    assert "{{ helm_version }}" in unpack["creates"]
+    copies = _helm_role_copies()
+    assert copies
+    assert all("{{ helm_version }}" in src for src in copies), copies
 
 
 def test_bundle_pulls_the_pinned_lgtm_charts_and_checks_each_sha256() -> None:

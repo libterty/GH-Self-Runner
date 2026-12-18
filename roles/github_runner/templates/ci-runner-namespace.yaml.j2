@@ -3,6 +3,7 @@
    - ResourceQuota：所有 Pod 的 limits 合計與 Pod 數（〈資源上限〉）。有了它，沒寫 requests 與 limits 的 Pod 會被拒絕。
    - ServiceAccount ci-runner：listener 建的 runner Pod 用（admission 只允許它），不綁任何 Role，也不掛 token。
    - NetworkPolicy：只選 runner Pod（component: runner）。之後在這個 namespace 加要連 k3s API 的 Pod 時不能被它選中。
+     podSelector 的每個 label 都要由 ci-runner-admission.yaml.j2 鎖住，否則 listener 能建出不受它限制的 Pod。
      不接受任何 ingress；egress 只放行 0.0.0.0/0 扣掉私有與本機網段（〈runner Pod 的網路〉）。
    - PriorityClass：cluster 層級，runner Pod 用。比預設低、不搶佔（〈資源上限〉）。
      Namespace 一定要留在第一份文件：present.yml 先單獨套用第一份。 #}

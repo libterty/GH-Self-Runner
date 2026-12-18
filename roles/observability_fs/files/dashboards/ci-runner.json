@@ -194,7 +194,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "探測成功率",
-      "description": "每個 repo 的探測 success 或 covered 占全部樣本的比例。covered 是那一輪沒探測，因為最近 10 分鐘內已經有真實 job 在共用池上跑過。",
+      "description": "每個 repo 的探測 success 或 covered 占全部樣本的比例。covered 是那一輪沒探測，因為最近 10 分鐘內已經有真實 job 在共用池上跑過。全部失敗時顯示 0%；那段時間沒有任何探測樣本才是無資料。",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -212,7 +212,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" | result=~\"success|covered\" [$__auto])) / sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" [$__auto]))",
+          "expr": "(sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" | result=~\"success|covered\" [$__auto])) or (sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" [$__auto])) * 0)) / sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" [$__auto]))",
           "queryType": "range",
           "legendFormat": "{{repo}}"
         }

@@ -3,7 +3,7 @@
 # runner 版本在 versions.yml。
 
 # present 部署共用池；absent 刪掉 namespace 與 cluster 層級的物件。
-# 全部移除：make deploy-runner ENV=<環境> ANSIBLE_ARGS='-e github_runner_state=absent'
+# 全部移除：make remove-runner ENV=<環境>（不要 PAT，不讀加密檔）
 github_runner_state: present
 
 # deploy_runner.yml 只接受這些環境的 inventory（inventories/<環境>/ 的目錄名稱），其他環境一律停

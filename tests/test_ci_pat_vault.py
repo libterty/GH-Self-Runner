@@ -293,18 +293,29 @@ def test_deploy_runner_reads_the_vault_file_on_the_mac_with_no_log() -> None:
 
 
 @pytest.mark.parametrize(
-    ("exists", "check_mode", "reads"),
-    [(True, False, True), (False, False, False), (True, True, False), (False, True, False)],
+    ("state", "exists", "check_mode", "reads"),
+    [
+        ("present", True, False, True),
+        ("present", False, False, False),
+        ("present", True, True, False),
+        ("present", False, True, False),
+        # 移除不要 PAT：加密檔在也不讀，沒有 vault 密碼（或加密檔壞了）時仍然能移除
+        ("absent", True, False, False),
+        ("absent", False, False, False),
+        ("absent", True, True, False),
+    ],
 )
-def test_the_vault_file_is_read_only_when_it_exists_and_never_in_check_mode(
-    exists: bool, check_mode: bool, reads: bool
+def test_the_vault_file_is_read_only_to_deploy_when_it_exists_and_never_in_check_mode(
+    state: str, exists: bool, check_mode: bool, reads: bool
 ) -> None:
     task = _read_vault_task()
     env = jinja_env()
     env.tests["file"] = lambda path: exists and path == "/inv/local/ci-runner.vault"
     expression = " and ".join(f"({w})" for w in task["when"])
     held = env.compile_expression(expression)(
-        github_runner_ci_vault_file="/inv/local/ci-runner.vault", ansible_check_mode=check_mode
+        github_runner_ci_vault_file="/inv/local/ci-runner.vault",
+        ansible_check_mode=check_mode,
+        github_runner_state=state,
     )
     assert bool(held) is reads
 
@@ -328,6 +339,16 @@ def test_make_deploy_runner_asks_for_the_vault_password_only_when_the_file_exist
     assert "--ask-vault-pass" in _make_dry_run("deploy-runner", str(tmp_path))
     # --check 不讀加密檔，也就不問 vault 密碼
     assert "--ask-vault-pass" not in _make_dry_run("deploy-runner-check", str(tmp_path))
+
+
+def test_make_remove_runner_removes_without_asking_for_the_vault_password(tmp_path) -> None:
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local" / "ci-runner.vault").write_bytes(VAULT_HEADER)
+    out = _make_dry_run("remove-runner", str(tmp_path))
+    (command,) = [line for line in out.splitlines() if "deploy_runner.yml" in line]
+    assert "-e github_runner_state=absent" in command
+    assert "--ask-vault-pass" not in command
+    assert "--check" not in command
 
 
 def test_make_ci_pat_store_runs_the_tool_with_the_environment_and_target() -> None:

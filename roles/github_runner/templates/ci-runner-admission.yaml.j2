@@ -23,6 +23,13 @@
 (has({{ resources }}.limits) && 'nvidia.com/gpu' in {{ resources }}.limits)
 || (has({{ resources }}.requests) && 'nvidia.com/gpu' in {{ resources }}.requests)
 {%- endmacro -%}
+{#- runner NetworkPolicy（ci-runner-namespace.yaml.j2）的 podSelector 選的 label。admission 要鎖住每一個鍵與值：
+   少鎖一個，listener 就能建出 NetworkPolicy 選不到的 Pod，而 namespace 沒有預設拒絕，那個 Pod 的網路完全不受限。 -#}
+{%- set runner_labels = {'app.kubernetes.io/name': 'ci-runner', 'app.kubernetes.io/component': 'runner'} -%}
+{%- set runner_label_checks = [] -%}
+{%- for key, value in runner_labels.items() -%}
+{%- set _ = runner_label_checks.append("'" ~ key ~ "' in object.metadata.labels && object.metadata.labels['" ~ key ~ "'] == '" ~ value ~ "'") -%}
+{%- endfor -%}
 {%- set flat = {
   'listenerUser': "request.userInfo.username == '" ~ ('system:serviceaccount:' ~ github_runner_namespace ~ ':ci-listener') ~ "'",
   'noHostNetwork': '!(has(object.spec.hostNetwork) && object.spec.hostNetwork)',
@@ -43,7 +50,7 @@
   'noPrivilegeEscalation': every_container('!(has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation)'),
   'noEnvFrom': every_container('!has(c.envFrom) || size(c.envFrom) == 0'),
   'secretRefsOwnJit': every_container('!has(c.env) || !c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && e.valueFrom.secretKeyRef.name != variables.jitSecretName)'),
-  'runnerLabel': "has(object.metadata.labels) && 'app.kubernetes.io/component' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/component'] == 'runner'",
+  'runnerLabels': 'has(object.metadata.labels) && ' ~ (runner_label_checks | join(' && ')),
 } -%}
 {%- macro rule(key, message) %}
     - expression: {{ (flat[key] | replace('\n', ' ')) | to_json }}
@@ -89,7 +96,7 @@ spec:
 {{ rule('noPrivilegeEscalation', 'listener 建的 Pod 不能 allowPrivilegeEscalation') }}
 {{ rule('noEnvFrom', 'listener 建的 Pod 不能用 envFrom') }}
 {{ rule('secretRefsOwnJit', 'listener 建的 Pod 的 secretKeyRef 只能指向 jit-<Pod 名稱>') }}
-{{ rule('runnerLabel', 'listener 建的 Pod 一定要有 label app.kubernetes.io/component: runner') }}
+{{ rule('runnerLabels', 'listener 建的 Pod 一定要有 label app.kubernetes.io/name: ci-runner 與 app.kubernetes.io/component: runner（runner 的 NetworkPolicy 靠這兩個 label 選中它）') }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

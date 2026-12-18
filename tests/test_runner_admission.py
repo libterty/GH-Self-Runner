@@ -231,18 +231,19 @@ def _env(name: str | None, **value_from: Any) -> Any:
     return change
 
 
-def _label(value: str | None) -> Any:
+def _label(value: str | None, key: str = "app.kubernetes.io/component") -> Any:
     def change(pod: Doc) -> None:
         labels = pod["metadata"]["labels"]
         if value is None:
-            del labels["app.kubernetes.io/component"]
+            del labels[key]
         else:
-            labels["app.kubernetes.io/component"] = value
+            labels[key] = value
 
     return change
 
 
 GPU = "nvidia.com/gpu"
+NAME_LABEL = "app.kubernetes.io/name"
 DENIED = [
     ("hostPath", _set("volumes", [{"name": "h", "hostPath": {"path": "/"}}]), "hostPath"),
     ("hostNetwork", _set("hostNetwork", True), "hostNetwork"),
@@ -332,6 +333,8 @@ DENIED = [
     ("label 少了 component", _label(None), "component: runner"),
     ("label component 不是 runner", _label("listener"), "component: runner"),
     ("沒有任何 label", lambda p: p["metadata"].pop("labels"), "component: runner"),
+    ("label 少了 name", _label(None, NAME_LABEL), "name: ci-runner"),
+    ("label name 不是 ci-runner", _label("other", NAME_LABEL), "name: ci-runner"),
 ]
 
 
@@ -342,6 +345,40 @@ def test_each_template_violation_is_denied_for_the_right_reason(
     failed = _failed_messages(_mutated(change))
     assert failed, label
     assert any(expected.lower() in message.lower() for message in failed), (label, failed)
+
+
+def _runner_network_policy_selector() -> dict[str, str]:
+    docs = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_variables())
+    (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
+    selector = policy["spec"]["podSelector"]["matchLabels"]
+    assert isinstance(selector, dict)
+    return selector
+
+
+def test_a_pod_without_the_name_label_is_denied() -> None:
+    """少了 app.kubernetes.io/name 的 Pod 不會被 runner 的 NetworkPolicy 選中，網路不受限。"""
+    failed = _failed_messages(_mutated(_label(None, NAME_LABEL)))
+    assert any("app.kubernetes.io/name: ci-runner" in m for m in failed), failed
+
+
+def test_the_admission_locks_every_label_the_runner_network_policy_selects() -> None:
+    """NetworkPolicy 的 podSelector 每一個鍵與值，少了或值不同都要被 admission 擋下。
+
+    兩份模板都 render 出來比對，不寫死 label：
+    以後 podSelector 多了一個鍵而 admission 沒跟上，這裡就會失敗。
+    """
+    selector = _runner_network_policy_selector()
+    print(f"runner NetworkPolicy 的 podSelector 有 {len(selector)} 個 label")
+    assert selector
+    assert _failed_messages(_legal_pod()) == []
+    assert {k: _legal_pod()["metadata"]["labels"].get(k) for k in selector} == selector
+    unguarded = []
+    for key, value in selector.items():
+        if not _failed_messages(_mutated(_label(None, key))):
+            unguarded.append(f"少了 {key}")
+        if not _failed_messages(_mutated(_label(value + "-other", key))):
+            unguarded.append(f"{key} 的值不是 {value}")
+    assert unguarded == [], unguarded
 
 
 def test_a_pod_without_a_name_cannot_reference_any_jit_secret() -> None:
@@ -437,12 +474,10 @@ def test_the_pod_the_listener_really_builds_is_allowed() -> None:
 def test_the_policy_names_are_the_ones_pod_go_uses() -> None:
     consts = _pod_go_consts()
     text = json.dumps(_policy())
-    # runner 的 label：app.kubernetes.io/component == runner
-    assert f"'{consts['labelComponent']}' in object.metadata.labels" in text
-    assert (
-        f"object.metadata.labels['{consts['labelComponent']}'] == '{consts['componentValue']}'"
-        in text
-    )
+    # runner 的 label：app.kubernetes.io/component == runner、app.kubernetes.io/name == ci-runner
+    for key, value in (("labelComponent", "componentValue"), ("labelName", "nameValue")):
+        assert f"'{consts[key]}' in object.metadata.labels" in text
+        assert f"object.metadata.labels['{consts[key]}'] == '{consts[value]}'" in text
     assert f"object.spec.serviceAccountName == '{consts['serviceAccount']}'" in text
     assert f"object.spec.priorityClassName == '{consts['priorityClass']}'" in text
     assert "'jit-' + object.metadata.name" in text

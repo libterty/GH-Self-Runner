@@ -1,13 +1,14 @@
 # self-hosted CI runner 的共用池：k3s 裡 ci-runners namespace 的 listener 與它依需求建出來的 runner Pod
 # （roles/github_runner）。規格見 docs/spec/ci-runner.md，操作見 docs/runbook/runbook-ci-runner.md。
-# 入口是 make deploy-runner ENV=<環境> 與 make deploy-runner-check ENV=<環境>。
+# 入口是 make deploy-runner ENV=<環境>、make deploy-runner-check ENV=<環境>，移除用 make remove-runner ENV=<環境>。
 # 只部署在 github_runner_environments 列的環境：其他環境的 inventory 一律停。
 #
 # PAT（fine-grained，listener 與探測各一把）：先讀 Mac 上的 inventories/<環境>/ci-runner.vault
 # （make ci-pat-store 寫的，鍵是 listener 與 probe；make deploy-runner 有這個檔就加 --ask-vault-pass）。
 # 加密檔不存在、或裡面沒有那一把時，退回環境變數 CI_LISTENER_PAT、CI_PROBE_PAT，再沒有就提示輸入（不回顯）。
 # 沒有 listener 的 PAT 就停下，什麼都不改；沒有探測的 PAT 就跳過探測的部署。
-# --check 不讀加密檔、不問、不建 Secret。映像只從 bundle/ 匯入（先跑 make deploy-bundle）。
+# --check 不讀加密檔、不問、不建 Secret。移除（github_runner_state: absent）不要 PAT，也不讀加密檔：
+# 加密檔弄丟或忘了 vault 密碼時仍然能移除。映像只從 bundle/ 匯入（先跑 make deploy-bundle）。
 # 沒有註冊 token：runner 由 listener 用 JIT 設定建立。
 - name: Deploy or remove the self-hosted CI runners
   hosts: all
@@ -42,6 +43,7 @@
         name: github_runner_ci_vault
       no_log: true
       when:
+        - github_runner_state == 'present'
         - github_runner_ci_vault_file is file
         - not ansible_check_mode
 
