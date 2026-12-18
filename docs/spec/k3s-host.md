@@ -12,7 +12,7 @@ Loki、Grafana、Alloy 見 [`observability.md`](./observability.md)；叢集裡�
 | 部署機 | `deploy machine` | 跑 `bundle.yml` 與 `deploy_*.yml`、`site.yml` 的那台，一律是管理者的 Mac。Ansible 從 Mac 經 SSH 連主機，不把 repo 放到主機上跑。 |
 | 叢集 | `cluster` | 主機上的單節點 k3s，跑觀測元件與共用池。 |
 | 打包 | `bundle` | `bundle.yml` 在 Mac 上把 k3s、helm、chart、映像下載或建好，放進 repo 根目錄的 `bundle/`（不進版控）。`deploy_*.yml` 只從 `bundle/` 複製到主機，主機不連任何 registry。 |
-| 映像清單 | `image list` | `group_vars/all/images.yml` 的 `lgtm_images`：Loki、Grafana、Alloy 與 Alloy chart 的 config reloader，共 4 個。每筆是 `ref`（tag）加 `digest`。共用池的 runner 映像與工具映像是自己建的，不在清單裡，見〈打包〉。 |
+| 映像清單 | `image list` | `group_vars/all/images.yml` 的 `lgtm_images`：Loki、Grafana、Alloy、Alloy chart 的 config reloader 與 Grafana chart 的 k8s-sidecar，共 5 個。每筆是 `ref`（tag）加 `digest`。共用池的 runner 映像與工具映像是自己建的，不在清單裡，見〈打包〉。 |
 | 部署目錄 | `infra_deploy_dir` | `/var/lib/gh-self-runner`，root 擁有、0700。放 `k3s-install.sh`、`manifests/`、`airgap/`、`charts/`、`bin/helm` 與設定檔的備份。 |
 | 這個 repo 的 helm | `infra_helm_path` | `/var/lib/gh-self-runner/bin/helm`，裝 Loki、Grafana、Alloy 用。不在 PATH 上。 |
 | 叢集讀得到 | `kube_cluster_reachable` | 一次執行裡只算一次的 fact。正式跑一律是 true；`--check` 時探測 `k3s kubectl get --raw /readyz`，失敗就是 false。 |
@@ -30,8 +30,8 @@ Loki、Grafana、Alloy 見 [`observability.md`](./observability.md)；叢集裡�
 |---|---|---|
 | 1 | preflight：`roles/preflight` 檢查 inventory（見〈inventory 的必填值〉），再以 root 跑 `observability_fs` 的 `disk.yml` 量資料磁碟的剩餘空間（見 [`observability.md`](./observability.md)〈安裝前的磁碟檢查〉） | 不動；量磁碟那一步要 root |
 | 2 | `deploy_k3s.yml`：建 `infra_deploy_dir` 與子目錄，接著 k3s、helm | 動 |
-| 3 | `deploy_observability.yml`：匯入 `lgtm_images`，裝 Loki、Grafana、Alloy 與 CI 的告警、dashboard | 動 |
-| 4 | `deploy_runner.yml`：共用池，見 [`ci-runner.md`](./ci-runner.md)〈部署與註冊〉 | 動 |
+| 3 | `deploy_observability.yml`：匯入 `lgtm_images`，裝 Loki、Grafana（帶 dashboard 與告警的 sidecar）、Alloy | 動 |
+| 4 | `deploy_runner.yml`：共用池與 CI 的 dashboard、告警規則（ConfigMap），見 [`ci-runner.md`](./ci-runner.md)〈部署與註冊〉 | 動 |
 
 **preflight 擋錯的環境：inventory 的目錄名稱不在 `github_runner_environments` 時，`site.yml` 在裝 k3s 之前就停下。** `deploy_runner.yml` 自己也擋，但單獨跑 `deploy_k3s.yml` 或 `deploy_observability.yml` 時沒有這道檢查。
 
@@ -225,11 +225,11 @@ Mac 這一側：skopeo、docker 加 buildx、helm（打包）、uv（`make deplo
 
 ### label
 
-每個由這個 repo 建的物件都帶 `gh-self-runner/managed-by: gh-self-runner`（`infra_managed_by`）。值只記是誰裝的，不是擁有權：monitoring 的 namespace 與 NetworkPolicy、Grafana 的 admin Secret、dashboard 的 ConfigMap、`ci-runners` 的所有物件與共用池的 cluster 層級物件。listener 建的 runner Pod 也帶同一個 label（值寫在 `ci-scheduler/internal/kube/pod.go`）。
+每個由這個 repo 建的物件都帶 `gh-self-runner/managed-by: gh-self-runner`（`infra_managed_by`）。值只記是誰裝的，不是擁有權：monitoring 的 namespace、NetworkPolicy 與 Grafana sidecar 的 Role、Grafana 的 admin Secret、CI 的 dashboard 與告警的 ConfigMap（`github_runner` 建）、`ci-runners` 的所有物件與共用池的 cluster 層級物件。listener 建的 runner Pod 也帶同一個 label（值寫在 `ci-scheduler/internal/kube/pod.go`）。
 
 **改 `infra_managed_by` 時，`pod.go` 的 `managedByValue` 要一起改：兩邊各寫一份，不同步的話 runner Pod 的 label 跟其他物件對不上，不會有任何錯誤。**
 
-`observability_fs` 刪多出來的 dashboard ConfigMap 時讀的是另一個 label `gh-self-runner/grafana-dashboard: "true"`，見 [`observability.md`](./observability.md)〈Grafana 的 dashboard〉。
+Grafana 的兩個 sidecar 收 ConfigMap 時讀的是另外兩個 label：`gh-self-runner/grafana-dashboard: "true"` 與 `gh-self-runner/grafana-alert: "true"`，見 [`observability.md`](./observability.md)〈Grafana 的 dashboard 與告警 sidecar〉。
 
 ### 驗證到哪裡
 

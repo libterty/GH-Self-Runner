@@ -26,7 +26,7 @@
 | 2 | 新 repo 的 PR | `runs-on` 改成看 `CI_SELF_HOSTED`、加 `ci-probe.yml` 與 `runner-selftest.yml`、處理 sudo 與預裝工具 | 不變：`CI_SELF_HOSTED` 還沒設，全跑 `ubuntu-latest` | 3、4 |
 | 3 | GitHub | listener 與探測的 PAT 涵蓋新 repo | 不變 | 5 |
 | 4 | 這個 repo 的 PR | `github_runner_repos` 加一筆、告警的 repo 清單加一筆；需要時改 `images/ci-runner/Dockerfile` | 不變 | 6 |
-| 5 | Mac | `make deploy-runner ENV=<環境>`，listener 建新 repo 的兩個 scale set，探測開始探它；再 `make deploy-observability ENV=<環境>` 更新告警規則 | 不變（`CI_SELF_HOSTED` 還沒設，探測的 job 也跑在 `ubuntu-latest`） | 7 |
+| 5 | Mac | `make deploy-runner ENV=<環境>`，listener 建新 repo 的兩個 scale set，探測開始探它；告警規則（`ci-runner-probe-failing` 的 repo 清單）跟著 `make deploy-runner` 一起更新 | 不變（`CI_SELF_HOSTED` 還沒設，探測的 job 也跑在 `ubuntu-latest`） | 7 |
 | 6 | 新 repo | 跑自我檢查 | 不變 | 8 |
 | 7 | 新 repo | `CI_SELF_HOSTED=true` | 搬過去的 job 跑在共用池 | 9 |
 
@@ -193,7 +193,7 @@ listener 要在新 repo 建 scale set、查排隊，探測要在新 repo dispatc
    ```
 
    沒有 Pod 數，也不用改 quota。預設分支不是 `main` 時，一起在 `github_runner_probe_refs` 加一筆。
-2. 改 `roles/observability_fs/files/alerts/ci-runner.yaml` 的 `ci-runner-probe-failing`：查詢最後每個 repo 各有一段 `or label_replace(vector(0), "repo", "<owner>/<repo>", "", "")`，加上新 repo 的那一段。少了這段，新 repo 完全沒有探測樣本時不會觸發告警；`tests/test_ci_runner_alerts.py` 會比對兩邊的 repo 清單。
+2. 改 `roles/github_runner/files/ci-runner-alerts.yaml` 的 `ci-runner-probe-failing`：查詢最後每個 repo 各有一段 `or label_replace(vector(0), "repo", "<owner>/<repo>", "", "")`，加上新 repo 的那一段。少了這段，新 repo 完全沒有探測樣本時不會觸發告警；`tests/test_ci_runner_alerts.py` 會比對兩邊的 repo 清單。
 3. 需要的話一起改 Dockerfile（〈job 裡有 sudo 的步驟〉）。
 4. `make check`，開 PR、合併進 `main`。
 
@@ -226,13 +226,7 @@ listener 要在新 repo 建 scale set、查排隊，探測要在新 repo dispatc
 
    `inventories/local/ci-runner.vault` 存在時會問 vault 密碼，裡面要同時有 `listener` 與 `probe` 兩把（沒有加密檔時讀 `CI_LISTENER_PAT`、`CI_PROBE_PAT` 或提示輸入）。結尾 `failed=0`。PAT 怎麼交給 playbook 見 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈部署或重新部署〉。
 
-   接著更新 Grafana 的告警規則。`make deploy-runner` 只部署共用池，〈改這個 repo 的 repo 清單〉第 2 步改的 `ci-runner-probe-failing` 要靠觀測元件的部署才會生效；沒跑的話，新 repo 完全沒有探測樣本時不會告警：
-
-   ```bash
-   make deploy-observability ENV=local
-   ```
-
-   結尾 `failed=0`。
+   告警規則也在這一步更新：`ci-runner-probe-failing` 的 repo 清單（〈改這個 repo 的 repo 清單〉第 2 步改的）在 `roles/github_runner/files/ci-runner-alerts.yaml`，`make deploy-runner` 把它放進 `monitoring` 的 ConfigMap，Grafana 的 sidecar 收進去。不用另外跑 `make deploy-observability`。
 3. 確認 listener 連上新 repo 的兩個 scale set（在 Mac 上，用連得到叢集的 kubectl，或經 SSH 在主機上跑 `sudo k3s kubectl`）：
 
    ```bash
@@ -319,7 +313,7 @@ gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 
 1. 先〈回退〉：`CI_SELF_HOSTED` 改成 `false`，取消還在排隊的 run。
 2. 在 Mac 上從 `github_runner_repos` 拿掉那一筆（`github_runner_probe_refs` 有它的話一起拿掉），`ci-runner-probe-failing` 告警裡那個 repo 的 `label_replace` 那一段也拿掉，`make check`，開 PR、合併進 `main`。新 repo 的 `runs-on`、`ci-probe.yml` 與 `runner-selftest.yml` 可以留著：`CI_SELF_HOSTED` 是 `false` 就不會用到，探測也不再 dispatch 它。
-3. 照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈部署或重新部署〉跑 `make deploy-runner-check ENV=local`（diff 是 `ci-listener-config` 的 `repos` 與 `ci-probe` 的 `PROBE_REPOS` 少了那個 repo），再帶著**兩把** PAT 跑 `make deploy-runner ENV=local`，結尾 `failed=0`。最後跑 `make deploy-observability ENV=local` 更新告警規則，結尾 `failed=0`；沒跑的話，拿掉的 repo 沒有探測樣本，`ci-runner-probe-failing` 會一直觸發。
+3. 照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈部署或重新部署〉跑 `make deploy-runner-check ENV=local`（diff 是 `ci-listener-config` 的 `repos` 與 `ci-probe` 的 `PROBE_REPOS` 少了那個 repo），再帶著**兩把** PAT 跑 `make deploy-runner ENV=local`，結尾 `failed=0`。告警規則（第 2 步拿掉 `label_replace` 那段）跟著這次部署一起更新；沒合併第 2 步的改動就部署的話，拿掉的 repo 沒有探測樣本，`ci-runner-probe-failing` 會一直觸發。
 4. 確認：
 
    ```bash

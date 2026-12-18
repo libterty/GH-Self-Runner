@@ -173,7 +173,7 @@ make deploy-site ENV=local
 | --- | --- | --- |
 | `make deploy-k3s ENV=local` | 裝或升 k3s 與這個 repo 的 helm | 打包過 |
 | `make deploy-observability ENV=local` | 裝或升 Loki、Grafana、Alloy | `deploy-k3s` 跑過：它先唯讀確認 k3s Ready、helm 與部署目錄都在，不在就停 |
-| `make deploy-runner ENV=local` | 部署或升級共用池 | `deploy-observability` 跑過（共用池的告警與 dashboard 要裝進 Grafana）；PAT 的讀法同第 5 節 |
+| `make deploy-runner ENV=local` | 部署或升級共用池，並把 CI 的 dashboard 與告警規則放進 Grafana | `deploy-observability` 跑過（Grafana 要帶 dashboard 與告警的 sidecar，沒有就在改任何東西之前停下）；PAT 的讀法同第 5 節 |
 
 ---
 
@@ -187,7 +187,8 @@ make deploy-site ENV=local
 sudo k3s kubectl get nodes -o wide
 sudo k3s kubectl get pods -A
 sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -A
-sudo k3s kubectl -n monitoring get configmap -l gh-self-runner/grafana-dashboard=true
+sudo k3s kubectl -n monitoring get configmap -l 'gh-self-runner/grafana-dashboard=true'
+sudo k3s kubectl -n monitoring get configmap -l 'gh-self-runner/grafana-alert=true'
 sudo k3s kubectl -n ci-runners get deploy,cronjob,pods
 ```
 
@@ -196,7 +197,7 @@ sudo k3s kubectl -n ci-runners get deploy,cronjob,pods
 | `get nodes` | 一個 node，`Ready`，版本是 `group_vars/all/versions.yml` 的 `k3s_version` |
 | `get pods -A` | `kube-system`、`monitoring`、`ci-runners` 的 Pod 都是 `Running`（`helm-install-*` 是 `Completed`） |
 | `helm list -A` | `loki`、`grafana`、`alloy` 都是 `deployed` |
-| `get configmap -l …` | `grafana-dashboard-ci-runner` 一份 |
+| `get configmap -l …` | dashboard 那行是 `grafana-dashboard-ci-runner` 一份，告警那行是 `grafana-alert-ci-runner` 一份（`deploy-runner` 跑過才有） |
 | `ci-runners` | `ci-listener` 是 `1/1`；`ci-probe` 的 CronJob 在（沒給探測的 PAT 時沒有） |
 
 共用池更細的檢查照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈確認健康〉。
@@ -278,7 +279,7 @@ k3s 與觀測元件不受影響。
 
 ### 拿掉觀測元件
 
-沒有 playbook，在主機上手動做（未實測）。先拿掉共用池，否則它的告警與 dashboard 會失去對象：
+沒有 playbook，在主機上手動做（未實測）。先拿掉共用池（`make remove-runner` 會一併清掉 Grafana 裡 CI 的 dashboard、告警規則與 `CI` 資料夾，要在 Grafana 還在的時候做），否則它的告警與 dashboard 會失去對象：
 
 ```bash
 for release in alloy grafana loki; do

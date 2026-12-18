@@ -2,7 +2,7 @@
 
 這份文件負責共用池本身：k3s 裡 namespace `ci-runners` 的 listener、依需求建出來的 runner Pod 與探測 CronJob，包括部署、排程、名額、權限、隔離、伸縮、升版、回退與移除；被服務的 repo 怎麼用開關在共用池與 GitHub-hosted 之間切換；listener 與探測的 PAT 怎麼加密放在管理者的 Mac、怎麼交給部署。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`，環境只有 `local`。
 
-主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.md`](./k3s-host.md)；Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard 見 [`observability.md`](./observability.md)〈CI 的告警與 dashboard〉。操作步驟見 [`../runbook/runbook-ci-runner.md`](../runbook/runbook-ci-runner.md) 與 [`../runbook/runbook-ci-runner-add-repo.md`](../runbook/runbook-ci-runner-add-repo.md)，決策理由見 [`../adr/`](../adr/)。給被服務的 repo 用的 workflow 範本在 `examples/consumer-workflows/`。
+主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.md`](./k3s-host.md)；Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard（由 `github_runner` role 部署與移除）見 [`observability.md`](./observability.md)〈CI 的告警與 dashboard〉與〈CI 內容的部署與移除〉。操作步驟見 [`../runbook/runbook-ci-runner.md`](../runbook/runbook-ci-runner.md) 與 [`../runbook/runbook-ci-runner-add-repo.md`](../runbook/runbook-ci-runner-add-repo.md)，決策理由見 [`../adr/`](../adr/)。給被服務的 repo 用的 workflow 範本在 `examples/consumer-workflows/`。
 
 ## 1. 核心名詞定義
 
@@ -394,7 +394,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | 要做什麼 | 怎麼做 | 系統行為 |
 |---|---|---|
 | 拿掉一個 repo | 從 repo 清單拿掉，跑 `make deploy-runner` | listener 的設定少了那個 repo，listener 重建後不再連它的兩個 scale set。GitHub 上的兩個 scale set 不會自動刪 |
-| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）；最後印出要到 GitHub 手動刪除的 scale set。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼：加密檔弄丟或忘了 vault 密碼時仍然能移除 |
+| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）；印出要到 GitHub 手動刪除的 scale set；最後清 Grafana 裡 CI 的內容：先刪五條告警規則並確認 Grafana 已經沒有，才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失後刪空的 `CI` 資料夾（細節見 [`observability.md`](./observability.md)〈CI 內容的部署與移除〉；Grafana 不存在時只警告，Grafana 還是沒有 sidecar 的舊版時停下並要求先跑 `make deploy-observability`）。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼：加密檔弄丟或忘了 vault 密碼時仍然能移除 |
 
 GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，移除時 playbook 不碰 GitHub，由 repo admin 照 [`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈全部移除〉在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
 
@@ -482,6 +482,8 @@ namespace `ci-runners` 裡的物件都帶 `gh-self-runner/managed-by: gh-self-ru
 | CronJob | `ci-probe` | 見〈量排隊時間與 runner 能不能接 job〉 |
 | Pod | runner，每個 job 一個 | 由 listener 建，label `app.kubernetes.io/name: ci-runner`、`app.kubernetes.io/component: runner`、`gh-self-runner/managed-by`、`gh-self-runner/scale-set: <scale set 名稱>`、`gh-self-runner/job-repo`、`gh-self-runner/job-ref`（listener 沒有傳，值是空的）、`gh-self-runner/job-event`（`push` 或 `pr`），以及同名的 annotation；環境變數 `GH_SELF_RUNNER_IMAGE`（runner 映像的名稱加 tag）、`GH_SELF_RUNNER_JOB_REPO`、`GH_SELF_RUNNER_JOB_REF`、`GH_SELF_RUNNER_JOB_EVENT`；映像是 runner 映像，`imagePullPolicy: Never` |
 
+`monitoring` namespace 裡有兩份 `github_runner` 放的 ConfigMap：`grafana-dashboard-ci-runner`（CI dashboard）與 `grafana-alert-ci-runner`（五條告警規則），帶 `gh-self-runner/managed-by`，Grafana 的 sidecar 收進去（見 [`observability.md`](./observability.md)〈CI 內容的部署與移除〉）。部署前會先確認 Grafana 有收它們的 sidecar，沒有就停下。
+
 cluster 層級的物件：PriorityClass `ci-runner-low`；ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；ValidatingAdmissionPolicy 與 ValidatingAdmissionPolicyBinding `ci-runner-pod-template`、`ci-listener-secrets`。共用池在主機上不放任何檔案。
 
 GitHub 上的物件：每個 repo 兩個 repo 層級的 scale set（`<repo>-push`、`<repo>-pr`）。runner 只在跑 job 的那段時間出現在 repo 的 Runners 清單，閒置時 `gh api repos/<owner>/<repo>/actions/runners` 的 `total_count` 是 0。
@@ -501,7 +503,7 @@ PAT 在叢集以外只存在 PAT 加密檔，Mac 上不需要明文檔。`make h
 
 ### stdout 事件
 
-listener 與探測每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC 3339，UTC）。探測的事件欄位由 `tests/ci_events.py` 鎖住，Grafana 的告警與 dashboard 依這份合約查 Loki；改了事件名稱或欄位，`roles/observability_fs/files/alerts/ci-runner.yaml` 與 dashboard 要一起改，否則告警會因為查不到資料而一直 Firing，或查錯欄位而一直正常。
+listener 與探測每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC 3339，UTC）。探測的事件欄位由 `tests/ci_events.py` 鎖住，Grafana 的告警與 dashboard 依這份合約查 Loki；改了事件名稱或欄位，`roles/github_runner/files/ci-runner-alerts.yaml` 與 `ci-runner-dashboard.json` 要一起改，否則告警會因為查不到資料而一直 Firing，或查錯欄位而一直正常。
 
 | 事件 | 誰印 | 意思 |
 |---|---|---|
@@ -544,10 +546,11 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 - 探測：有真實 job 時是 `covered`；沒有時 `probe_sample` 是 `success`、接著出現 `probe_run_deleted`，GitHub 上查那個 run 回 404。
 - `runner-selftest.yml` 16 項全部通過（非 root、NoNewPrivs、沒有 ServiceAccount token、連不上 docker.sock、kill 得了子程序、連不上叢集與主機、DNS 只用公網 nameserver）。
 - Grafana 的 `CI` 資料夾有 dashboard「CI runner」與 5 條告警規則，規則的 health 都是 `ok`；dashboard 的 12 個查詢都不報錯，排隊時間、探測、名額這幾類有資料，失敗、取消、被 repo 上限擋下這三類的計數在當時沒有事件，是 0 筆。
-- `make remove-runner ENV=local` 刪掉 `ci-runners`、PriorityClass `ci-runner-low`、兩條 admission 規則與 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。**Grafana 的 CI dashboard 與告警規則不會被刪掉**，移除後仍留在 `monitoring` 裡。
+- `make remove-runner ENV=local` 刪掉 `ci-runners`、PriorityClass `ci-runner-low`、兩條 admission 規則與 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。當時 Grafana 的 CI dashboard 與告警規則還在 observability 的 helm values 裡，移除時沒有被清掉（現在由 `github_runner` 清，見下面「還沒驗的」）。
 
 `local` 驗不到、或還沒驗的：
 
+- **Grafana 的 CI 內容改由 sidecar 收進去、移除時由 `make remove-runner` 清掉，這一整條還沒有在 `local` 部署過。** 單元測試只驗到模板、task 的順序與條件、API 腳本對假 Grafana 的行為。沒驗：兩個原生 sidecar 在 k3s 實際先同步完 Grafana 才啟動；既有安裝升級後不留下重複的 dashboard 與規則；`deleteRules` 真的刪掉五條規則；dashboard 在 ConfigMap 刪除後消失；空的 `CI` 資料夾能用 API 刪掉；`kubectl exec` 進原生 sidecar 跑腳本；Grafana 不存在、或還是舊版（沒有 sidecar）時的行為。
 - seccomp 的實際阻擋：`local` 的 Rosetta 自己模擬的系統呼叫（例如 `uname`）不進核心，seccomp 擋不到，只能驗設定檔有套上。要在原生 amd64 的主機上驗。
 - 有 AppArmor 的核心（例如 Ubuntu 26.04）：containerd 預設的 AppArmor 設定檔可能讓 job kill 不了子程序，而 PSS restricted 不准 `Unconfined`。`local` 的核心沒有 AppArmor，這條碰不到。
 - 失敗、取消、被 repo 上限擋下這三類事件發生時，dashboard 的計數畫得對不對。

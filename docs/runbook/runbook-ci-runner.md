@@ -67,7 +67,7 @@ k3s 裡的 namespace `ci-runners` 有一個共用的 runner 池。listener 連�
 | listener | Deployment `ci-listener`，1 個副本，映像 `gh-self-runner-tools:<12 碼>` |
 | runner | 每個 job 一個 Pod，名稱 `<scale set>-<5 碼>`（例如 `floci-bedrock-cli-demo-ci-push-<5 碼>`），映像 `gh-self-runner-runner:<runner 版本>-<12 碼>`；同時最多 20 個，每個 repo 另有上限（預設 3），push 的 job 先拿到名額 |
 | 探測 | CronJob `ci-probe`，每 5 分鐘對每個 repo 觸發一次 `ci-probe.yml`，量 runner 接不接得到 job，並對帳真實 job 的排隊時間 |
-| 告警與 dashboard | Grafana 的 `CI` 資料夾：告警「runner 不能接 job」「探測程式沒有出現」「runner Pod 一直排不上節點」，dashboard「CI runner」 |
+| 告警與 dashboard | Grafana 的 `CI` 資料夾：告警「runner 不能接 job」「探測程式沒有出現」「runner Pod 一直排不上節點」，dashboard「CI runner」。內容由 `make deploy-runner` 放進 `monitoring` 的 ConfigMap，Grafana 的 sidecar 收進去；部署前 Grafana 要先帶 sidecar（`make deploy-observability`） |
 | 設定在哪 | `group_vars/all/github_runner.yml`（repo 清單、硬上限、quota、listener 的設定、探測的逾時）；runner 版本在 `group_vars/all/versions.yml` |
 | 入口 | 在 Mac 上：部署 `make deploy-runner ENV=local`，dry-run `make deploy-runner-check ENV=local`（不要 PAT） |
 | PAT 放在哪 | 叢集的 Secret `ci-listener-pat`、`ci-probe-pat`；Mac 上的 `inventories/local/ci-runner.vault`（ansible-vault 加密，不進版控，要另外備份） |
@@ -482,16 +482,17 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
    make remove-runner ENV=local
    ```
 
-   移除不用 PAT，不讀加密檔，也不問 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。最後印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。
+   移除不用 PAT，不讀加密檔，也不問 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。接著印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。最後清 Grafana 裡 CI 的內容：先把五條告警規則刪掉並確認 Grafana 已經沒有（最多等 2 分鐘），才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失（最多 1 分鐘）後刪空的 `CI` 資料夾。這一步在最後做，Grafana 有狀況時共用池已經刪乾淨，修好之後重跑同一個指令就好。Grafana 不存在時只印 `[WARNING]` 跳過；`CI` 資料夾裡還有別人放的東西時不刪，只印 `[WARNING]`；Grafana 還是沒有 sidecar 的舊版時停下，先跑 `make deploy-observability ENV=local` 升級，再重跑 `make remove-runner ENV=local`。
 3. 在主機上確認叢集裡沒有留下東西：
 
    ```bash
    sudo k3s kubectl get namespace ci-runners
    sudo k3s kubectl get priorityclass ci-runner-low
    sudo k3s kubectl get validatingadmissionpolicy ci-runner-pod-template ci-listener-secrets
+   sudo k3s kubectl -n monitoring get configmap grafana-dashboard-ci-runner grafana-alert-ci-runner
    ```
 
-   每一行都是 `Error from server (NotFound)`。namespace 停在 `Terminating` 超過幾分鐘就停下來查，**不要手動拿掉 finalizer**。
+   每一行都是 `Error from server (NotFound)`。Grafana 裡也沒有 `CI` 資料夾與那五條規則（port-forward 看 Alerting → Alert rules，做法見 [`runbook-deploy.md`](./runbook-deploy.md)〈Grafana〉）。namespace 停在 `Terminating` 超過幾分鐘就停下來查，**不要手動拿掉 finalizer**。
 4. 刪 GitHub 上的 scale set：請 repo admin 到每個被服務 repo 的 **Settings → Actions → Runners**，刪掉 `<repo>-push` 與 `<repo>-pr`（這個畫面還沒實測，以 GitHub 實際的按鈕為準）。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在清單上。
 5. 在 GitHub 的 **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 刪掉兩把 PAT，再刪掉 Mac 上的 `inventories/local/ci-runner.vault` 與它的備份。**Secret 刪掉不代表 PAT 失效。**
 
