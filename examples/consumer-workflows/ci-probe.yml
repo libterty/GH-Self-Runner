@@ -1,0 +1,34 @@
+# 給被服務的 repo 用的範本：複製到那個 repo 的 .github/workflows/ci-probe.yml。
+# 用法與要換掉的地方見 GH-Self-Runner 的 examples/consumer-workflows/README.md。
+#
+# 排隊時間探測：共用池的 ci-probe CronJob 定期用 workflow_dispatch 觸發這支 workflow，
+# 量從觸發到 job 開始跑的秒數。job 本身什麼都不做，只印出 probe_id。
+# 檔名、run-name、probe_id 輸入是探測程式認的合約，不要改。
+# runs-on 跟 repo 的 CI 用同一個開關：repo variable CI_SELF_HOSTED 是 'true' 時進共用池
+# （workflow_dispatch 進 <repo>-push），其他值或沒設時跑在 ubuntu-latest。
+# 下面的 scale set 名稱以驗證 repo floci-bedrock-cli-demo-ci 為例，換成你的 repo 名稱（<repo>-push、<repo>-pr）。
+# probe_id 經 env 交給 shell，不直接寫進 run:，避免 script injection。
+# "on" 加引號：GitHub 一樣認得；沒加引號時 YAML 1.1 會把它讀成布林值，ansible-lint 的 yaml[truthy] 會擋
+"on":
+  workflow_dispatch:
+    inputs:
+      probe_id:
+        description: "探測編號，由 ci-probe 產生"
+        required: true
+        type: string
+
+run-name: ci-probe ${{ inputs.probe_id }}
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: >-
+      ${{ vars.CI_SELF_HOSTED != 'true' && 'ubuntu-latest' ||
+      (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && 'floci-bedrock-cli-demo-ci-push' || 'floci-bedrock-cli-demo-ci-pr') }}
+    timeout-minutes: 2
+    steps:
+      - name: Echo the probe id
+        env:
+          PROBE_ID: ${{ inputs.probe_id }}
+        run: echo "probe_id=$PROBE_ID"

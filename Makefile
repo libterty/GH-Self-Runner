@@ -1,5 +1,5 @@
 # 開發與檢查的入口。需要：uv、git、bash、shellcheck、Go、Node.js（rulesync 用 npx）；ansible-check 用 uvx 跑 ansible-core 與 ansible-lint。
-# CI 不跑 pytest 與 ruff format 檢查，commit 前要在本機跑 make check。
+# CI（.github/workflows/ci.yml）跑的就是 make check 的全部項目；commit 前一樣要在本機跑 make check。
 SHELL := bash
 # pipefail：recipe 裡 `指令 | 過濾` 的結束碼要是前面那個指令的，不然失敗會被吞掉。
 .SHELLFLAGS := -eu -o pipefail -c

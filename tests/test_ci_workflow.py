@@ -1,0 +1,725 @@
+"""這個 repo 的 workflow 與給被服務 repo 用的範本：護欄與測試政策。
+
+這個 repo 會公開，fork 來的 PR 也會觸發 CI，所以 .github/workflows/ 裡每個 job 的 runs-on
+只准寫字面值 ubuntu-latest，永遠碰不到共用池（D10）；
+任何 workflow 都不准用 pull_request_target、workflow_run。
+CI 跑的就是 make check 的全部項目，含 pytest 與 ruff format。
+
+examples/consumer-workflows/ 是複製到被服務 repo 的範本，裡面的 job 可能跑在共用池：
+不准有 write 權限、secret、reusable workflow、sudo、部署
+（docs/spec/ci-runner.md〈workflow 的測試擋住什麼〉）。
+每一條規則都有用假 workflow 的反例。
+刻意不測：運算式在 GitHub 上實際算出哪個 runner（要靠切換後看 runner_name），以及藏在 Makefile 或
+scripts/ 裡的指令（這個測試只看 workflow 的字面內容）。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import shutil
+import subprocess
+import textwrap
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from helpers import ROOT, group_vars
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+EXAMPLES = ROOT / "examples" / "consumer-workflows"
+CI_YML = WORKFLOWS / "ci.yml"
+GITHUB_HOSTED = "ubuntu-latest"
+CI_JOBS = {"changes", "test", "hygiene", "docs", "shell", "agent-config", "ansible", "go", "ci-ok"}
+# 有 path filter 的 job：filter 的名稱跟 job 名稱相同（scripts/ci_ok.py 靠這個對應）
+FILTERED_JOBS = {"docs", "shell", "agent-config", "ansible", "go"}
+FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run"}
+
+# 範本以驗證 repo 為例；被服務的 repo 複製過去後換成自己的名稱
+EXAMPLE_REPO = "floci-bedrock-cli-demo-ci"
+SWITCHED_RUNS_ON = (
+    "${{ vars.CI_SELF_HOSTED != 'true' && 'ubuntu-latest' || "
+    '(contains(fromJSON(\'["push","workflow_dispatch"]\'), github.event_name) && '
+    f"'{EXAMPLE_REPO}-push' || '{EXAMPLE_REPO}-pr') }}}}"
+)
+
+SECRET_REF = re.compile(r"\bsecrets\s*[.\[)]", re.IGNORECASE)
+SUDO = re.compile(r"\bsudo\b")
+DEPLOY = re.compile(r"deploy-")
+
+
+def _load(directory: Path) -> dict[str, dict]:
+    files = sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+    return {p.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in files}
+
+
+def load_workflows() -> dict[str, dict]:
+    return _load(WORKFLOWS)
+
+
+def load_examples() -> dict[str, dict]:
+    return _load(EXAMPLES)
+
+
+def load_ci() -> dict:
+    return load_workflows()["ci.yml"]
+
+
+def _on(workflow: dict) -> Any:
+    """觸發條件。PyYAML 把沒加引號的 `on` 讀成布林值 True；範本寫成 "on"（避開 yaml[truthy]）。"""
+    return workflow.get("on", workflow.get(True))
+
+
+def triggers(workflow: dict) -> set[str]:
+    """觸發事件的名稱，兩種 key（"on" 與 True）都看。"""
+    on = _on(workflow)
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list | dict):
+        return {str(event) for event in on}
+    return set()
+
+
+def may_be_self_hosted(job: dict) -> bool:
+    """允許清單：只有字面值 ubuntu-latest 算 GitHub-hosted，其他寫法一律當成可能是 self-hosted。"""
+    return job.get("runs-on") != GITHUB_HOSTED
+
+
+def make_recipe(target: str) -> str:
+    """Makefile 裡某個 target 的整段 recipe（到下一個沒縮排的行為止）。"""
+    text = (ROOT / "Makefile").read_text(encoding="utf-8")
+    match = re.search(rf"^{re.escape(target)}:.*?\n((?:\t.*\n|\n)*)", text, re.MULTILINE)
+    assert match, f"Makefile 沒有 {target} target"
+    return match.group(1)
+
+
+# ---------------------------------------------------------------------------
+# 這個 repo 的 workflow：每個 job 都在 GitHub-hosted，不准有危險的觸發
+# ---------------------------------------------------------------------------
+
+
+def github_hosted_violations(workflows: dict[str, dict]) -> list[str]:
+    """runs-on 不是字面值 ubuntu-latest 的 job（含 reusable workflow）；回傳「檔名:job」。"""
+    return [
+        f"{name}:{job_name}"
+        for name, workflow in workflows.items()
+        for job_name, job in (workflow.get("jobs") or {}).items()
+        if "uses" in job or may_be_self_hosted(job)
+    ]
+
+
+def forbidden_trigger_violations(workflows: dict[str, dict]) -> list[str]:
+    return [
+        f"{name}: {event}"
+        for name, workflow in workflows.items()
+        for event in sorted(triggers(workflow) & FORBIDDEN_TRIGGERS)
+    ]
+
+
+def test_every_job_of_this_repo_runs_on_the_literal_ubuntu_latest() -> None:
+    workflows = load_workflows()
+    jobs = [job for w in workflows.values() for job in (w.get("jobs") or {}).values()]
+    problems = github_hosted_violations(workflows)
+    print(f"掃了 {len(workflows)} 個 workflow、{len(jobs)} 個 job，違規 {len(problems)} 個")
+    # 空集合看起來跟「全部合格」一樣：ci.yml 與 release.yml 一定要在
+    assert set(workflows) == {"ci.yml", "release.yml"}
+    assert len(jobs) >= len(CI_JOBS) + 1
+    assert problems == []
+
+
+def test_no_workflow_mentions_the_switch_or_a_scale_set() -> None:
+    """這個 repo 的 CI 沒有 self-hosted 的開關；範本的切換寫法只放在 examples/。"""
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        assert "CI_SELF_HOSTED" not in text, path.name
+        assert "self-hosted" not in text.replace("# ", ""), path.name
+        assert f"{EXAMPLE_REPO}-" not in text, path.name
+
+
+def test_no_workflow_or_example_runs_on_pull_request_target_or_workflow_run() -> None:
+    workflows = {**load_workflows(), **load_examples()}
+    assert all(triggers(w) for w in workflows.values()), "有 workflow 讀不到觸發條件"
+    assert forbidden_trigger_violations(workflows) == []
+
+
+def test_ci_has_exactly_the_planned_jobs() -> None:
+    assert set(load_ci()["jobs"]) == CI_JOBS
+
+
+def test_ci_permissions_are_read_only_at_the_top() -> None:
+    workflow = load_ci()
+    assert workflow["permissions"] == {"contents": "read"}
+    for name, job in workflow["jobs"].items():
+        levels = (job.get("permissions") or {}).values()
+        assert "write" not in [str(level) for level in levels], name
+
+
+def test_ci_runs_everything_make_check_runs() -> None:
+    """CI 跑的就是 make check：每個 make check 的 target 都至少有一個 job 跑。"""
+    check_line = next(
+        line
+        for line in (ROOT / "Makefile").read_text(encoding="utf-8").splitlines()
+        if line.startswith("check:")
+    )
+    targets = check_line.removeprefix("check:").split()
+    runs = " ".join(
+        str(step.get("run", ""))
+        for job in load_ci()["jobs"].values()
+        for step in job.get("steps") or []
+    )
+    missing = [t for t in targets if f"make {t}" not in runs]
+    print(f"make check 有 {len(targets)} 個 target：{targets}")
+    assert len(targets) >= 8
+    assert missing == []
+
+
+def test_the_test_job_always_runs_and_sets_up_uv() -> None:
+    job = load_ci()["jobs"]["test"]
+    assert job["if"] == DRAFT_GUARD, "test 不看 path filter，每次都跑"
+    runs = [step.get("run") for step in job["steps"]]
+    assert "make test" in runs and "make format-check" in runs
+    uses = [str(step.get("uses", "")) for step in job["steps"]]
+    assert any(u.startswith("astral-sh/setup-uv@") for u in uses)
+
+
+def test_make_test_runs_everything_and_check_includes_it() -> None:
+    assert "pytest" in make_recipe("test")
+    check_line = next(
+        line
+        for line in (ROOT / "Makefile").read_text(encoding="utf-8").splitlines()
+        if line.startswith("check:")
+    )
+    assert {"test", "format-check"} <= set(check_line.split())
+
+
+def test_go_job_runs_go_check_with_the_go_version_of_go_mod() -> None:
+    workflow = load_ci()
+    job = workflow["jobs"]["go"]
+    assert job["timeout-minutes"] == 10
+    assert job["needs"] == "changes"
+    assert "needs.changes.outputs.go == 'true'" in job["if"]
+    (setup,) = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/setup-go@")]
+    assert setup["with"]["go-version-file"] == "ci-scheduler/go.mod"
+    assert "make go-check" in [s.get("run") for s in job["steps"]]
+
+
+DRAFT_GUARD = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)"
+
+
+def test_ready_for_review_triggers_ci() -> None:
+    """draft 時 job 全部跳過，所以標成 ready 那一刻要自己觸發一次，不必再 push。"""
+    on = _on(load_ci())
+    assert on["pull_request"]["types"] == ["opened", "synchronize", "reopened", "ready_for_review"]
+    assert on["push"]["branches"] == ["main"]
+
+
+def _has_top_level_or(expr: str) -> bool:
+    """`a && b || c` 會被讀成 `(a && b) || c`：最外層有 || 時，前面的 draft 判斷就擋不住。"""
+    depth = 0
+    for i, ch in enumerate(expr):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if depth == 0 and expr.startswith("||", i):
+            return True
+    return False
+
+
+def test_every_ci_job_skips_draft_pull_requests() -> None:
+    """draft 判斷一定要在最前面、用 && 接其他條件；用 || 接或取反都會讓 draft 照跑。
+
+    ci-ok 是 always() 後面接 draft 判斷：不加的話 draft 也會跑出一個沒有意義的綠勾。
+    """
+    wrong = []
+    for name, job in load_ci()["jobs"].items():
+        cond = job.get("if", "")
+        if name == "ci-ok":
+            ok = cond == f"always() && {DRAFT_GUARD}"
+        elif cond == DRAFT_GUARD:
+            ok = True
+        else:
+            rest = cond.removeprefix(f"{DRAFT_GUARD} && ")
+            ok = rest != cond and not _has_top_level_or(rest)
+        if not ok:
+            wrong.append(name)
+    assert wrong == []
+
+
+@pytest.mark.parametrize(
+    "cond",
+    [
+        f"{DRAFT_GUARD} || needs.changes.outputs.go == 'true'",
+        f"{DRAFT_GUARD} && a == 'x' || b == 'y'",
+        f"!{DRAFT_GUARD}",
+        "needs.changes.outputs.go == 'true'",
+    ],
+)
+def test_draft_guard_check_rejects_conditions_that_let_drafts_run(cond: str) -> None:
+    rest = cond.removeprefix(f"{DRAFT_GUARD} && ")
+    assert cond != DRAFT_GUARD and (rest == cond or _has_top_level_or(rest))
+
+
+def _filters() -> dict[str, list[str]]:
+    (step,) = [
+        s for s in load_ci()["jobs"]["changes"]["steps"] if "paths-filter" in str(s.get("uses"))
+    ]
+    return yaml.safe_load(step["with"]["filters"])
+
+
+def test_every_filter_matches_a_job_and_covers_the_checks_themselves() -> None:
+    filters = _filters()
+    workflow = load_ci()
+    assert set(filters) == FILTERED_JOBS
+    assert _ci_ok_module().PATH_FILTERED == FILTERED_JOBS
+    assert set(workflow["jobs"]["changes"]["outputs"]) == FILTERED_JOBS
+    for name, paths in filters.items():
+        # 只改檢查方式本身的 PR 也要跑一次被改的檢查
+        assert ".github/workflows/ci.yml" in paths, name
+        assert f"needs.changes.outputs.{name} == 'true'" in workflow["jobs"][name]["if"], name
+    assert "ci-scheduler/**" in filters["go"]
+    # ansible-lint 也 lint 範本與 workflow：只改它們的 PR 要跑 ansible
+    assert {".github/**/*.yml", "examples/**/*.yml"} <= set(filters["ansible"])
+
+
+def test_ci_ok_waits_for_every_job_and_runs_the_allow_list() -> None:
+    workflow = load_ci()
+    job = workflow["jobs"]["ci-ok"]
+    assert set(job["needs"]) == CI_JOBS - {"ci-ok"}
+    (step,) = [s for s in job["steps"] if "run" in s]
+    assert step["run"] == "python3 scripts/ci_ok.py"
+    assert step["env"] == {
+        "NEEDS_JSON": "${{ toJSON(needs) }}",
+        "EVENT_NAME": "${{ github.event_name }}",
+    }
+
+
+def test_every_action_is_pinned_to_a_commit_sha() -> None:
+    uses = [
+        str(step["uses"])
+        for workflow in {**load_workflows(), **load_examples()}.values()
+        for job in (workflow.get("jobs") or {}).values()
+        for step in job.get("steps") or []
+        if "uses" in step
+    ]
+    print(f"檢查了 {len(uses)} 個 action")
+    assert len(uses) >= 10
+    unpinned = [u for u in uses if not re.fullmatch(r"[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}", u)]
+    assert unpinned == []
+
+
+def test_release_tags_main_on_github_hosted() -> None:
+    workflow = load_workflows()["release.yml"]
+    assert triggers(workflow) == {"workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    (job,) = workflow["jobs"].values()
+    assert job["runs-on"] == GITHUB_HOSTED
+    assert job["permissions"] == {"contents": "write"}
+    (checkout,) = [
+        s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+    ]
+    assert checkout["with"] == {"ref": "main", "fetch-depth": 0}
+    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    # 只用 main 一條分支：不提 dev 分支（/dev/null 不算）
+    assert not re.search(r"(?<!/)\bdev\b", text), "只用 main 一條分支"
+
+
+# ---------------------------------------------------------------------------
+# ci-ok 的允許清單（scripts/ci_ok.py）
+# ---------------------------------------------------------------------------
+
+
+def _ci_ok_module() -> Any:
+    spec = importlib.util.spec_from_file_location("ci_ok", ROOT / "scripts" / "ci_ok.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _needs(**results: str) -> dict:
+    needs: dict = {
+        "changes": {"result": "success", "outputs": dict.fromkeys(FILTERED_JOBS, "true")},
+        **{job: {"result": "success", "outputs": {}} for job in CI_JOBS - {"changes", "ci-ok"}},
+    }
+    for job, result in results.items():
+        needs[job.replace("_", "-")]["result"] = result
+    return needs
+
+
+def test_ci_ok_passes_when_every_job_succeeded() -> None:
+    assert _ci_ok_module().ci_ok(_needs(), "push") == []
+
+
+def test_ci_ok_accepts_a_skip_only_when_the_pr_did_not_touch_the_paths() -> None:
+    ci_ok = _ci_ok_module().ci_ok
+    needs = _needs(go="skipped")
+    needs["changes"]["outputs"]["go"] = "false"
+    assert ci_ok(needs, "pull_request") == []
+    # push 不看 path filter：跳過就是不對
+    assert ci_ok(needs, "push") == ["go 被跳過，但這一次沒有合法的理由"]
+    # filter 說有變，卻被跳過
+    needs["changes"]["outputs"]["go"] = "true"
+    assert ci_ok(needs, "pull_request") == ["go 被跳過，但這一次沒有合法的理由"]
+
+
+@pytest.mark.parametrize("job", ["test", "hygiene"])
+def test_ci_ok_never_accepts_a_skip_of_a_job_without_a_filter(job: str) -> None:
+    needs = _needs(**{job: "skipped"})
+    needs["changes"]["outputs"][job] = "false"  # 就算有人塞了同名的輸出也不算
+    assert _ci_ok_module().ci_ok(needs, "pull_request") == [f"{job} 被跳過，但這一次沒有合法的理由"]
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", None])
+def test_ci_ok_fails_on_anything_but_success_or_a_legal_skip(result: str | None) -> None:
+    needs = _needs()
+    needs["ansible"]["result"] = result
+    assert _ci_ok_module().ci_ok(needs, "pull_request") == [f"ansible 的結果是 {result!r}"]
+
+
+def test_ci_ok_fails_when_changes_failed_even_if_the_rest_skipped() -> None:
+    needs = _needs(docs="skipped")
+    needs["changes"]["result"] = "failure"
+    needs["changes"]["outputs"]["docs"] = "false"
+    problems = _ci_ok_module().ci_ok(needs, "pull_request")
+    assert "changes 沒有成功（'failure'）" in problems
+    assert "docs 被跳過，但這一次沒有合法的理由" in problems
+
+
+@pytest.mark.parametrize("needs", [None, [], {}, "x"])
+def test_ci_ok_fails_on_malformed_needs(needs: object) -> None:
+    assert _ci_ok_module().ci_ok(needs, "push") != []
+
+
+def test_ci_ok_script_exits_nonzero_on_failure(tmp_path: Path) -> None:
+    import json
+    import os
+    import sys
+
+    env = {**os.environ, "NEEDS_JSON": json.dumps(_needs(go="failure")), "EVENT_NAME": "push"}
+    script = str(ROOT / "scripts" / "ci_ok.py")
+    failed = subprocess.run([sys.executable, script], env=env, capture_output=True, text=True)
+    assert failed.returncode == 1
+    assert "go 的結果是 'failure'" in failed.stdout
+    env["NEEDS_JSON"] = json.dumps(_needs())
+    passed = subprocess.run([sys.executable, script], env=env, capture_output=True, text=True)
+    assert passed.returncode == 0, passed.stdout
+    env["NEEDS_JSON"] = "not json"
+    broken = subprocess.run([sys.executable, script], env=env, capture_output=True, text=True)
+    assert broken.returncode == 1
+
+
+# ---------------------------------------------------------------------------
+# examples/consumer-workflows/：可能跑在共用池的 job 不准做什麼
+# （docs/spec/ci-runner.md〈workflow 的測試擋住什麼〉）。這是防手誤的護欄，不是隔離邊界：
+# 範本複製到被服務的 repo 之後，那邊要有自己的測試。
+# ---------------------------------------------------------------------------
+
+
+def _grants_write(permissions: object) -> bool:
+    """沒寫（None）時生效的是 repo 的預設值，可能含 write，所以也算。"""
+    if permissions is None:
+        return True
+    if isinstance(permissions, str):
+        return permissions != "read-all"
+    if isinstance(permissions, dict):
+        return any(str(level) == "write" for level in permissions.values())
+    return True
+
+
+def _runs_ansible_playbook_beyond_syntax_check(run: str) -> bool:
+    joined = run.replace("\\\n", " ")
+    return any(
+        "ansible-playbook" in line and "--syntax-check" not in line for line in joined.splitlines()
+    )
+
+
+def self_hosted_violations(workflows: dict[str, dict]) -> list[str]:
+    """可能跑在 self-hosted 的 job 做了 spec 不准的事；回傳「檔名:job: 原因」。"""
+    problems: list[str] = []
+    for name, workflow in workflows.items():
+        # workflow 層級的 env、defaults 也會帶進每個 job
+        outer = yaml.safe_dump({str(k): v for k, v in workflow.items() if k != "jobs"})
+        for job_name, job in (workflow.get("jobs") or {}).items():
+            if not may_be_self_hosted(job):
+                continue
+            where = f"{name}:{job_name}"
+            permissions = (
+                job["permissions"] if "permissions" in job else workflow.get("permissions")
+            )
+            if _grants_write(permissions):
+                problems.append(f"{where}: 生效的 permissions 有 write（或沒寫）")
+            if SECRET_REF.search(yaml.safe_dump(job) + outer):
+                problems.append(f"{where}: 引用 secret")
+            if "uses" in job:
+                problems.append(f"{where}: 呼叫 reusable workflow")
+            # step 與 defaults 的 shell 也會執行：`shell: sudo bash {0}` 一樣是 sudo
+            shells = yaml.safe_dump([job.get("defaults"), workflow.get("defaults")])
+            shells += yaml.safe_dump([step.get("shell") for step in job.get("steps") or []])
+            if SUDO.search(shells):
+                problems.append(f"{where}: shell 或 defaults 裡有 sudo")
+            for step in job.get("steps") or []:
+                run = str(step.get("run", ""))
+                if SUDO.search(run):
+                    problems.append(f"{where}: run 裡有 sudo")
+                if DEPLOY.search(run):
+                    problems.append(f"{where}: run 裡有 deploy-")
+                if _runs_ansible_playbook_beyond_syntax_check(run):
+                    problems.append(f"{where}: run 裡有不帶 --syntax-check 的 ansible-playbook")
+    return problems
+
+
+def test_the_examples_keep_self_hosted_jobs_harmless() -> None:
+    examples = load_examples()
+    jobs = [job for w in examples.values() for job in (w.get("jobs") or {}).values()]
+    risky = [job for job in jobs if may_be_self_hosted(job)]
+    problems = self_hosted_violations(examples)
+    print(
+        f"掃了 {len(examples)} 個範本、{len(jobs)} 個 job，"
+        f"可能跑在 self-hosted 的 {len(risky)} 個，違規 {len(problems)} 個"
+    )
+    assert set(examples) == {"ci-probe.yml", "runner-selftest.yml"}
+    assert len(risky) == 2
+    assert problems == []
+
+
+def test_ci_probe_follows_the_probe_contract() -> None:
+    workflow = load_examples()["ci-probe.yml"]
+    assert triggers(workflow) == {"workflow_dispatch"}
+    probe_id = _on(workflow)["workflow_dispatch"]["inputs"]["probe_id"]
+    assert probe_id["required"] is True
+    assert probe_id["type"] == "string"
+    assert workflow["run-name"] == "ci-probe ${{ inputs.probe_id }}"
+    assert workflow["permissions"] == {}
+    assert set(workflow["jobs"]) == {"probe"}
+    job = workflow["jobs"]["probe"]
+    assert job["timeout-minutes"] == 2
+    assert job["runs-on"] == SWITCHED_RUNS_ON
+    (step,) = job["steps"]
+    assert "inputs.probe_id" not in step["run"], "probe_id 不能直接寫進 run:"
+    assert step["env"] == {"PROBE_ID": "${{ inputs.probe_id }}"}
+    assert "$PROBE_ID" in step["run"]
+
+
+def test_the_example_scale_sets_match_a_repo_of_the_pool() -> None:
+    """範本裡的 scale set 是驗證 repo 的：它真的在共用池的 repo 清單裡。"""
+    names = [repo["name"] for repo in group_vars("github_runner.yml")["github_runner_repos"]]
+    assert EXAMPLE_REPO in names
+    readme = (EXAMPLES / "README.md").read_text(encoding="utf-8")
+    assert f"{EXAMPLE_REPO}-push" in readme and "<你的 repo 名稱>-push" in readme
+
+
+def test_the_switch_expression_parses_to_the_spec_text() -> None:
+    """折成兩行（ansible-lint 的行長上限 160）的 >- 讀出來剛好是同一行。"""
+    head, tail = SWITCHED_RUNS_ON.split(" || (", 1)
+    block = f"    runs-on: >-\n      {head} ||\n      ({tail}\n"
+    assert yaml.safe_load(f"x: >-\n  {head} ||\n  ({tail}\n")["x"] == SWITCHED_RUNS_ON
+    text = (EXAMPLES / "ci-probe.yml").read_text(encoding="utf-8")
+    assert text.count(block) == 1
+
+
+def test_runner_selftest_is_manual_only_and_runs_on_the_runner() -> None:
+    workflow = load_examples()["runner-selftest.yml"]
+    assert triggers(workflow) == {"workflow_dispatch"}
+    assert workflow["permissions"] == {}
+    (job,) = workflow["jobs"].values()
+    assert job["runs-on"] == f"{EXAMPLE_REPO}-push"
+    script = "\n".join(str(step.get("run", "")) for step in job["steps"])
+    joined = script.replace("\\\n", " ")
+    # 實際執行檢查的那幾行（不含函式定義）：spec〈隔離的自我檢查〉的每一項都要有一行
+    # （check 指令跨行時接起來看）
+    checks = [
+        line.strip()
+        for line in joined.splitlines()
+        if line.strip().startswith(("check ", "check_target_blocked "))
+    ]
+    print(f"自我檢查有 {len(checks)} 行 check")
+    for needle in (
+        "id -u",
+        "NoNewPrivs",
+        "serviceaccount/token",
+        "/var/run/docker.sock",
+        "/dev/nvidia0",
+        "k3s API",
+        "kubernetes.default",
+        "CoreDNS",
+        "Loki",
+        "6443",
+        "主機 IP 的 443",
+        "/etc/resolv.conf",
+        "同網段",
+        "DNS 查得到 api.github.com",
+        "連得上 api.github.com:443",
+    ):
+        assert any(needle in line for line in checks), needle
+    # 不裝 Mimir：不檢查它
+    assert "mimir" not in script.lower()
+    # 每個輸入都有被檢查到
+    inputs = _on(workflow)["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"api_server", "coredns", "loki", "host_ip", "lan_host"}
+    # runner 的 nameserver 跟 group_vars 是同一份：自我檢查確認 /etc/resolv.conf 只有這些位址
+    nameservers = group_vars("github_runner.yml")["github_runner_nameservers"]
+    (env,) = [step["env"] for step in job["steps"] if "env" in step]
+    assert env["EXPECTED_NAMESERVERS"].split() == nameservers
+    # 印出檢查的項目數，任一項失敗就整個 job 失敗
+    assert "total" in script and "failed" in script
+    assert "exit 1" in script
+
+
+def test_the_selftest_script_passes_shellcheck(tmp_path: Path) -> None:
+    """make shellcheck 只看 scripts/、.githooks/ 與 images/，範本裡的 bash 在這裡檢查。"""
+    workflow = load_examples()["runner-selftest.yml"]
+    (job,) = workflow["jobs"].values()
+    (step,) = [step for step in job["steps"] if "run" in step]
+    assert step["shell"] == "bash"
+    script = tmp_path / "selftest.sh"
+    script.write_text("#!/usr/bin/env bash\n" + step["run"], encoding="utf-8")
+    shellcheck = shutil.which("shellcheck")
+    assert shellcheck, "沒有 shellcheck（make check 也需要它）"
+    result = subprocess.run(
+        [shellcheck, "--shell=bash", str(script)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+# ---------------------------------------------------------------------------
+# 反例：每一條規則都抓得到違規（用測試內建的假 workflow）
+# ---------------------------------------------------------------------------
+
+
+def _fake(text: str) -> dict[str, dict]:
+    return {"fake.yml": yaml.safe_load(textwrap.dedent(text))}
+
+
+_SAFE_JOB = """
+    on: pull_request
+    permissions:
+      contents: read
+    jobs:
+      lint:
+        runs-on: RUNS_ON
+        steps:
+          - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          - run: STEP
+"""
+
+
+def _job(runs_on: str = f"{EXAMPLE_REPO}-pr", step: str = "make shellcheck") -> str:
+    return _SAFE_JOB.replace("RUNS_ON", runs_on).replace("STEP", step)
+
+
+def test_a_harmless_self_hosted_job_passes() -> None:
+    assert self_hosted_violations(_fake(_job())) == []
+    assert self_hosted_violations(_fake(_job(step="make ansible-check"))) == []
+    playbook = "ansible-playbook --syntax-check --inventory x.yml site.yml"
+    assert self_hosted_violations(_fake(_job(step=playbook))) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (_job().replace("contents: read", "contents: write"), "permissions"),
+        (
+            _job().replace("permissions:\n      contents: read", "permissions: write-all"),
+            "permissions",
+        ),
+        (_job().replace("    permissions:\n      contents: read\n", ""), "permissions"),
+        (
+            _job().replace(
+                "        runs-on:",
+                "        permissions:\n          pull-requests: write\n        runs-on:",
+            ),
+            "permissions",
+        ),
+        (_job(step="echo ${{ secrets.DEPLOY_KEY }}"), "secret"),
+        (_job(step="echo \"${{ secrets['DEPLOY_KEY'] }}\""), "secret"),
+        (_job(step="echo '${{ toJSON(secrets) }}'"), "secret"),
+        (
+            _job().replace("    jobs:", "    env:\n      KEY: ${{ secrets.KEY }}\n    jobs:"),
+            "secret",
+        ),
+        (_job(step="sudo apt-get install -y jq"), "sudo"),
+        (_job(step="make deploy-site ENV=local"), "deploy-"),
+        (_job(step="ansible-playbook --inventory hosts.yml site.yml"), "ansible-playbook"),
+    ],
+    ids=[
+        "job-write",
+        "workflow-write-all",
+        "no-permissions",
+        "job-overrides-with-write",
+        "secrets-dot",
+        "secrets-bracket",
+        "tojson-secrets",
+        "workflow-env-secret",
+        "sudo",
+        "deploy",
+        "ansible-playbook",
+    ],
+)
+def test_each_rule_catches_its_violation(text: str, reason: str) -> None:
+    problems = self_hosted_violations(_fake(text))
+    assert any(reason in p for p in problems), problems
+
+
+def test_a_reusable_workflow_is_caught() -> None:
+    text = """
+        on: pull_request
+        permissions: {contents: read}
+        jobs:
+          call:
+            uses: some-owner/some-repo/.github/workflows/x.yml@main
+    """
+    assert any("reusable" in p for p in self_hosted_violations(_fake(text)))
+    # 這個 repo 的 workflow 也不准用：reusable workflow 的 runs-on 在別的檔案裡
+    assert github_hosted_violations(_fake(text)) == ["fake.yml:call"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "        defaults:\n          run:\n            shell: sudo bash {0}\n",
+        "        steps:\n          - shell: sudo bash {0}\n            run: make shellcheck\n",
+    ],
+    ids=["job-defaults", "step-shell"],
+)
+def test_sudo_hidden_in_a_shell_is_caught(extra: str) -> None:
+    text = _job().replace(
+        "        steps:\n", extra if "steps" in extra else extra + "        steps:\n"
+    )
+    problems = self_hosted_violations(_fake(text))
+    assert any("shell" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    "runs_on",
+    [
+        "${{ vars.CI_SELF_HOSTED == 'true' && 'self-hosted' || 'ubuntu-latest' }}",
+        "${{ matrix.os }}",
+        f"{EXAMPLE_REPO}-pr",
+        "[ubuntu-latest]",
+        "ubuntu-24.04",
+    ],
+)
+def test_anything_but_the_literal_ubuntu_latest_counts_as_self_hosted(runs_on: str) -> None:
+    fake = _fake(_job(runs_on=runs_on, step="sudo true"))
+    assert any("sudo" in p for p in self_hosted_violations(fake))
+    assert github_hosted_violations(fake) == ["fake.yml:lint"]
+
+
+def test_the_literal_ubuntu_latest_is_not_checked() -> None:
+    text = _job(runs_on="ubuntu-latest", step="sudo make deploy-site ${{ secrets.X }}")
+    fake = _fake(text.replace("contents: read", "contents: write"))
+    assert self_hosted_violations(fake) == []
+    assert github_hosted_violations(fake) == []
+
+
+@pytest.mark.parametrize(
+    "on",
+    [
+        "pull_request_target",
+        "[push, pull_request_target]",
+        "{pull_request_target: {branches: [main]}}",
+        "{workflow_run: {workflows: [CI], types: [completed]}}",
+    ],
+)
+def test_forbidden_triggers_are_caught(on: str) -> None:
+    text = _job(runs_on="ubuntu-latest").replace("on: pull_request", f"on: {on}")
+    assert forbidden_trigger_violations(_fake(text)), on
