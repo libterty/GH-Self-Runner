@@ -95,7 +95,7 @@ func run(ctx context.Context, getenv func(string) string, stdout, stderr io.Writ
 	// The window sits on clock boundaries, not on this process's start time, so
 	// consecutive runs tile the timeline however late each one started.
 	w := reconcileWindow(start, cfg.period, cfg.lookback)
-	(&queuetime.Reconciler{API: client, Repos: repos, Emit: emit, Now: opts.Now}).Reconcile(ctx, w)
+	(&queuetime.Reconciler{API: client, Repos: repos, ScaleSetPrefix: cfg.scaleSetPrefix, Emit: emit, Now: opts.Now}).Reconcile(ctx, w)
 	return 0
 }
 
