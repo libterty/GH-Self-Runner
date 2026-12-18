@@ -13,6 +13,9 @@ metadata:
   labels:
     {{ lgtm_grafana_dashboard_label }}: "true"
     gh-self-runner/managed-by: {{ infra_managed_by }}
+  annotations:
+    # sidecar 把檔案寫進這個名稱的子目錄，Grafana 把子目錄建成同名資料夾
+    {{ lgtm_grafana_folder_annotation }}: {{ github_runner_grafana_folder }}
 data:
   {{ github_runner_grafana_dashboard_key }}: {{ lookup('ansible.builtin.file', role_path ~ '/files/ci-runner-dashboard.json') | to_json }}
 ---

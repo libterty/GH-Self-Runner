@@ -64,13 +64,17 @@ sidecar:
     # provider 的名稱沿用以前 values 裡的（gh-self-runner）：升級時 Grafana 認得同一個 provider。
     # allowUiUpdates: false：在 UI 或用 API 存檔會被拒，要改就改 repo 的 JSON。
     # disableDelete: false：ConfigMap 刪掉、檔案消失時 Grafana 跟著刪 dashboard（移除共用池靠這個）。
+    # 不寫死資料夾（provider 的 folder）：寫死的話 Grafana 每次重掃都會建這個資料夾，移除共用池後刪了又被建回來
+    # （Grafana v13.3.2 的 dashboards/file_reader.go storeDashboardsInFolder；2026-12-18 在 local 實測）。
+    # 改成 sidecar 依 ConfigMap 的 annotation 把檔案寫進同名子目錄，foldersFromFilesStructure 把子目錄當資料夾：
+    # 只有真的有 dashboard 檔案的目錄才會建資料夾（storeDashboardsInFoldersFromFileStructure），沒有 annotation 的放 General。
+    folderAnnotation: {{ lgtm_grafana_folder_annotation }}
     provider:
       name: gh-self-runner
-      folder: {{ lgtm_grafana_dashboard_folder }}
       type: file
       allowUiUpdates: false
       disableDelete: false
-      foldersFromFilesStructure: false
+      foldersFromFilesStructure: true
   alerts:
     enabled: true
     initAlerts: true

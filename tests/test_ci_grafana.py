@@ -54,6 +54,9 @@ UIDS = [
     "ci-runner-pod-unschedulable",
 ]
 BOTH = "grafana grafana-init-sc-alerts grafana-init-sc-dashboard"
+# 移除前查到的規則狀態：rc 1 是還有規則，rc 0 是已經都沒了
+PRESENT = {"github_runner_grafana_rules_present": {"rc": 1}}
+GONE = {"github_runner_grafana_rules_present": {"rc": 0}}
 
 
 def _vars(**overrides: Any) -> dict[str, Any]:
@@ -128,6 +131,10 @@ def test_the_dashboard_and_the_alerts_become_two_labelled_configmaps_in_monitori
     assert alerts["metadata"]["labels"] == {
         lgtm["lgtm_grafana_alert_label"]: "true",
         "gh-self-runner/managed-by": "gh-self-runner",
+    }
+    # dashboard 放進哪個資料夾由 ConfigMap 自己帶：observability 的 values 裡沒有 CI 的名稱
+    assert dashboard["metadata"]["annotations"] == {
+        lgtm["lgtm_grafana_folder_annotation"]: runner["github_runner_grafana_folder"],
     }
 
 
@@ -215,7 +222,7 @@ def test_the_uids_to_delete_are_read_from_the_alert_file_not_typed_twice() -> No
 
 
 def test_the_alert_file_and_the_dashboard_folder_are_the_same_folder() -> None:
-    folder = group_vars("lgtm.yml")["lgtm_grafana_dashboard_folder"]
+    folder = group_vars("github_runner.yml")["github_runner_grafana_folder"]
     document = yaml.safe_load(ALERTS_FILE.read_text(encoding="utf-8"))
     assert {g["folder"] for g in document["groups"]} == {folder}
 
@@ -400,6 +407,8 @@ def test_the_removal_runs_in_the_order_delete_confirm_then_remove() -> None:
         "Render the alert ConfigMap that only deletes the rules",
         "Find out whether the cluster can be read",
         "Read the sidecars of the Grafana Deployment",
+        # 規則已經沒了就不再建 deleteRules 那一份：重跑移除時 changed=0
+        "Check whether Grafana still has the CI alert rules",
         # 先把 ConfigMap 換成只有 deleteRules 的那一份：sidecar 寫檔並 reload，Grafana 才會刪規則
         "Replace the alert ConfigMap with one that only deletes the rules",
         "Wait until Grafana has deleted every alert rule",
@@ -423,7 +432,7 @@ def test_the_rule_removal_is_applied_through_kube_from_a_rendered_fact() -> None
     names = _names(REMOVE)
     assert names.index(render["name"]) < names.index(apply["name"])
     # 只在 Grafana 有 sidecar 時才做
-    ready = {**_vars(), "kube_cluster_reachable": True}
+    ready = {**_vars(), "kube_cluster_reachable": True, **PRESENT}
     assert when_holds(apply, **ready, github_runner_grafana_read={"stdout": BOTH})
     assert not when_holds(apply, **ready, github_runner_grafana_read={"stdout": ""})
     assert not when_holds(apply, **{**_vars(), "kube_cluster_reachable": False})
@@ -438,7 +447,8 @@ def _exec_argv(task: Task) -> list[str]:
 def test_every_api_call_goes_through_the_alerts_sidecar_with_the_script_on_stdin() -> None:
     calls = [t for t in _flow() if "exec" in argv_text(t).split()[:3]]
     print(f"進 Grafana 容器的 task：{[t['name'] for t in calls]}")
-    assert len(calls) == 3
+    # 先查規則、等規則消失、等 dashboard 消失、刪資料夾
+    assert len(calls) == 4
     for task in calls:
         argv = _exec_argv(task)
         assert "--stdin" in argv
@@ -516,7 +526,7 @@ def test_the_ci_folder_is_deleted_by_title_only_when_empty_and_a_leftover_only_w
     delete = _named(REMOVE, "Delete the CI folder when it is empty")
     argv = _exec_argv(delete)
     assert argv[argv.index("-") + 1] == "delete-empty-folder"
-    assert argv[argv.index("-") + 2] == "{{ lgtm_grafana_dashboard_folder }}"
+    assert argv[argv.index("-") + 2] == "{{ github_runner_grafana_folder }}"
     # 3 是資料夾裡還有東西：不是錯誤，警告並留著
     assert delete["failed_when"] == f"{delete['register']}.rc not in [0, 3]"
     warn = _named(REMOVE, "Warn that the CI folder was kept")
@@ -535,17 +545,56 @@ def test_the_ci_folder_is_deleted_by_title_only_when_empty_and_a_leftover_only_w
     assert not when_holds(warn, **{**kept, "ansible_check_mode": True})
 
 
+def test_a_second_removal_skips_the_delete_rules_configmap_when_the_rules_are_gone() -> None:
+    """重跑 make remove-runner：規則上一次就刪掉了。
+
+    不再建只有 deleteRules 的那一份再刪掉，第二次跑 changed=0。
+    """
+    check = _named(REMOVE, "Check whether Grafana still has the CI alert rules")
+    argv = _exec_argv(check)
+    assert argv[argv.index("-") + 1] == "alert-rules-gone"
+    assert check["register"] == "github_runner_grafana_rules_present"
+    assert check["changed_when"] is False
+    # 唯讀，--check 也要查，dry-run 才看得出會不會改
+    assert check["check_mode"] is False
+    # 0 都沒了、1 還有：兩個都是正常結果；2 是連不上或帳密不對
+    assert check["failed_when"] == f"{check['register']}.rc not in [0, 1]"
+    base = {
+        **_vars(),
+        "kube_cluster_reachable": True,
+        "ansible_check_mode": False,
+        "github_runner_grafana_read": {"stdout": BOTH},
+    }
+    assert when_holds(check, **base)
+    assert not when_holds(check, **{**base, "github_runner_grafana_read": {"stdout": ""}})
+    for name in (
+        "Replace the alert ConfigMap with one that only deletes the rules",
+        "Wait until Grafana has deleted every alert rule",
+    ):
+        task = _named(REMOVE, name)
+        assert when_holds(task, **base, **PRESENT), name
+        assert not when_holds(task, **base, **GONE), name
+    # 刪 ConfigMap 與資料夾不看這個結果：上一次中斷時它們可能還在，留著會被 sidecar 放回 Grafana。
+    # 東西不在時 --ignore-not-found 沒有輸出、資料夾腳本不印「已刪除」，都不算 changed
+    for name in ("Delete the alert ConfigMap", "Delete the dashboard ConfigMap"):
+        task = _named(REMOVE, name)
+        assert when_holds(task, **base, **GONE), name
+        assert task["changed_when"] == f"{task['register']}.stdout | length > 0"
+
+
 def test_the_removal_does_nothing_without_a_readable_cluster_and_respects_check_mode() -> None:
     """--check 時 command 預設跳過，不刪也不 exec；只有讀叢集那一步（check_mode: false）會跑。"""
     unreachable = {**_vars(), "kube_cluster_reachable": False, "ansible_check_mode": True}
     for task in _flow():
         module = module_of(task)
         if module == "ansible.builtin.command":
-            if task["name"].startswith("Read the sidecars"):
+            if task["name"].startswith(("Read the sidecars", "Check whether Grafana still has")):
                 assert task["check_mode"] is False
             else:
                 assert "check_mode" not in task, task["name"]
-            assert not when_holds(task, **unreachable, github_runner_grafana_read={"stdout": BOTH})
+            assert not when_holds(
+                task, **unreachable, **PRESENT, github_runner_grafana_read={"stdout": BOTH}
+            )
     # 讀叢集的 task 不會被當成有變更
     read = _named(REMOVE, "Read the sidecars of the Grafana Deployment")
     assert read["changed_when"] is False
@@ -558,7 +607,7 @@ def test_the_waits_do_not_run_in_check_mode_because_nothing_was_deleted() -> Non
         "Wait until Grafana has deleted the dashboard",
     ):
         task = _named(REMOVE, name)
-        base = {**_vars(), "kube_cluster_reachable": True}
+        base = {**_vars(), "kube_cluster_reachable": True, **PRESENT}
         both = {"github_runner_grafana_read": {"stdout": BOTH}}
         assert when_holds(task, **base, **both, ansible_check_mode=False)
         assert not when_holds(task, **base, **both, ansible_check_mode=True)
@@ -593,6 +642,9 @@ class FakeGrafana:
         self.requests: list[str] = []
         self.auth_seen: set[str] = set()
         self.fail_auth = False
+        # 這些路徑（不含 query）回 404 或回錯的格式，模擬清單查詢失敗
+        self.missing: set[str] = set()
+        self.wrong_shape: set[str] = set()
 
 
 @pytest.fixture
@@ -617,6 +669,11 @@ def grafana() -> Iterator[tuple[FakeGrafana, str]]:
             if state.fail_auth:
                 return self._send(401, {"message": "Unauthorized"})
             path, _, query = self.path.partition("?")
+            key = path + ("?parentUid" if "parentUid=" in query else "")
+            if key in state.missing:
+                return self._send(404, {"message": "not found"})
+            if key in state.wrong_shape:
+                return self._send(200, {"message": "not what you expected"})
             if path.startswith("/api/v1/provisioning/alert-rules/") and method == "GET":
                 uid = path.rsplit("/", 1)[1]
                 if uid in state.rules:
@@ -793,6 +850,29 @@ def test_alert_rules_of_other_folders_do_not_keep_the_folder(
     state.rule_objects = [{"uid": "r1", "folderUID": "someone-else"}]
     assert _run(url, "delete-empty-folder", "CI").returncode == 0
     assert state.deleted == ["abc"]
+
+
+LISTS = [
+    "/api/folders",
+    "/api/folders?parentUid",
+    "/api/search",
+    "/api/v1/provisioning/alert-rules",
+    "/api/library-elements",
+]
+
+
+@pytest.mark.parametrize("broken", ["missing", "wrong_shape"])
+@pytest.mark.parametrize("path", LISTS)
+def test_a_failed_listing_stops_the_folder_deletion(
+    grafana: tuple[FakeGrafana, str], path: str, broken: str
+) -> None:
+    """清單查不到（404）或格式不對，不能當成「這類東西沒有」：資料夾可能不是空的，不刪。"""
+    state, url = grafana
+    state.folders = [{"uid": "abc", "title": "CI"}]
+    getattr(state, broken).add(path)
+    result = _run(url, "delete-empty-folder", "CI")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert state.deleted == []
 
 
 def test_an_unknown_command_is_an_error(grafana: tuple[FakeGrafana, str]) -> None:

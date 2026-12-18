@@ -56,6 +56,17 @@ def _call(method, path):
         raise ApiError(f"{method} {path} 回的不是 JSON") from None
 
 
+def _list(path, kind=list):
+    """清單查詢：一定要 2xx 而且是預期的型別。
+
+    查不到（404）或格式不對都不能當成「這類東西沒有」，否則資料夾不是空的也會被刪。
+    """
+    status, body = _call("GET", path)
+    if status == 404 or not isinstance(body, kind):
+        raise ApiError(f"GET {path} 沒有回清單（狀態 {status}），無法確認資料夾是空的")
+    return body
+
+
 def _split(values):
     return [item for value in values for item in value.split(",") if item]
 
@@ -93,21 +104,21 @@ def _contents(uid):
     """資料夾裡有什麼：dashboard、子資料夾、告警規則、library panel；回傳說明文字的清單。"""
     quoted = urllib.parse.quote(uid)
     found = []
-    _, search = _call("GET", "/api/search?limit=5000&folderUIDs=" + quoted)
+    search = _list("/api/search?limit=5000&folderUIDs=" + quoted)
     found += [
         "{} {}".format(item.get("type", "item"), item.get("title", item.get("uid")))
-        for item in search or []
+        for item in search
     ]
-    _, subfolders = _call("GET", "/api/folders?parentUid=" + quoted)
-    found += ["folder {}".format(item.get("title", item.get("uid"))) for item in subfolders or []]
-    _, rules = _call("GET", "/api/v1/provisioning/alert-rules")
+    subfolders = _list("/api/folders?parentUid=" + quoted)
+    found += ["folder {}".format(item.get("title", item.get("uid"))) for item in subfolders]
+    rules = _list("/api/v1/provisioning/alert-rules")
     found += [
-        "alert rule {}".format(rule.get("uid"))
-        for rule in rules or []
-        if rule.get("folderUID") == uid
+        "alert rule {}".format(rule.get("uid")) for rule in rules if rule.get("folderUID") == uid
     ]
-    _, library = _call("GET", "/api/library-elements?folderFilterUIDs=" + quoted)
-    elements = ((library or {}).get("result") or {}).get("elements") or []
+    library = _list("/api/library-elements?folderFilterUIDs=" + quoted, dict)
+    elements = (library.get("result") or {}).get("elements")
+    if not isinstance(elements, list):
+        raise ApiError("GET /api/library-elements 的格式不對，無法確認資料夾是空的")
     found += ["library element {}".format(item.get("name", item.get("uid"))) for item in elements]
     return found
 
@@ -118,8 +129,8 @@ def delete_empty_folder(args):
         print("要給一個資料夾標題")
         return ERROR
     title = titles[0]
-    _, folders = _call("GET", "/api/folders?limit=1000")
-    matches = [folder for folder in folders or [] if folder.get("title") == title]
+    folders = _list("/api/folders?limit=1000")
+    matches = [folder for folder in folders if folder.get("title") == title]
     if not matches:
         print(f"資料夾 {title} 已經不在")
         return OK

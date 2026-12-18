@@ -157,11 +157,15 @@ def test_the_dashboard_sidecar_has_one_provider_and_ui_saves_are_refused() -> No
     # 沿用以前 values 裡 provider 的名稱：升級時 Grafana 認得同一個 provider，不會留下孤兒 dashboard
     assert provider["name"] == "gh-self-runner"
     assert provider["type"] == "file"
-    assert provider["folder"] == group_vars("lgtm.yml")["lgtm_grafana_dashboard_folder"] == "CI"
+    # 不寫死資料夾：寫死的話 provider 每次重掃都會建回來，移除共用池後刪不掉
+    # （2026-12-18 在 local 實測）。
+    # 資料夾由每份 ConfigMap 的 annotation 決定，目錄結構就是資料夾
+    assert "folder" not in provider
+    assert sidecar["folderAnnotation"] == group_vars("lgtm.yml")["lgtm_grafana_folder_annotation"]
     assert provider["allowUiUpdates"] is False
     # 檔案消失 Grafana 就刪掉 dashboard：移除共用池靠這個（設成 true 會留下刪不掉的 dashboard）
     assert provider["disableDelete"] is False
-    assert provider["foldersFromFilesStructure"] is False
+    assert provider["foldersFromFilesStructure"] is True
     assert sidecar["enabled"] is True
     assert sidecar["label"] == group_vars("lgtm.yml")["lgtm_grafana_dashboard_label"]
     assert sidecar["labelValue"] == "true"

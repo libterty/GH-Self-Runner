@@ -39,9 +39,10 @@ lgtm_grafana_secret: grafana-admin
 # 升級時 sidecar 直接認領既有的那份。
 lgtm_grafana_dashboard_label: gh-self-runner/grafana-dashboard
 lgtm_grafana_alert_label: gh-self-runner/grafana-alert
-# dashboard provider 放進的 Grafana 資料夾（告警規則檔的 folder 也寫這個名稱，Grafana 依標題找或建）。
-# 移除共用池時 github_runner 依標題刪掉它（空的才刪）
-lgtm_grafana_dashboard_folder: CI
+# dashboard 放進哪個 Grafana 資料夾，由每份 ConfigMap 的這個 annotation 決定（值是資料夾標題）。
+# provider 不寫死資料夾：寫死的話 Grafana 每次重掃（約 30 秒）都會建回來，刪不掉。
+# 開 foldersFromFilesStructure 之後，只有真的有 dashboard 檔案的目錄才會變成資料夾
+lgtm_grafana_folder_annotation: gh-self-runner/grafana-folder
 # sidecar 讀 ConfigMap 用的 Role（只有 configmaps 的 get、list、watch，沒有 secrets）。
 # chart 自己建的 ClusterRole 與 Role 都帶 secrets，所以用 rbac.useExistingRole 指到這個，
 # 由 observability_fs 建（grafana-sidecar-rbac.yaml.j2），chart 只建 RoleBinding
