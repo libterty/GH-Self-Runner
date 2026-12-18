@@ -48,39 +48,41 @@ type Config struct {
 	HardMax        int      `json:"hardMax"`        // runners at once, required, >= 1
 	// PerRepoMax is how many slots one repo may hold at once unless RepoMax
 	// names it; both are 1..hardMax (docs/spec/ci-runner.md, "每個 repo 的上限").
-	PerRepoMax     int            `json:"perRepoMax"`
-	RepoMax        map[string]int `json:"repoMax"`        // owner/name -> slots
-	PSIMin         int            `json:"psiMin"`         // floor of the limit
-	PSIMemory      float64        `json:"psiMemory"`      // memory some avg10 above this drops to the floor
-	PSICPU         float64        `json:"psiCpu"`         // cpu some avg10 above this lowers the limit
-	PSIStep        int            `json:"psiStep"`        // limit change per PSI read
-	DemandInterval Duration       `json:"demandInterval"` // GitHub queue read
-	PSIInterval    Duration       `json:"psiInterval"`    // PSI read
-	MaxWait        Duration       `json:"maxWait"`        // pull request aging
-	RunnerImage    string         `json:"runnerImage"`    //
-	Namespace      string         `json:"namespace"`      //
-	TokenFile      string         `json:"tokenFile"`      //
-	KubeletURL     string         `json:"kubeletUrl"`     // https://<node ip>:10250
-	GitHubURL      string         `json:"githubUrl"`      //
-	GitHubAPIURL   string         `json:"githubApiUrl"`   //
+	PerRepoMax  int            `json:"perRepoMax"`
+	RepoMax     map[string]int `json:"repoMax"`     // owner/name -> slots
+	CapacityMin int            `json:"capacityMin"` // 名額上限的最小值
+	// 節點使用率的門檻（百分比，0 到 100）：可用記憶體低於 MemAvailableMinPercent 就降到最小值，
+	// CPU 使用率高於 CPUMaxPercent 就減一個 CapacityStep。
+	MemAvailableMinPercent float64  `json:"memAvailableMinPercent"`
+	CPUMaxPercent          float64  `json:"cpuMaxPercent"`
+	CapacityStep           int      `json:"capacityStep"`   // 每讀一次使用率，上限最多變多少
+	DemandInterval         Duration `json:"demandInterval"` // GitHub queue read
+	UsageInterval          Duration `json:"usageInterval"`  // 節點使用率的讀取間隔
+	MaxWait                Duration `json:"maxWait"`        // pull request aging
+	RunnerImage            string   `json:"runnerImage"`    //
+	Namespace              string   `json:"namespace"`      //
+	TokenFile              string   `json:"tokenFile"`      //
+	KubeletURL             string   `json:"kubeletUrl"`     // https://<node ip>:10250
+	GitHubURL              string   `json:"githubUrl"`      //
+	GitHubAPIURL           string   `json:"githubApiUrl"`   //
 }
 
 // Defaults are the provisional values from docs/spec/ci-runner.md.
 func Defaults() Config {
 	cc := capacity.DefaultConfig()
 	return Config{
-		PerRepoMax:     3,
-		PSIMin:         cc.Min,
-		PSIMemory:      cc.MemThreshold,
-		PSICPU:         cc.CPUThreshold,
-		PSIStep:        cc.Step,
-		DemandInterval: Duration(15 * time.Second),
-		PSIInterval:    Duration(30 * time.Second),
-		MaxWait:        Duration(15 * time.Minute),
-		Namespace:      "ci-runners",
-		TokenFile:      DefaultTokenFile,
-		GitHubURL:      "https://github.com",
-		GitHubAPIURL:   "https://api.github.com",
+		PerRepoMax:             3,
+		CapacityMin:            cc.Min,
+		MemAvailableMinPercent: cc.MemAvailableMinPercent,
+		CPUMaxPercent:          cc.CPUMaxPercent,
+		CapacityStep:           cc.Step,
+		DemandInterval:         Duration(15 * time.Second),
+		UsageInterval:          Duration(30 * time.Second),
+		MaxWait:                Duration(15 * time.Minute),
+		Namespace:              "ci-runners",
+		TokenFile:              DefaultTokenFile,
+		GitHubURL:              "https://github.com",
+		GitHubAPIURL:           "https://api.github.com",
 	}
 }
 
@@ -157,12 +159,12 @@ func applyEnv(c *Config, getenv func(string) string) error {
 	str("KUBELET_URL", &c.KubeletURL)
 	num("HARD_MAX", &c.HardMax)
 	num("PER_REPO_MAX", &c.PerRepoMax)
-	num("PSI_MIN", &c.PSIMin)
-	num("PSI_STEP", &c.PSIStep)
-	flt("PSI_MEMORY", &c.PSIMemory)
-	flt("PSI_CPU", &c.PSICPU)
+	num("CAPACITY_MIN", &c.CapacityMin)
+	num("CAPACITY_STEP", &c.CapacityStep)
+	flt("MEM_AVAILABLE_MIN_PERCENT", &c.MemAvailableMinPercent)
+	flt("CPU_MAX_PERCENT", &c.CPUMaxPercent)
 	dur("DEMAND_INTERVAL", &c.DemandInterval)
-	dur("PSI_INTERVAL", &c.PSIInterval)
+	dur("USAGE_INTERVAL", &c.UsageInterval)
 	dur("MAX_WAIT", &c.MaxWait)
 	return errors.Join(errs...)
 }
@@ -192,10 +194,17 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("repoMax[%q] %d is outside 1..hardMax (%d)", repo, n, c.HardMax))
 		}
 	}
-	if c.PSIMin < 0 || c.PSIStep < 1 {
-		errs = append(errs, errors.New("psiMin must be >= 0 and psiStep >= 1"))
+	if c.CapacityMin < 0 || c.CapacityStep < 1 {
+		errs = append(errs, errors.New("capacityMin must be >= 0 and capacityStep >= 1"))
 	}
-	if c.DemandInterval.D() <= 0 || c.PSIInterval.D() <= 0 || c.MaxWait.D() <= 0 {
+	// NaN 跟任何數比較都是 false，所以寫成「在範圍內」再取反，NaN 也會被擋下。
+	if !(c.MemAvailableMinPercent >= 0 && c.MemAvailableMinPercent <= 100) {
+		errs = append(errs, fmt.Errorf("memAvailableMinPercent %v is outside 0..100", c.MemAvailableMinPercent))
+	}
+	if !(c.CPUMaxPercent >= 0 && c.CPUMaxPercent <= 100) {
+		errs = append(errs, fmt.Errorf("cpuMaxPercent %v is outside 0..100", c.CPUMaxPercent))
+	}
+	if c.DemandInterval.D() <= 0 || c.UsageInterval.D() <= 0 || c.MaxWait.D() <= 0 {
 		errs = append(errs, errors.New("intervals and maxWait must be positive"))
 	}
 	if c.RunnerImage == "" {
@@ -213,10 +222,10 @@ func (c Config) Validate() error {
 // Capacity returns the settings in the shape the capacity package wants.
 func (c Config) Capacity() capacity.Config {
 	cc := capacity.DefaultConfig()
-	cc.Min, cc.Max = c.PSIMin, c.HardMax
-	cc.MemThreshold, cc.CPUThreshold, cc.Step = c.PSIMemory, c.PSICPU, c.PSIStep
-	// Three missed reads count as unreadable.
-	cc.MaxAge = 3 * c.PSIInterval.D()
+	cc.Min, cc.Max = c.CapacityMin, c.HardMax
+	cc.MemAvailableMinPercent, cc.CPUMaxPercent, cc.Step = c.MemAvailableMinPercent, c.CPUMaxPercent, c.CapacityStep
+	// 連續三次沒讀到就當成讀不到。
+	cc.MaxAge = 3 * c.UsageInterval.D()
 	return cc
 }
 

@@ -1,5 +1,5 @@
 # 部署共用池（docs/spec/ci-runner.md）。順序：
-# 檢查設定與 private → listener 的 PAT（沒給就停下，什麼都還沒改）→ 匯入 runner 與工具映像 → AppArmor 設定檔 →
+# 檢查設定與 private → listener 的 PAT（沒給就停下，什麼都還沒改）→ 匯入 runner 與工具映像 →
 # namespace → quota 與 NetworkPolicy → listener 與探測的 NetworkPolicy →
 # admission 規則 → listener 的 PAT Secret → listener 的設定與 Deployment → 探測。
 # 沒有註冊 token：runner 由 listener 用 JIT 設定依需求建立。重跑時設定沒變就是 changed=0
@@ -117,32 +117,6 @@
 - name: Render the namespace, quota, service account and network policy
   ansible.builtin.set_fact:
     github_runner_namespace_manifest: "{{ lookup('ansible.builtin.template', 'ci-runner-namespace.yaml.j2') }}"
-
-# runner Pod 用自己的 AppArmor 設定檔（Localhost），Pod 建立前一定要已經載入，否則 Pod 起不來。
-- name: Install the AppArmor profile of the runner pods
-  ansible.builtin.copy:
-    src: ci-runner.apparmor
-    dest: /etc/apparmor.d/ci-runner
-    owner: root
-    group: root
-    mode: "0644"
-  register: github_runner_apparmor_file
-
-- name: List the AppArmor profiles loaded in the kernel
-  ansible.builtin.command:
-    argv: [cat, /sys/kernel/security/apparmor/profiles]
-  register: github_runner_apparmor_loaded
-  changed_when: false
-  check_mode: false
-
-# 檔案改了、或核心裡還沒有（例如第一次安裝）就載入；Pod 建立前一定要載入好，所以不放 handler
-- name: Load the AppArmor profile of the runner pods
-  ansible.builtin.command:
-    argv: [apparmor_parser, --replace, --write-cache, /etc/apparmor.d/ci-runner]
-  when: >-
-    github_runner_apparmor_file is changed
-    or not (github_runner_apparmor_loaded.stdout is search('^ci-runner \\(', multiline=True))
-  changed_when: true
 
 # kubectl diff 比對 namespace 裡的物件時，namespace 要已經存在，否則整份失敗（NotFound）。
 # 所以第一次部署時先單獨套用 Namespace（manifest 的第一份文件），再套用整份。

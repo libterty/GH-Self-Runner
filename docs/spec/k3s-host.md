@@ -17,7 +17,8 @@ Loki、Grafana、Alloy 見 [`observability.md`](./observability.md)；叢集裡�
 | 這個 repo 的 helm | `infra_helm_path` | `/var/lib/gh-self-runner/bin/helm`，裝 Loki、Grafana、Alloy 用。不在 PATH 上。 |
 | 叢集讀得到 | `kube_cluster_reachable` | 一次執行裡只算一次的 fact。正式跑一律是 true；`--check` 時探測 `k3s kubectl get --raw /readyz`，失敗就是 false。 |
 | dry-run | `--check` | `make deploy-*-check` 跑的 `ansible-playbook --check --diff`。 |
-| 目標架構 | `target_arch` | `group_vars/all/versions.yml` 的值，預設 `amd64`，決定下載哪一份 k3s 與 helm，也是第三方映像 digest 釘的平台。 |
+| 主機架構 | `host_arch` | 主機的 CPU 架構，決定裝哪一份 k3s、k3s 自帶的 airgap 映像與 helm。預設 `amd64`（`group_vars/all/versions.yml`），`local` 在 `inventories/local/group_vars/local.yml` 覆寫成 `arm64`。 |
+| 映像架構 | `image_arch` | runner 與工具映像建哪個平台，也是 `images.yml` 的第三方映像 digest 釘的平台。所有環境都是 `amd64`：arm64 的主機靠 Rosetta 執行 amd64 映像。 |
 
 ## 2. 系統行為與約束
 
@@ -47,29 +48,39 @@ Loki、Grafana、Alloy 見 [`observability.md`](./observability.md)；叢集裡�
 
 ### inventory 的必填值
 
-preflight（`roles/preflight`）只有 assert，不碰主機、不需要 root：
+preflight（`roles/preflight`）只有 assert，不改主機、不需要 root。它的 play 只收集最基本的 facts（`gather_subset: ["!all"]`），用來核對主機的架構：
 
 | 檢查 | 規則 | 違反時 |
 |---|---|---|
 | 環境 | `inventories/<環境>/` 的目錄名稱在 `github_runner_environments`（目前只有 `local`） | 停，印出允許的環境與這次的 inventory |
-| `target_arch` | `amd64` 或 `arm64` | 停 |
+| 主機在環境的 group | 主機在 `<環境>` 這個 group 裡（`group_names` 含 inventory 的目錄名稱）。不在的話 `group_vars/<環境>.yml` 不會載入 | 停，提示照 `hosts.example.yml` 放 |
+| `host_arch` | 在 `bundle_host_archs`（`amd64`、`arm64`）裡 | 停 |
+| `image_arch` | `amd64` 或 `arm64` | 停 |
+| 主機實際的架構 | facts 的 `architecture`（`x86_64` 換成 `amd64`、`aarch64` 換成 `arm64`）等於 `host_arch` | 停，印出兩邊的值 |
 | `lgtm_min_free_gb` | 不小於 0 的數字（從 `-e` 傳進來的字串也接受） | 停 |
 
-`local` 目前沒有一定要在 host_vars 填的值；要覆寫 `group_vars/all/` 的預設值時寫在 `inventories/<環境>/host_vars/<主機>.yml`。
+preflight 只在 `site.yml` 跑。單獨跑 `deploy_k3s.yml` 時不核對架構，主機不在環境的 group 時會照預設的 `amd64` 裝 k3s。
 
-**inventory 的值必須（MUST）寫在 host_vars，不能寫在 `hosts.yml` 的 `all.vars`：playbook 旁的 `group_vars/all` 優先序比 inventory 檔案的 `all.vars` 高，寫在 `all.vars` 的值會被預設值蓋掉，而且不會有任何警告。**
+覆寫 `group_vars/all/` 的預設值放兩個地方：
 
-實際的 `hosts.yml` 與 `host_vars/<主機>.yml` 不進版控（`.gitignore` 擋掉），repo 只有 `*.example.yml`。範例檔名跟主機名稱刻意不同，Ansible 不會把它當成真的 host_vars 載入。`make deploy-*` 一律要 `ENV=<環境>`，沒給、環境不存在、缺 `hosts.yml` 或填好的 host_vars 時，`deploy-inventory` 在呼叫 Ansible 之前就停下並說明缺什麼。
+| 放哪 | 進版控 | 放什麼 |
+|---|---|---|
+| `inventories/<環境>/group_vars/<環境>.yml` | 會 | 環境共用的設定（主機架構、資源），不放主機位址與使用者名稱 |
+| `inventories/<環境>/host_vars/<主機>.yml` | 不會 | 只屬於那台主機、不想公開的值 |
+
+**inventory 的值必須（MUST）寫在這兩個地方，不能寫在 `hosts.yml` 的 `all.vars` 或 `inventories/<環境>/group_vars/all.yml`：這兩者的優先序都比 playbook 旁的 `group_vars/all/` 低，寫在那裡的值會被預設值蓋掉，而且不會有任何警告。** `inventories/<環境>/group_vars/<環境>.yml` 是 inventory 的 group_vars（不是 all），優先序比 playbook 的 `group_vars/all/` 高；`tests/test_inventories.py` 用真的 ansible-core 確認 `local` 的值會蓋過預設。
+
+實際的 `hosts.yml` 與 `host_vars/<主機>.yml` 不進版控（`.gitignore` 擋掉），repo 只有 `*.example.yml` 與 `group_vars/<環境>.yml`。範例檔名跟主機名稱刻意不同，Ansible 不會把它當成真的 host_vars 載入。`make deploy-*` 一律要 `ENV=<環境>`，沒給、環境不存在、缺 `hosts.yml` 或填好的 host_vars 時，`deploy-inventory` 在呼叫 Ansible 之前就停下並說明缺什麼。
 
 ### 打包
 
 `make deploy-bundle` 跑 `bundle.yml`，在 Mac 本機（localhost）執行，不需要 root、不需要 ENV。產出放在 `bundle_dir`（repo 根目錄的 `bundle/`）。不能用 `--check`：`--check` 會跳過所有 command，打包等於沒做。依序：
 
 1. 確認 skopeo、`docker buildx`、helm 都在。
-2. 下載 k3s 的 binary 與 airgap 映像（對官方的 `sha256sum-<arch>.txt` 驗）、同一個 tag 的 `install.sh`（對 `k3s_install_script_sha256` 驗）、helm（對官方的 `.sha256sum` 驗）。
+2. 對 `bundle_host_archs` 的每個架構（`amd64`、`arm64`），下載 k3s 的 binary 與 airgap 映像到 `bundle/k3s/<架構>/`（對官方的 `sha256sum-<架構>.txt` 驗），helm 解到 `bundle/helm/<版本>/linux-<架構>/`（對官方的 `.sha256sum` 驗）；再下載同一個 tag 的 `install.sh`（跟架構無關，對 `k3s_install_script_sha256` 驗）。`bundle.yml` 不讀 inventory，不知道要部署到哪個架構的主機，所以兩種都打包，兩份放在不同路徑，不互相覆蓋；`deploy_k3s.yml` 依 `host_arch` 取用。
 3. 用 `helm pull` 下載 Loki、Grafana、Alloy 三個 chart，對 `lgtm_charts.*.sha256` 驗。
 4. 用 `skopeo copy --preserve-digests` 把 `lgtm_images` 照 digest 存成 OCI archive。先寫暫存檔，成功才改名，中途失敗不會留下看起來完整的檔案。
-5. 用 `docker buildx build --platform linux/<target_arch>` 建 runner 映像與工具映像，存成 tarball，名稱與 tag 寫進紀錄檔。
+5. 用 `docker buildx build --platform linux/<image_arch>` 建 runner 映像與工具映像，存成 tarball，名稱與 tag 寫進紀錄檔。
 6. 拿掉每個檔案的 group 與 other 權限，再在 umask 077 下寫 `SHA256SUMS`。內容沒變時不換檔、不回報 changed。
 
 共用池的兩個映像：
@@ -85,13 +96,14 @@ preflight（`roles/preflight`）只有 assert，不碰主機、不需要 root：
 |---|---|
 | k3s | `v1.37.3+k3s1` |
 | helm | `v4.3.2` |
-| `target_arch` | `amd64` |
+| `host_arch`（預設） | `amd64`；`local` 是 `arm64` |
+| `image_arch` | `amd64` |
 
 `--preserve-digests` 不能拿掉：registry 上很多映像是 Docker v2 manifest，skopeo 寫 OCI archive 時預設會轉成 OCI manifest，digest 跟著變，匯入後的 digest 檢查就會失敗。
 
 **`images.yml` 的 digest 必須（MUST）是 `linux/amd64` 的單一平台 manifest，不能是多平台 index：skopeo 不帶 `--all` 時對 index 只存目前平台那一份，存出來的 digest 是平台 manifest 的，跟 index 對不上，匯入後的檢查會把映像刪掉並停下。**
 
-`target_arch` 同時決定 k3s、helm 的架構與映像的平台。`local` 的 OrbStack 機器是 arm64，計畫把「主機架構」（k3s、helm、k3s 自帶的映像）與「映像架構」拆成兩個變數，映像維持 amd64、在 arm64 節點上靠 Rosetta 執行。
+主機架構與映像架構是兩個變數：`local` 的 OrbStack 機器是 arm64，k3s 與 helm 用 arm64，映像維持 amd64，在 arm64 節點上靠 Rosetta 執行（arm64 的 containerd 照樣匯入 amd64 映像，`ctr images import` 不用加參數）。runner 與工具映像的 tag 不含架構：改了 `image_arch` 卻沒刪掉 `bundle/images/` 裡的舊 tarball，打包會沿用舊的那份。
 
 ### 打包的信任邊界
 
@@ -195,7 +207,6 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 | `python3` | Ansible 的模組、`observability_fs` 的磁碟檢查 | 停在第一個要 python 的 task |
 | sudo（Ansible 的 `become`） | 每支 `deploy_*.yml` | 要密碼時加 `ANSIBLE_ARGS=-K` |
 | cgroup v2 | Memory QoS | 不會寫 `memory.high` |
-| AppArmor | 共用池的 runner Pod，見 [`ci-runner.md`](./ci-runner.md)〈runner Pod 的隔離〉 | 載入設定檔那一步失敗 |
 | 連外到 `api.github.com` | `deploy_runner.yml` 的 private 檢查，見 [`ci-runner.md`](./ci-runner.md)〈部署與註冊〉 | 停在檢查那一步 |
 
 Mac 這一側：skopeo、docker 加 buildx、helm（打包）、uv（`make deploy-*` 用 `uvx` 跑釘住的 ansible-core 2.22.1）。`make doctor` 會列出缺什麼。
@@ -210,7 +221,7 @@ Mac 這一側：skopeo、docker 加 buildx、helm（打包）、uv（`make deplo
 | `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf` | root | kubelet 的 Memory QoS drop-in |
 | `/etc/rancher/k3s/k3s.yaml` | root，0600 | k3s 的管理者 kubeconfig，Ansible 與這個 repo 的 helm 用它 |
 
-觀測元件在主機上的路徑見 [`observability.md`](./observability.md)；共用池的 AppArmor 設定檔見 [`ci-runner.md`](./ci-runner.md)〈叢集裡的物件〉。
+觀測元件在主機上的路徑見 [`observability.md`](./observability.md)。共用池在主機上不放任何檔案；舊版留下的 `/etc/apparmor.d/ci-runner` 由移除共用池時清掉，見 [`ci-runner.md`](./ci-runner.md)〈移除共用池〉。
 
 ### label
 

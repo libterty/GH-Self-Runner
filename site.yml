@@ -10,7 +10,9 @@
 # 第二次跑同一支 playbook，除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外不應該有 changed。
 - name: Preflight - check the inventory before touching any host
   hosts: all
-  gather_facts: false
+  # 只收集最基本的 facts（含 architecture），preflight 要核對主機的架構
+  gather_facts: true
+  gather_subset: ["!all"]
   # preflight 只有 assert 與唯讀的檢查，不准做任何變更；量資料磁碟要 root
   pre_tasks:
     # 環境與必填值：用錯 inventory 就在這裡停，不會先把 k3s 裝到錯的主機才在 deploy_runner.yml 停下

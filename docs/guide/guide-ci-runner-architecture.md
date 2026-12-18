@@ -33,11 +33,11 @@
 
 ![名額怎麼分：整池最多 20 個，每個 repo 最多 3 個](./charts/ci-runner-architecture/ci-runner-slots.svg)
 
-圖：左邊是名額上限每 30 秒怎麼依 PSI 調整，右邊是每空出一個名額時怎麼挑下一個 job。
+圖：左邊是名額上限每 30 秒怎麼依節點使用率調整，右邊是每空出一個名額時怎麼挑下一個 job。數字是預設值，`local` 環境把硬上限、`capacityMin` 與 `perRepoMax` 覆寫成 2、1、2（`inventories/local/group_vars/local.yml`）。
 
 - **20 是整池的硬上限（`github_runner_max_runners`），所有 repo 合計。** 每個 repo 另有自己的上限 `perRepoMax`（預設 3，`repoMax` 可以逐 repo 覆寫）；用滿的 repo 就算池裡還有空名額也不會再拿到。目前只服務一個 repo，所以實際同時最多 3 個 runner。
-- 實際能用的是名額上限，listener 依主機的 PSI 在 `psiMin`（2）到 20 之間調；listener 剛啟動時是 2。PSI（Pressure Stall Information）是 Linux 回報的資源壓力：最近 10 秒裡，有程式在等 CPU 或記憶體的時間佔多少比例。listener 經 kubelet 的 `/stats/summary` 讀這個值。計畫改成看節點的記憶體與 CPU 使用率，因為 OrbStack 的核心沒有 PSI。
-- 會排隊的常見原因：名額都被佔走、repo 用滿自己的上限、PSI 把上限壓低、push 一直進來讓 PR 等，或 Terminating 的 Pod 還佔著名額。PR 的 job 排隊超過 `maxWait`（15 分鐘）之後，下一個空出的名額先給它；名額沒空出來時仍會繼續等。
+- 實際能用的是名額上限，listener 依節點的使用率在 `capacityMin`（2）到 20 之間調；listener 剛啟動時是 2。每 30 秒讀一次：可用記憶體低於 15% 直接降到 2，CPU 使用率高於 80% 減 1，都沒超過就加 1，讀不到就降到 2。用量來自 kubelet 的 `/stats/summary`，分母是 Node 物件的容量。
+- 會排隊的常見原因：名額都被佔走、repo 用滿自己的上限、節點使用率把上限壓低、push 一直進來讓 PR 等，或 Terminating 的 Pod 還佔著名額。PR 的 job 排隊超過 `maxWait`（15 分鐘）之後，下一個空出的名額先給它；名額沒空出來時仍會繼續等。
 - 降上限只停止分新的名額，不刪正在跑的 runner。
 - 門檻、步距、`perRepoMax` 與 `maxWait` 都是暫定值，在 `group_vars/all/github_runner.yml` 的 `github_runner_listener_settings`。
 
@@ -51,7 +51,7 @@
 
 - 可能跑在共用池的 job **不得**部署、執行 `sudo`、引用 secret，生效的 `permissions` 也不能有 `write`。這個 repo 的 `tests/test_ci_workflow.py` 用這套規則檢查 [`examples/consumer-workflows/`](../../examples/consumer-workflows/) 的範本；被服務的 repo 要自己守住，那是防手誤的護欄，不是隔離邊界。
 - listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret，所以 `ci-runner-pod-template` 把它建的 Pod 鎖在固定範本。Pod Security `restricted` 不檢查 `automountServiceAccountToken` 與資源上限，漏了 Pod 照樣跑起來，靠 admission 規則、`tests/` 的範本測試與自我檢查（`runner-selftest.yml`）把關。
-- runner Pod 目前用 AppArmor 設定檔 `ci-runner`，計畫改成自訂的 seccomp 設定檔，因為 OrbStack 的核心沒有 AppArmor。
+- runner Pod 不用 AppArmor（不是每個核心都有，OrbStack 就沒有），系統呼叫由 seccomp `RuntimeDefault` 限制，admission 只准這個值。核心有 AppArmor 的主機上 containerd 照樣會套它的預設設定檔，新主機要跑自我檢查確認 kill 得了子程序。
 - 被服務 repo 的任何 repo admin 都能透過 PR 讓自己改過的 workflow 跑在這池 runner 上。repo 要改成 public 之前，必須先從共用池拿掉那個 repo；部署時也會不帶憑證查 GitHub API，repo 是 public 就停。
 - 探測的 PAT 本身做得到觸發、取消與刪除那個 repo 的任何 workflow run；只碰 `ci-probe.yml` 與自己的探測 run 是探測程式自己的檢查，不是權限邊界。
 
@@ -63,8 +63,8 @@ listener（`ci-listener-egress`）只能連四個地方：
 
 | 目的地 | port | 用來做什麼 |
 |---|---|---|
-| 主機 IP 上的 k3s API | 6443 | 建立與刪除 runner Pod 與 `jit-` Secret、看 Pod 的狀態。k3s 的 API server 是主機上的程式，不是 Pod，所以目的地是主機的 IP |
-| 主機 IP 上的 kubelet | 10250 | 讀 `/stats/summary` 裡的 PSI，決定名額上限 |
+| 主機 IP 上的 k3s API | 6443 | 建立與刪除 runner Pod 與 `jit-` Secret、看 Pod 的狀態、讀 Node 的容量。k3s 的 API server 是主機上的程式，不是 Pod，所以目的地是主機的 IP |
+| 主機 IP 上的 kubelet | 10250 | 讀 `/stats/summary` 裡節點的記憶體與 CPU 用量，決定名額上限 |
 | 公網 | 443 | 連 GitHub：建 scale set、開 session、要 JIT 設定、用 REST 查排隊中的 job |
 | `1.1.1.1`、`8.8.8.8` | 53 | 查 GitHub 的網域名稱 |
 
@@ -100,7 +100,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 
 | 症狀 | 原因 | 去哪看 |
 |---|---|---|
-| job 一直 Queued，Runners 清單上有 runner 在跑 | 名額被佔滿、repo 用滿 `perRepoMax`、PSI 把上限壓低，或 Terminating 的 Pod 還佔著名額 | Grafana 的 Explore 選 Loki、namespace `ci-runners`，看 listener 的 `capacity_limit`、`slot_granted`；dashboard `ci-runner` 的排隊時間 |
+| job 一直 Queued，Runners 清單上有 runner 在跑 | 名額被佔滿、repo 用滿 `perRepoMax`、節點使用率把上限壓低，或 Terminating 的 Pod 還佔著名額 | Grafana 的 Explore 選 Loki、namespace `ci-runners`，看 listener 的 `capacity_limit`、`slot_granted`；dashboard `ci-runner` 的排隊時間 |
 | job 一直 Queued，Runners 清單是空的 | listener 起不來、session 開不了、runner Pod 建不起來；PAT 權限不夠；`runs-on` 的標籤寫錯 | listener 的 `session_open_giving_up`、`demand_read_failed`、`pod_create_failed`；告警頁的「runner 不能接 job」；[`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈runner Pod 建不起來或卡住〉 |
 | listener 重啟後一分多鐘內新 job 都不動 | listener 沒關 session 就結束（OOM kill、主機重開）時，GitHub 約 75 秒內拒絕同一個 scale set 開新的 session（實測一次）；listener 退避重試，間隔最長 30 秒 | listener 的 `session_conflict_retry`；spec〈共用一池與 listener〉 |
 | job 在 `ubuntu-latest` 綠，在 runner 上找不到指令或 `sudo` 失敗 | runner 映像只裝了少數工具，而且沒有 sudo | [`runbook-ci-runner-add-repo.md`](../runbook/runbook-ci-runner-add-repo.md) |

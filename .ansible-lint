@@ -3,7 +3,7 @@ profile: production
 offline: true
 exclude_paths:
   - bundle/
-  # role 的 files/ 是原樣複製到主機的檔案（Python、AppArmor 設定檔、dashboard），不是 Ansible 的 YAML
+  # role 的 files/ 是原樣複製到主機的檔案（Python、dashboard、告警規則），不是 Ansible 的 YAML
   - roles/*/files/
   - .venv/
   - .claude/

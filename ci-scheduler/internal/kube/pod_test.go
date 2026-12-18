@@ -74,9 +74,8 @@ func assertSecurityInvariants(t *testing.T, pod *corev1.Pod) {
 	sc := s.SecurityContext
 	if sc == nil || sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot ||
 		*sc.RunAsUser != 1001 || *sc.RunAsGroup != 1001 || *sc.FSGroup != 1001 ||
-		sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault ||
-		sc.AppArmorProfile.Type != corev1.AppArmorProfileTypeLocalhost ||
-		*sc.AppArmorProfile.LocalhostProfile != "ci-runner" {
+		sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault ||
+		sc.SeccompProfile.LocalhostProfile != nil || sc.AppArmorProfile != nil {
 		t.Errorf("pod securityContext = %+v", sc)
 	}
 	if len(s.InitContainers) != 0 || len(s.Containers) != 1 {
@@ -88,7 +87,8 @@ func assertSecurityInvariants(t *testing.T, pod *corev1.Pod) {
 		csc.Privileged != nil && *csc.Privileged ||
 		csc.Capabilities == nil || len(csc.Capabilities.Drop) != 1 || csc.Capabilities.Drop[0] != "ALL" ||
 		len(csc.Capabilities.Add) != 0 ||
-		csc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		csc.SeccompProfile == nil || csc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault ||
+		csc.AppArmorProfile != nil {
 		t.Errorf("container securityContext = %+v", csc)
 	}
 	if c.Name != "runner" || c.ImagePullPolicy != corev1.PullNever {

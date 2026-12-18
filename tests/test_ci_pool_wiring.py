@@ -45,12 +45,12 @@ LISTENER_CONFIG_KEYS = {
     "hardMax",
     "perRepoMax",
     "repoMax",
-    "psiMin",
-    "psiMemory",
-    "psiCpu",
-    "psiStep",
+    "capacityMin",
+    "memAvailableMinPercent",
+    "cpuMaxPercent",
+    "capacityStep",
     "demandInterval",
-    "psiInterval",
+    "usageInterval",
     "maxWait",
     "runnerImage",
     "namespace",
@@ -224,7 +224,7 @@ def test_without_a_listener_pat_the_run_stops_before_anything_is_changed() -> No
     assert {module_of(t) for t in tasks_in(TASKS / "validate.yml")} == {"ansible.builtin.assert"}
     assert names.index("Ask for the listener PAT") < stop
     assert stop < names.index("Read the runner image that bundle.yml built")
-    assert stop < names.index("Install the AppArmor profile of the runner pods")
+    assert stop < names.index("Apply the namespace on its own first")
 
 
 @pytest.mark.parametrize(
@@ -453,6 +453,14 @@ def test_the_config_map_is_named_labelled_and_before_the_deployment() -> None:
     assert set(cm["data"]) == {"config.json"}
 
 
+def test_the_known_keys_are_the_json_fields_of_config_go() -> None:
+    """LISTENER_CONFIG_KEYS 要跟 config.go 一字不差：listener 改了欄位名稱，這裡跟著失敗。"""
+    text = (ROOT / "ci-scheduler" / "internal" / "config" / "config.go").read_text(encoding="utf-8")
+    fields = set(re.findall(r'`json:"([A-Za-z]+)"`', text))
+    print(f"config.go 有 {len(fields)} 個 JSON 欄位")
+    assert fields == LISTENER_CONFIG_KEYS
+
+
 def test_the_config_only_uses_keys_the_listener_knows() -> None:
     config = _config()
     assert set(config) <= LISTENER_CONFIG_KEYS
@@ -472,11 +480,12 @@ def test_the_config_values() -> None:
     assert set(config["repoMax"]) <= set(config["repos"])
     assert config["namespace"] == "ci-runners"
     # 暫定值（PR 描述標「暫定」）
-    assert config["psiMin"] == 2
-    assert config["psiMemory"] == 10
-    assert config["psiCpu"] == 60
-    assert config["psiStep"] == 1
-    for key in ("demandInterval", "psiInterval", "maxWait"):
+    assert config["capacityMin"] == 2
+    assert config["memAvailableMinPercent"] == 15
+    assert config["cpuMaxPercent"] == 80
+    assert config["capacityStep"] == 1
+    assert not [k for k in config if k.lower().startswith("psi")]
+    for key in ("demandInterval", "usageInterval", "maxWait"):
         assert re.fullmatch(r"[0-9]+[smh]", config[key]), key
     assert config["maxWait"] == "15m"
 
@@ -572,3 +581,18 @@ def test_absent_does_not_ask_for_tokens_or_unregister() -> None:
     text = (TASKS / "absent.yml").read_text(encoding="utf-8")
     for word in ("token", "unregister", "plan.yml"):
         assert word not in text.replace("removal token", ""), word
+
+
+@pytest.mark.parametrize("event", ["capacity_limit", "repo_slots", "slot_repo_capped"])
+def test_the_listener_prints_the_contract_fields(event: str) -> None:
+    """tests/ci_events.py 的 listener 事件欄位，要跟 controller.go 的 c.log 呼叫一字不差。"""
+    from ci_events import EVENT_FIELDS
+
+    text = (ROOT / "ci-scheduler" / "internal" / "controller" / "controller.go").read_text(
+        encoding="utf-8"
+    )
+    calls = re.findall(rf'c\.log\("{event}", (.*)\)$', text, re.MULTILINE)
+    assert len(calls) == 1, calls
+    keys = re.findall(r'"([a-z_]+)"', calls[0])
+    # c.log 的參數是 鍵, 值, 鍵, 值…：引號裡的字串都是鍵
+    assert set(keys) == EVENT_FIELDS[event], keys

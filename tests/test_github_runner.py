@@ -526,31 +526,69 @@ def test_the_namespace_is_applied_on_its_own_before_the_namespaced_objects() -> 
 
 
 # ---------------------------------------------------------------------------
-# AppArmor：Ubuntu 26.04 上 containerd 的預設設定檔擋掉容器內的信號
-# runner Pod 用哪個設定檔由 listener 的 Pod 範本決定（pod_test.go 鎖住），
-# 這裡只管設定檔本身與載入的時機
+# AppArmor：runner Pod 只用 seccomp RuntimeDefault（pod_test.go 與 admission 鎖住），
+# 部署不再碰 AppArmor；移除時清掉舊版留在主機上的設定檔
 # ---------------------------------------------------------------------------
 
-APPARMOR = ROLE / "files" / "ci-runner.apparmor"
+
+def test_the_role_no_longer_ships_or_loads_an_apparmor_profile() -> None:
+    assert not (ROLE / "files" / "ci-runner.apparmor").exists()
+    text = (TASKS / "present.yml").read_text().lower()
+    assert "apparmor" not in text
 
 
-def test_the_profile_allows_signals_and_keeps_the_containerd_denials() -> None:
-    text = APPARMOR.read_text()
-    assert "profile ci-runner flags=(attach_disconnected,mediate_deleted)" in text
-    assert "  signal (send,receive),\n" in text
-    for rule in ("deny mount,", "deny @{PROC}/kcore rwklx,", "deny /sys/kernel/security/** rwklx,"):
-        assert rule in text, rule
-    assert "ptrace (trace,read,tracedby,readby) peer=ci-runner," in text
+ABSENT_APPARMOR_STEPS = [
+    "Look for the AppArmor profile an older version installed",
+    "Look for the AppArmor interface of the kernel",
+    "List the AppArmor profiles loaded in the kernel",
+    "Unload the old AppArmor profile from the kernel",
+    "Delete the old AppArmor profile",
+]
 
 
-def test_the_profile_is_loaded_before_any_pod_is_applied() -> None:
-    tasks = yaml.safe_load((ROLE / "tasks" / "present.yml").read_text())
-    names = [t.get("name", "") for t in tasks]
-    install = names.index("Install the AppArmor profile of the runner pods")
-    load = names.index("Load the AppArmor profile of the runner pods")
-    assert install < load < names.index("Apply the namespace on its own first")
-    assert tasks[install]["ansible.builtin.copy"]["dest"] == "/etc/apparmor.d/ci-runner"
-    assert tasks[load]["ansible.builtin.command"]["argv"][0] == "apparmor_parser"
+def test_absent_unloads_the_old_profile_before_deleting_it() -> None:
+    names = [t["name"] for t in tasks_in(TASKS / "absent.yml")]
+    indexes = [names.index(step) for step in ABSENT_APPARMOR_STEPS]
+    assert indexes == sorted(indexes)
+    unload = _named(TASKS / "absent.yml", "Unload the old AppArmor profile from the kernel")
+    assert unload["ansible.builtin.command"]["argv"] == [
+        "apparmor_parser",
+        "--remove",
+        "/etc/apparmor.d/ci-runner",
+    ]
+    delete = _named(TASKS / "absent.yml", "Delete the old AppArmor profile")
+    assert delete["ansible.builtin.file"] == {
+        "path": "/etc/apparmor.d/ci-runner",
+        "state": "absent",
+    }
+
+
+def _apparmor_state(file: bool, kernel: bool, loaded: str = "") -> dict[str, Any]:
+    return {
+        "github_runner_old_apparmor_file": {"stat": {"exists": file}},
+        "github_runner_apparmor_interface": {"stat": {"exists": kernel}},
+        "github_runner_apparmor_loaded": {"stdout": loaded},
+    }
+
+
+@pytest.mark.parametrize(
+    ("file", "kernel", "loaded", "reads", "unloads"),
+    [
+        (False, False, "", False, False),  # 乾淨的 OrbStack 機器：沒有檔案也沒有 AppArmor
+        (True, False, "", False, False),  # 有舊檔、核心沒有 AppArmor：只刪檔
+        (False, True, "", False, False),  # 核心有 AppArmor、從沒裝過
+        (True, True, "other (enforce)\n", True, False),  # 有舊檔但沒載入
+        (True, True, "x (enforce)\nci-runner (enforce)\n", True, True),
+    ],
+)
+def test_absent_only_touches_apparmor_when_the_old_profile_and_the_kernel_support_exist(
+    file: bool, kernel: bool, loaded: str, reads: bool, unloads: bool
+) -> None:
+    state = _apparmor_state(file, kernel, loaded)
+    read = _named(TASKS / "absent.yml", "List the AppArmor profiles loaded in the kernel")
+    unload = _named(TASKS / "absent.yml", "Unload the old AppArmor profile from the kernel")
+    assert when_holds(read, **state) is reads
+    assert when_holds(unload, **state) is unloads
 
 
 def test_deploy_runner_pipelines_modules_so_the_pat_never_lands_in_a_temp_file() -> None:

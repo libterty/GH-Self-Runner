@@ -61,7 +61,7 @@ help:
 	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查"
 	@echo ""
 	@echo "部署（在 Mac 上跑，經 SSH 連主機；一律要 ENV=<環境>，不給就列出可用的環境；ANSIBLE_ARGS=-K 傳額外參數）"
-	@echo "  make deploy-bundle                   bundle.yml：在 Mac 打包 airgap 要用的東西（不需要 ENV；要 skopeo、docker buildx、helm）"
+	@echo "  make deploy-bundle                   bundle.yml：在 Mac 打包 airgap 要用的東西（不需要 ENV；k3s 與 helm 的 amd64、arm64 都打包；要 skopeo、docker buildx、helm）"
 	@echo "  make deploy-site ENV=local           site.yml：preflight 之後依序跑 k3s、觀測元件、共用池（PAT 的讀法同 deploy-runner）"
 	@echo "  make deploy-site-check ENV=local     site.yml --check --diff（不問 PAT、不建 Secret）"
 	@echo "  make deploy-k3s ENV=local            deploy_k3s.yml：裝 k3s 與 helm"
@@ -166,6 +166,8 @@ deploy-inventory:
 	fi
 
 # 打包在 Mac 本機跑（localhost），不需要 ENV 與 inventory。不能用 --check：--check 會跳過所有 command，打包等於沒做。
+# 不讀 inventory 就不知道主機的架構，所以不用指定：k3s 與 helm 的每個主機架構（bundle_host_archs）都打包，
+# 部署時依 inventory 的 host_arch 取用；映像一律是 image_arch（amd64）。
 deploy-bundle:
 	$(ANSIBLE_PLAYBOOK) --inventory localhost, bundle.yml $(ANSIBLE_ARGS)
 

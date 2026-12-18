@@ -72,7 +72,9 @@ def test_site_preflight_asserts_inventory_before_any_change():
     preflight, *rest = plays
     assert all("ansible.builtin.import_playbook" in play for play in rest)
     assert "tasks" not in preflight and "roles" not in preflight
-    assert preflight["gather_facts"] is False
+    # 只收集最基本的 facts：preflight 要核對主機的架構（ansible_facts['architecture']）
+    assert preflight["gather_facts"] is True
+    assert preflight["gather_subset"] == ["!all"]
     tasks = list(flatten(preflight["pre_tasks"]))
     assert {module_of(t) for t in tasks} == {"ansible.builtin.include_role"}
     assert [t["ansible.builtin.include_role"] for t in tasks] == [
@@ -88,7 +90,14 @@ def test_site_preflight_asserts_inventory_before_any_change():
 def test_preflight_asserts_cover_the_environment_and_required_values():
     tasks = list(flatten(load_yaml(PREFLIGHT)))
     conditions = " ".join(" ".join(t["ansible.builtin.assert"]["that"]) for t in tasks)
-    for key in ("github_runner_environments", "target_arch", "lgtm_min_free_gb"):
+    for key in (
+        "github_runner_environments",
+        "group_names",
+        "host_arch",
+        "image_arch",
+        "ansible_facts['architecture']",
+        "lgtm_min_free_gb",
+    ):
         assert key in conditions, key
 
 
@@ -105,8 +114,13 @@ def _preflight_holds(**variables) -> bool:
 
 GOOD = {
     "inventory_dir": "/repo/inventories/local",
+    "inventory_hostname": "gh-self-runner-local",
+    "group_names": ["local"],
     "github_runner_environments": ["local"],
-    "target_arch": "amd64",
+    "bundle_host_archs": ["amd64", "arm64"],
+    "host_arch": "arm64",
+    "image_arch": "amd64",
+    "ansible_facts": {"architecture": "aarch64"},
     "lgtm_min_free_gb": 25,
 }
 
@@ -115,12 +129,24 @@ GOOD = {
     ("override", "ok"),
     [
         ({}, True),
-        ({"target_arch": "arm64"}, True),
+        # x86_64 的主機設 amd64
+        ({"host_arch": "amd64", "ansible_facts": {"architecture": "x86_64"}}, True),
+        # 有些系統回報 arm64 而不是 aarch64
+        ({"ansible_facts": {"architecture": "arm64"}}, True),
         # -e 從指令列傳進來的是字串
         ({"lgtm_min_free_gb": "0"}, True),
         ({"lgtm_min_free_gb": 12.5}, True),
         ({"inventory_dir": "/repo/inventories/other"}, False),
-        ({"target_arch": "x86_64"}, False),
+        # 主機沒放進環境的 group：group_vars/<環境>.yml 不會載入
+        ({"group_names": []}, False),
+        ({"group_names": ["other"]}, False),
+        # 設定的架構跟主機實際的不符（例如 local 的覆寫沒載入，host_arch 停在預設的 amd64）
+        ({"host_arch": "amd64"}, False),
+        ({"host_arch": "arm64", "ansible_facts": {"architecture": "x86_64"}}, False),
+        ({"ansible_facts": {"architecture": "riscv64"}}, False),
+        ({"host_arch": "x86_64"}, False),
+        ({"host_arch": "arm64", "bundle_host_archs": ["amd64"]}, False),
+        ({"image_arch": "x86_64"}, False),
         ({"lgtm_min_free_gb": "-1"}, False),
         ({"lgtm_min_free_gb": "lots"}, False),
     ],

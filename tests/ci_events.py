@@ -45,6 +45,8 @@ EVENT_FIELDS: dict[str, set[str]] = {
     },
     "reconcile_gap": {"repo", "from", "to"},
     # listener 印的（container listener）
+    # 名額上限有變時：usage_ok 是這次讀不讀得到節點使用率（false 時上限降到最小值）
+    "capacity_limit": {"from", "to", "usage_ok"},
     "slot_repo_capped": {"repo", "held", "cap"},
     "repo_slots": {"repo", "held", "cap", "limit"},
     "pod_unschedulable": {"scale_set", "pod", "pending_seconds"},

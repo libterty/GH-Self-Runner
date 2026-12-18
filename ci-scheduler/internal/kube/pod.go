@@ -18,7 +18,6 @@ const (
 	runnerUID      = int64(1001)
 	priorityClass  = "ci-runner-low"
 	serviceAccount = "ci-runner"
-	appArmorName   = "ci-runner"
 
 	// Provisional ephemeral-storage values: work (20Gi) + cache (5Gi) + tmp (1Gi)
 	// emptyDirs must fit under the limit or the kubelet evicts the Pod.
@@ -107,12 +106,13 @@ func RunnerPod(p RunnerParams) (*corev1.Pod, *corev1.Secret) {
 				Searches:    []string{},
 			},
 			SecurityContext: &corev1.PodSecurityContext{
-				RunAsNonRoot:    ptr.To(true),
-				RunAsUser:       ptr.To(runnerUID),
-				RunAsGroup:      ptr.To(runnerUID),
-				FSGroup:         ptr.To(runnerUID),
-				SeccompProfile:  &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-				AppArmorProfile: &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeLocalhost, LocalhostProfile: ptr.To(appArmorName)},
+				RunAsNonRoot: ptr.To(true),
+				RunAsUser:    ptr.To(runnerUID),
+				RunAsGroup:   ptr.To(runnerUID),
+				FSGroup:      ptr.To(runnerUID),
+				// containerd 的預設 seccomp 設定檔。不用 AppArmor：不是每個核心都有（OrbStack 沒有），
+				// admission（ci-runner-admission.yaml.j2）只准 RuntimeDefault。
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 			},
 			TerminationGracePeriodSeconds: ptr.To(int64(30)),
 			Containers: []corev1.Container{{

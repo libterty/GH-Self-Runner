@@ -1,5 +1,4 @@
 bundle_k3s_url: https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}
-bundle_helm_file: helm-{{ helm_version }}-linux-{{ target_arch }}.tar.gz
 
 # 要用 skopeo 存成 OCI archive 的第三方映像：images.yml 每份清單的聯集（目前只有 lgtm_images）。
 # runner 與工具映像不在這裡：它們從這個 repo 的 Dockerfile 建，沒有 digest，另外處理

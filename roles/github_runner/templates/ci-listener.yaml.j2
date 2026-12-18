@@ -9,7 +9,8 @@
    - Role 只在 ci-runners：pods 建立與刪除（建出來的 Pod 由 admission 鎖範本）、secrets 只能 create 與 delete
      （JIT 設定的 Secret，不給 get、list、watch，所以讀不到 namespace 裡的任何 Secret）、events create。
      不給任何子資源：沒有 pods/exec、pods/attach、pods/log，也沒有 pods/ephemeralcontainers。
-   - ClusterRole 只讀 kubelet 的 PSI：nodes get 與 nodes/stats get。不給 nodes/proxy（能通往 kubelet 執行容器命令）。
+   - ClusterRole 只讀節點使用率：nodes/stats get（kubelet 的 /stats/summary）與 nodes get（Node 的 status.capacity）。
+     不給 nodes/proxy（能通往 kubelet 執行容器命令）。
    - Deployment：1 個副本，策略 Recreate（quota 的 22 個 Pod 在 20 個 runner、listener、探測都在時是滿的，
      RollingUpdate 多出來的那一個 Pod 會被 quota 擋住）。PAT 只從 Secret ci-listener-pat 以檔案掛載，不用環境變數。
    - DNS 跟 runner 一樣用公網 nameserver（dnsPolicy: None），不依賴 CoreDNS；NetworkPolicy 放行那些位址的 53。 #}

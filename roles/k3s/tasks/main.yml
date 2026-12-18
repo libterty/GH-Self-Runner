@@ -22,7 +22,7 @@
 
 - name: Copy the k3s binary
   ansible.builtin.copy:
-    src: "{{ bundle_dir }}/k3s/{{ k3s_binary_name }}"
+    src: "{{ bundle_dir }}/k3s/{{ host_arch }}/{{ k3s_binary_name }}"
     dest: /usr/local/bin/k3s
     owner: root
     group: root
@@ -31,8 +31,8 @@
 
 - name: Copy the k3s airgap images
   ansible.builtin.copy:
-    src: "{{ bundle_dir }}/k3s/k3s-airgap-images-{{ target_arch }}.tar.zst"
-    dest: /var/lib/rancher/k3s/agent/images/k3s-airgap-images-{{ target_arch }}.tar.zst
+    src: "{{ bundle_dir }}/k3s/{{ host_arch }}/k3s-airgap-images-{{ host_arch }}.tar.zst"
+    dest: /var/lib/rancher/k3s/agent/images/k3s-airgap-images-{{ host_arch }}.tar.zst
     owner: root
     group: root
     mode: "0600"
@@ -178,8 +178,14 @@
     enabled: true
   when: not ansible_check_mode or k3s_service_unit.stat.exists
 
+# 全新安裝時，k3s 剛啟動的幾十秒內 node 還沒註冊：kubectl wait 碰到「沒有任何 node」不會等，
+# 直接以 no matching resources found 失敗。所以重試到 node 出現而且 Ready，最多約 5 分鐘
 - name: Wait until the node is Ready
   ansible.builtin.command:
-    argv: [k3s, kubectl, wait, --for=condition=Ready, node, --all, --timeout=300s]
+    argv: [k3s, kubectl, wait, --for=condition=Ready, node, --all, --timeout=10s]
+  register: k3s_node_ready
+  until: k3s_node_ready.rc == 0
+  retries: 30
+  delay: 10
   changed_when: false
   when: not ansible_check_mode

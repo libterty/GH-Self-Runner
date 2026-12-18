@@ -3,14 +3,14 @@
 <text x="20.0" y="-34.6" font-size="26" fill="#1e1e1e" text-anchor="start">架構：在 Mac 打包與部署，共用池跑在主機上的 k3s，連線都往外連 GitHub</text>
 <rect x="20.0" y="0.0" width="360.0" height="500.0" rx="0.0" fill="#f8f9fa" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="36.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">管理者的 Mac</text>
-<rect x="40.0" y="60.0" width="320.0" height="80.0" rx="20.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="200.0" y="95.6" font-size="16" fill="#1e1e1e" text-anchor="middle">make deploy-bundle</text><text x="200.0" y="115.6" font-size="16" fill="#1e1e1e" text-anchor="middle">打包 k3s、helm、chart 與映像</text>
+<rect x="40.0" y="60.0" width="320.0" height="100.0" rx="25.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="200.0" y="95.6" font-size="16" fill="#1e1e1e" text-anchor="middle">make deploy-bundle</text><text x="200.0" y="115.6" font-size="16" fill="#1e1e1e" text-anchor="middle">打包 k3s、helm（amd64、arm64）、</text><text x="200.0" y="135.6" font-size="16" fill="#1e1e1e" text-anchor="middle">chart 與映像（amd64）</text>
 <rect x="40.0" y="220.0" width="320.0" height="80.0" rx="20.0" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="200.0" y="255.6" font-size="16" fill="#1e1e1e" text-anchor="middle">make deploy-site ENV=local</text><text x="200.0" y="275.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Ansible 經 SSH</text>
 <rect x="40.0" y="380.0" width="320.0" height="80.0" rx="20.0" fill="#f1f3f5" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="200.0" y="415.6" font-size="16" fill="#1e1e1e" text-anchor="middle">inventories/&lt;環境&gt;/ci-runner.vault</text><text x="200.0" y="435.6" font-size="16" fill="#1e1e1e" text-anchor="middle">兩把 PAT（不進 repo）</text>
 <rect x="490.0" y="0.0" width="700.0" height="760.0" rx="0.0" fill="#f8f9fa" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="506.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">主機上的 k3s（環境 local：Mac 上 OrbStack 的機器）</text>
+<text x="506.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">主機上的 k3s（環境 local：Mac 上 OrbStack 的 arm64 機器）</text>
 <rect x="510.0" y="50.0" width="660.0" height="450.0" rx="0.0" fill="#ebfbee" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="526.0" y="77.5" font-size="18" fill="#495057" text-anchor="start">namespace ci-runners</text>
 <rect x="540.0" y="100.0" width="360.0" height="80.0" rx="20.0" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -30,7 +30,7 @@
 <text x="1060.0" y="605.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Grafana</text><text x="1060.0" y="625.6" font-size="16" fill="#1e1e1e" text-anchor="middle">CI 的 dashboard</text><text x="1060.0" y="645.6" font-size="16" fill="#1e1e1e" text-anchor="middle">與告警</text>
 <rect x="1290.0" y="80.0" width="270.0" height="400.0" rx="32.0" fill="#e7f5ff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="1425.0" y="255.6" font-size="16" fill="#1e1e1e" text-anchor="middle">GitHub</text><text x="1425.0" y="275.6" font-size="16" fill="#1e1e1e" text-anchor="middle">被服務的 private repo</text><text x="1425.0" y="295.6" font-size="16" fill="#1e1e1e" text-anchor="middle">scale set</text><text x="1425.0" y="315.6" font-size="16" fill="#1e1e1e" text-anchor="middle">&lt;repo&gt;-push、&lt;repo&gt;-pr</text>
-<polyline points="200.0,140.0 200.0,220.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="194.1,207.3 200.0,220.0 205.9,207.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="200.0,160.0 200.0,220.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="194.1,207.3 200.0,220.0 205.9,207.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="200.0,380.0 200.0,300.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="205.9,312.7 200.0,300.0 194.1,312.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="360.0,260.0 490.0,260.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="477.3,265.9 490.0,260.0 477.3,254.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="374.0" y="219.7" font-size="14" fill="#495057" text-anchor="start">airgap 匯入</text><text x="374.0" y="237.2" font-size="14" fill="#495057" text-anchor="start">映像、安裝</text>

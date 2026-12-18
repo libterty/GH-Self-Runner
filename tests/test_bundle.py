@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+import yaml
 from helpers import (
     GROUP_VARS,
     ROLES,
@@ -147,7 +149,11 @@ def test_bundle_packs_exactly_the_union_of_image_lists() -> None:
 # ---------------------------------------------------------------------------
 
 
-HELM_BINARY = "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ target_arch }}/helm"
+HOST_ARCHS = ["amd64", "arm64"]
+
+
+def _versions() -> dict[str, Any]:
+    return yaml.safe_load((GROUP_VARS / "versions.yml").read_text(encoding="utf-8"))
 
 
 def _helm_role_copies() -> list[str]:
@@ -158,16 +164,140 @@ def _helm_role_copies() -> list[str]:
     ]
 
 
-def test_helm_is_unpacked_to_the_path_the_roles_copy_from() -> None:
-    """helm/<版本>/linux-<arch>/helm 這個路徑 bundle 一定要產出：helm role 從那裡複製。"""
-    unpack = _named("Unpack helm")["ansible.builtin.command"]
-    assert unpack["creates"] == HELM_BINARY
+def _k3s_role_copy(name: str) -> dict[str, str]:
+    (task,) = [t for t in tasks_in(ROLES / "k3s" / "tasks" / "main.yml") if t["name"] == name]
+    copy = task["ansible.builtin.copy"]
+    assert isinstance(copy, dict)
+    return copy
+
+
+def _render_arch(source: str, arch: str) -> str:
+    """bundle 的路徑用 item、role 的路徑用 host_arch：同一個架構代進去要得到同一個路徑。"""
+    versions = _versions()
+    return render_string(
+        source,
+        item=arch,
+        host_arch=arch,
+        bundle_dir="/b",
+        helm_version="v9",
+        k3s_binary_names=versions["k3s_binary_names"],
+        k3s_binary_name=versions["k3s_binary_names"][arch],
+    )
+
+
+def test_the_bundle_downloads_k3s_and_helm_for_every_host_architecture() -> None:
+    """bundle.yml 不讀 inventory，所以每個架構都下載；部署時依 host_arch 取用。"""
+    versions = _versions()
+    assert versions["bundle_host_archs"] == HOST_ARCHS
+    assert set(versions["k3s_binary_names"]) == set(HOST_ARCHS)
+    for name in (
+        "Download the k3s binary of each host architecture",
+        "Download the k3s airgap images of each host architecture",
+        "Download helm for each host architecture",
+        "Unpack helm for each host architecture",
+    ):
+        assert _named(name)["loop"] == "{{ bundle_host_archs }}", name
+
+
+def test_each_architecture_has_its_own_bundle_paths() -> None:
+    """同一個 bundle 目錄同時放兩種架構：每個下載與解壓縮的路徑都要帶架構，不互相覆蓋。"""
+    paths: dict[str, list[str]] = {}
+    for arch in HOST_ARCHS:
+        paths[arch] = [
+            _render_arch(
+                _named("Download the k3s binary of each host architecture")[
+                    "ansible.builtin.get_url"
+                ]["dest"],
+                arch,
+            ),
+            _render_arch(
+                _named("Download the k3s airgap images of each host architecture")[
+                    "ansible.builtin.get_url"
+                ]["dest"],
+                arch,
+            ),
+            _render_arch(
+                _named("Download helm for each host architecture")["ansible.builtin.get_url"][
+                    "dest"
+                ],
+                arch,
+            ),
+            _render_arch(
+                _named("Unpack helm for each host architecture")["ansible.builtin.command"][
+                    "creates"
+                ],
+                arch,
+            ),
+        ]
+    print(paths)
+    assert not set(paths["amd64"]) & set(paths["arm64"])
+    assert all(f"/k3s/{a}/" in p for a in HOST_ARCHS for p in paths[a][:2])
+
+
+@pytest.mark.parametrize("arch", HOST_ARCHS)
+def test_the_roles_copy_the_files_the_bundle_wrote_for_the_host_architecture(arch: str) -> None:
+    binary = _render_arch(
+        _named("Download the k3s binary of each host architecture")["ansible.builtin.get_url"][
+            "dest"
+        ],
+        arch,
+    )
+    images = _render_arch(
+        _named("Download the k3s airgap images of each host architecture")[
+            "ansible.builtin.get_url"
+        ]["dest"],
+        arch,
+    )
+    helm = _render_arch(
+        _named("Unpack helm for each host architecture")["ansible.builtin.command"]["creates"], arch
+    )
+    assert _render_arch(_k3s_role_copy("Copy the k3s binary")["src"], arch) == binary
+    airgap = _k3s_role_copy("Copy the k3s airgap images")
+    assert _render_arch(airgap["src"], arch) == images
+    assert _render_arch(airgap["dest"], arch).endswith(f"k3s-airgap-images-{arch}.tar.zst")
+    assert [_render_arch(src, arch) for src in _helm_role_copies()] == [helm]
+    assert helm == f"/b/helm/v9/linux-{arch}/helm"
+
+
+def test_the_k3s_downloads_are_checked_against_the_checksum_file_of_their_architecture() -> None:
+    for name in (
+        "Download the k3s binary of each host architecture",
+        "Download the k3s airgap images of each host architecture",
+    ):
+        checksum = _named(name)["ansible.builtin.get_url"]["checksum"]
+        assert checksum == "sha256:{{ bundle_k3s_url }}/sha256sum-{{ item }}.txt", name
+    download = _named("Download helm for each host architecture")["ansible.builtin.get_url"]
+    assert download["checksum"].startswith("sha256:https://get.helm.sh/")
+    assert download["checksum"].endswith("-linux-{{ item }}.tar.gz.sha256sum")
+
+
+def test_the_k3s_binary_name_follows_the_host_architecture() -> None:
+    versions = _versions()
+    assert versions["k3s_binary_names"] == {"amd64": "k3s", "arm64": "k3s-arm64"}
+    assert versions["k3s_binary_name"] == "{{ k3s_binary_names[host_arch] }}"
+    assert versions["host_arch"] == "amd64"
+    # 映像維持 amd64：images.yml 的 digest 與 Dockerfile 的底層映像都是 linux/amd64
+    assert versions["image_arch"] == "amd64"
+    assert "target_arch" not in versions
+
+
+def test_both_built_images_use_the_image_architecture() -> None:
+    for name in (
+        "Build the CI runner image and save it as a tarball",
+        "Build the CI tools image and save it as a tarball",
+    ):
+        argv = _named(name)["ansible.builtin.command"]["argv"]
+        assert argv[argv.index("--platform") + 1] == "linux/{{ image_arch }}", name
+
+
+def test_the_helm_directory_for_the_version_is_created_before_unpacking() -> None:
+    unpack = _named("Unpack helm for each host architecture")["ansible.builtin.command"]
     assert unpack["argv"][-2:] == ["-C", "{{ bundle_dir }}/helm/{{ helm_version }}"]
     made = _named("Create the directory for this helm version")["ansible.builtin.file"]
     assert made["path"] == "{{ bundle_dir }}/helm/{{ helm_version }}"
-    assert HELM_BINARY in _helm_role_copies()
-    download = _named("Download helm")["ansible.builtin.get_url"]
-    assert download["checksum"].startswith("sha256:https://get.helm.sh/")
+    assert _index("Create the directory for this helm version") < _index(
+        "Unpack helm for each host architecture"
+    )
 
 
 def test_a_new_helm_version_is_unpacked_again_and_installed() -> None:
@@ -175,7 +305,7 @@ def test_a_new_helm_version_is_unpacked_again_and_installed() -> None:
 
     不含的話升版後舊的 helm 還在，不會重新解壓縮，主機也會繼續裝到舊版。
     """
-    unpack = _named("Unpack helm")["ansible.builtin.command"]
+    unpack = _named("Unpack helm for each host architecture")["ansible.builtin.command"]
     assert "{{ helm_version }}" in unpack["creates"]
     copies = _helm_role_copies()
     assert copies
@@ -287,7 +417,7 @@ def test_the_bundle_tools_are_checked_before_downloading_anything() -> None:
     assert [item[0] for item in tools["loop"]] == ["skopeo", "docker", "helm"]
     assert tools["check_mode"] is False
     assert _index("Check that the tools the bundle needs are installed") < _index(
-        "Download the k3s release files"
+        "Download the k3s binary of each host architecture"
     )
 
 
@@ -439,7 +569,7 @@ def test_bundle_builds_the_tools_image_from_the_scheduler_dir_and_writes_the_rec
     build = _named(TOOLS_BUILD)["ansible.builtin.command"]
     argv = build["argv"]
     assert argv[:3] == ["docker", "buildx", "build"]
-    assert argv[argv.index("--platform") + 1] == "linux/{{ target_arch }}"
+    assert argv[argv.index("--platform") + 1] == "linux/{{ image_arch }}"
     assert argv[argv.index("--tag") + 1] == (
         "{{ github_runner_tools_image_name }}:{{ bundle_ci_tools_tag }}"
     )

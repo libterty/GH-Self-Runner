@@ -91,13 +91,12 @@ GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deplo
 3. 不帶憑證讀 `https://api.github.com/repos/<owner>/<repo>`，每個 repo 都回 404 才當成 private；回 200 代表 public，其他狀態碼（含 403 的 rate limit）或連不上也停下，什麼都不部署。
 4. 取得 listener 的 PAT（加密檔、環境變數 `CI_LISTENER_PAT`、不回顯的提示，依序找）。都沒有就停下，叢集與主機都沒有改。
 5. 照 `bundle/ci-runner-image` 與 `bundle/ci-tools-image` 的紀錄匯入兩個映像（`roles/airgap_images`，見 [`k3s-host.md`](./k3s-host.md)〈airgap 匯入映像〉）。紀錄的內容不符 `<名稱>:<tag>` 的格式就停下，提示重跑 `make deploy-bundle`。
-6. 把 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 放上主機並載入（檔案改了或核心裡還沒有時）。runner Pod 用它，Pod 建立前一定要已經載入。
-7. 套用 namespace `ci-runners`（Pod Security enforce、warn、audit 都是 `restricted`），再套用 ResourceQuota、ServiceAccount `ci-runner`、runner 的 NetworkPolicy、PriorityClass。
-8. 讀節點的 IPv4 InternalIP，套用 listener 與探測的 NetworkPolicy。
-9. 套用兩組 admission 規則（ValidatingAdmissionPolicy `ci-runner-pod-template` 與 `ci-listener-secrets`，各帶同名的 Binding），要在 listener 啟動前就生效。
-10. 以 server-side apply 經 stdin 建 Secret `ci-listener-pat`。
-11. 套用 listener 的 ServiceAccount、Role、ClusterRole、ConfigMap `ci-listener-config` 與 Deployment `ci-listener`。設定的 sha256 與 listener 的 PAT 的 sha256 各放一個 Pod 範本的 annotation（`gh-self-runner/config-sha256`、`gh-self-runner/pat-sha256`，PAT 的雜湊在 `no_log` 的 task 裡算），設定或 PAT 一改，Deployment 就重建 listener。listener 只在啟動時讀一次 PAT，所以換 PAT 一定要重建。
-12. 探測：取得探測的 PAT（同樣依序找加密檔、`CI_PROBE_PAT`、提示）；都沒有就印一行 `[SKIPPED]`、不部署探測，叢集裡已有的探測維持原狀。有的話建 Secret `ci-probe-pat` 與 CronJob `ci-probe`。
+6. 套用 namespace `ci-runners`（Pod Security enforce、warn、audit 都是 `restricted`），再套用 ResourceQuota、ServiceAccount `ci-runner`、runner 的 NetworkPolicy、PriorityClass。
+7. 讀節點的 IPv4 InternalIP，套用 listener 與探測的 NetworkPolicy。
+8. 套用兩組 admission 規則（ValidatingAdmissionPolicy `ci-runner-pod-template` 與 `ci-listener-secrets`，各帶同名的 Binding），要在 listener 啟動前就生效。
+9. 以 server-side apply 經 stdin 建 Secret `ci-listener-pat`。
+10. 套用 listener 的 ServiceAccount、Role、ClusterRole、ConfigMap `ci-listener-config` 與 Deployment `ci-listener`。設定的 sha256 與 listener 的 PAT 的 sha256 各放一個 Pod 範本的 annotation（`gh-self-runner/config-sha256`、`gh-self-runner/pat-sha256`，PAT 的雜湊在 `no_log` 的 task 裡算），設定或 PAT 一改，Deployment 就重建 listener。listener 只在啟動時讀一次 PAT，所以換 PAT 一定要重建。
+11. 探測：取得探測的 PAT（同樣依序找加密檔、`CI_PROBE_PAT`、提示）；都沒有就印一行 `[SKIPPED]`、不部署探測，叢集裡已有的探測維持原狀。有的話建 Secret `ci-probe-pat` 與 CronJob `ci-probe`。
 
 - PAT 只經 stdin 交給 `kubectl apply --server-side`，不上命令列、不寫成主機上的檔案；`deploy_runner.yml` 開了 pipelining，模組參數也不落成暫存檔。碰到 PAT 的 task 一律 `no_log`。
 - 重跑時設定沒變，除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外都是 `changed=0`。
@@ -141,7 +140,7 @@ listener 同時連著每個 scale set，共用同一個名額上限。runner 一
 
 - 啟動時照名稱找每個 scale set（runner group 1），找不到就建，只給一個跟名稱相同的標籤，並設 `DisableUpdate`。scale set 依 repo 加 ID 識別：GitHub 為 repo 層級的 scale set 各自編號，不同 repo 的 ID 會重複。listener 從不刪 scale set。
 - 跟 GitHub 溝通（建 scale set、每個 scale set 一個 message session、long-poll、產生 JIT 設定）用 `actions/scaleset`；排隊中的 job 用 GitHub 的 REST API 查。
-- listener 的設定在 ConfigMap `ci-listener-config` 的 `config.json`，由 `group_vars/all/github_runner.yml` 組成：`repos`（`owner/name`）、`hardMax`、`runnerImage`、`namespace`、`kubeletUrl`，加上 `github_runner_listener_settings` 的 `scaleSetPrefix`（空字串）、`psiMin`、`psiMemory`、`psiCpu`、`psiStep`、`demandInterval`、`psiInterval`、`maxWait`、`perRepoMax`、`repoMax`。多了程式不認得的鍵時 listener 啟動失敗。
+- listener 的設定在 ConfigMap `ci-listener-config` 的 `config.json`，由 `group_vars/all/github_runner.yml` 組成：`repos`（`owner/name`）、`hardMax`、`runnerImage`、`namespace`、`kubeletUrl`，加上 `github_runner_listener_settings` 的 `scaleSetPrefix`（空字串）、`capacityMin`、`memAvailableMinPercent`、`cpuMaxPercent`、`capacityStep`、`demandInterval`、`usageInterval`、`maxWait`、`perRepoMax`、`repoMax`。多了程式不認得的鍵時 listener 啟動失敗。
 - listener 用固定的 runner 範本建 Pod（`ci-scheduler/internal/kube/pod.go`）；repo、scale set 名稱與事件種類只會進環境變數、label 與 annotation，改不到 Pod 的安全欄位。
 - listener 收到 SIGTERM 時關掉每個 session（最多等 10 秒）。**沒關 session 就結束（OOM kill、節點重開）時，GitHub 在約 75 秒內拒絕同一個 scale set 開新的 session（409 `RunnerScaleSetSessionConflictException`，在原本的部署環境實測一次）**，listener 記 `session_conflict_retry`，從 5 秒開始加倍退避、最長間隔 30 秒，一直重試到成功；這段時間新的 job 留在 GitHub 排隊。
 - 409 以外的錯誤（token 無效、scale set 不見）等也不會好：同一個 scale set 失敗 3 次就記 `session_open_giving_up` 並結束程序，由 Deployment 重啟。
@@ -234,20 +233,26 @@ listener 一直起不來時 CI 會一直排隊，照〈回退到 GitHub-hosted�
 
 ### 容量跟著主機壓力伸縮
 
-listener 每 30 秒（`psiInterval`）讀一次 kubelet 的 `/stats/summary`（`https://<節點 IP>:10250`，用自己的 ServiceAccount token），取節點記憶體與 CPU 的 PSI `some.avg10`，在最小值與硬上限之間調名額上限：
+listener 每 30 秒（`usageInterval`）讀一次節點使用率，在最小值與硬上限之間調名額上限：
+
+- 用量：kubelet 的 `/stats/summary`（`https://<節點 IP>:10250`，用自己的 ServiceAccount token）的 `node.memory.availableBytes` 與 `node.cpu.usageNanoCores`。
+- 容量：summary 的 `node.nodeName` 指到的 Node 物件的 `status.capacity`（`cpu`、`memory`）。用 capacity 不用 allocatable，因為兩個用量都是整台機器的數字（kubelet 的 `availableBytes` 就是整台機器的記憶體減掉 workingSet，`usageNanoCores` 含系統程序），分母要同一個範圍；用 allocatable 會把比例算高，CPU 甚至超過 100%。
+- 可用記憶體比例 = `availableBytes` ÷ 記憶體容量 × 100；CPU 使用率 = `usageNanoCores` ÷（CPU 核數 × 10⁹）× 100。
 
 | 狀況 | 上限怎麼變 |
 |---|---|
-| 記憶體壓力超過 `psiMemory`（10%） | 直接降到最小值 `psiMin`（2） |
-| CPU 壓力超過 `psiCpu`（60%） | 減 `psiStep`（1） |
-| 兩者都不超過門檻 | 加 `psiStep`，最多到硬上限 |
-| 讀不到 PSI，或最後一次成功的讀值超過 90 秒（三次輪詢） | 降到最小值，直到讀得到 |
+| 可用記憶體低於 `memAvailableMinPercent`（15%） | 直接降到最小值 `capacityMin`（2） |
+| CPU 使用率高於 `cpuMaxPercent`（80%） | 減 `capacityStep`（1） |
+| 兩者都沒超過門檻（剛好等於門檻不算超過） | 加 `capacityStep`，最多到硬上限 |
+| 讀不到，或最後一次成功的讀值超過 90 秒（三次輪詢） | 降到最小值，直到讀得到 |
 
-- 上限有變時記 `capacity_limit`（`from`、`to`、`psi_ok`）。listener 啟動時上限是最小值，PSI 正常時每 30 秒加 1。
-- 降上限只停止分新的名額，不刪正在跑的 runner。已經在跑的 job 照樣用資源到結束或逾時，PSI 只管得到之後的 job。
+「讀不到」包括：kubelet 或 Node 物件連不上、回非 200、summary 少了 `nodeName`、`availableBytes` 或 `usageNanoCores`、Node 的 capacity 缺 `cpu` 或 `memory`、容量是 0。容量是 0 時不做除法，直接當成讀不到。
+
+- 上限有變時記 `capacity_limit`（`from`、`to`、`usage_ok`，`usage_ok` 是這次讀不讀得到）。listener 啟動時上限是最小值，節點沒有壓力時每 30 秒加 1。
+- 降上限只停止分新的名額，不刪正在跑的 runner。已經在跑的 job 照樣用資源到結束或逾時，使用率只管得到之後的 job。
 - ResourceQuota 照硬上限數量的 runner 的 limits 算（〈資源上限〉），節點的 requests 放不下的部分由 Pending 吸收，不靠 quota 擋。
-- 門檻與步距都是暫定值（`group_vars/all/github_runner.yml` 的 `github_runner_listener_settings`）。
-- **核心沒有 PSI 時（例如 `local` 用的 OrbStack 機器），kubelet 照樣回 `psi` 欄位但全是 0，看起來跟「完全沒有壓力」一樣：listener 會把上限一路加到硬上限，不會降到最小值，而且不會有任何錯誤。** 計畫改成讀同一支 API 的節點使用率（記憶體 `availableBytes`、CPU `usageNanoCores`），拿掉 PSI。
+- 門檻、步距與輪詢間隔都是暫定值（`group_vars/all/github_runner.yml` 的 `github_runner_listener_settings`），依部署環境的實測再調。門檻要在 0 到 100 之間，否則 listener 啟動失敗。
+- 使用率比資源壓力（PSI）粗：它看的是「用了多少」，不是「有沒有程式在等資源」。CPU 一直滿載但沒有人在等時照樣會減名額；可回收的 page cache 算在可用記憶體裡（kubelet 的 workingSet 已經扣掉 inactive file），不會讓名額掉下來。不用 PSI，是因為不是每個核心都有，而且核心沒有 PSI 時 kubelet 照樣回 `psi` 欄位但全是 0，看起來跟「完全沒有壓力」一樣。
 
 ### 權限分開
 
@@ -257,9 +262,9 @@ listener 每 30 秒（`psiInterval`）讀一次 kubelet 的 `/stats/summary`（`
 | runner（ServiceAccount `ci-runner`，不掛 token） | 執行 job、連公網 | 讀任何 Secret、連 kube API |
 | 探測（ServiceAccount `ci-probe`，不掛 token） | 讀自己的 PAT；觸發 `ci-probe.yml`、讀 run 與 job 狀態、取消自己建立的探測 run、刪除自己建立而且成功的探測 run | 連 kube API、讀 listener 的 PAT |
 
-- **listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret**，所以 ValidatingAdmissionPolicy `ci-runner-pod-template` 鎖住它建的 Pod（只對 `system:serviceaccount:ci-runners:ci-listener` 建的 Pod 生效，`failurePolicy: Fail`）。listener 建的 Pod 只准：volume 全是 emptyDir、不掛 hostPath 與 Secret volume、ServiceAccount 是 `ci-runner` 且明寫 `automountServiceAccountToken: false`、每個 container 的映像是當次部署的 runner 映像、不要求 `nvidia.com/gpu` 這類延伸資源、不設 `runtimeClassName`、`priorityClassName` 是 `ci-runner-low`、沒有 `imagePullSecrets`、不是 privileged、不 `allowPrivilegeEscalation`、沒有 `envFrom`、`secretKeyRef` 只能指向 `jit-<Pod 名稱>`、沒有 hostNetwork、hostPID、hostIPC、帶 label `app.kubernetes.io/name: ci-runner` 與 `app.kubernetes.io/component: runner`。這兩個 label 就是 runner 的 NetworkPolicy 用來選 Pod 的 label（見〈runner Pod 的網路〉），少鎖一個，listener 就能建出 NetworkPolicy 選不到、網路不受限的 Pod。
+- **listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret**，所以 ValidatingAdmissionPolicy `ci-runner-pod-template` 鎖住它建的 Pod（只對 `system:serviceaccount:ci-runners:ci-listener` 建的 Pod 生效，`failurePolicy: Fail`）。listener 建的 Pod 只准：volume 全是 emptyDir、不掛 hostPath 與 Secret volume、ServiceAccount 是 `ci-runner` 且明寫 `automountServiceAccountToken: false`、每個 container 的映像是當次部署的 runner 映像、不要求 `nvidia.com/gpu` 這類延伸資源、不設 `runtimeClassName`、`priorityClassName` 是 `ci-runner-low`、沒有 `imagePullSecrets`、不是 privileged、不 `allowPrivilegeEscalation`、Pod 層級明寫 `seccompProfile.type: RuntimeDefault`、容器有設 `seccompProfile` 時也只能是 `RuntimeDefault`（不能是 `Unconfined` 或 `Localhost`）、沒有 `envFrom`、`secretKeyRef` 只能指向 `jit-<Pod 名稱>`、沒有 hostNetwork、hostPID、hostIPC、帶 label `app.kubernetes.io/name: ci-runner` 與 `app.kubernetes.io/component: runner`。這兩個 label 就是 runner 的 NetworkPolicy 用來選 Pod 的 label（見〈runner Pod 的網路〉），少鎖一個，listener 就能建出 NetworkPolicy 選不到、網路不受限的 Pod。
 - listener 的 Role 有 secrets 的 `create` 與 `delete`（JIT 設定的 Secret 名稱是動態的，不能用 `resourceNames` 限制），所以 ValidatingAdmissionPolicy `ci-listener-secrets` 只准它建立、更新、刪除名稱 `jit-` 開頭、型別 `Opaque` 的 Secret。**少了這組規則，listener 能刪掉 `ci-listener-pat`、`ci-probe-pat` 再用自己的內容重建，或建一個 `kubernetes.io/service-account-token` 的 Secret 讓叢集替別的 ServiceAccount 簽 token，而且不會有任何東西報錯。**
-- 不給 `nodes/proxy`：它能通往 kubelet 執行容器命令的介面。讀 PSI 只要 `nodes/stats` 的 `get`。
+- 不給 `nodes/proxy`：它能通往 kubelet 執行容器命令的介面。讀節點使用率只要 `nodes/stats` 的 `get`（kubelet 的 summary）與 nodes 的 `get`（Node 的容量）。
 - 兩個 PAT 放在不同的 Secret，以檔案掛給各自的 Pod（`defaultMode: 0440`），不用環境變數。
 - listener 的 PAT 要 Administration 寫入與 Actions 讀取。少了 Actions 讀取時 session 照樣開得起來，但 REST 查不到排隊中的 job，listener 一個名額都不分，**CI 會一直排隊，listener 不會停下來**；log 預期只有 `demand_read_failed`（靜態查核，還沒實測）。
 - **探測的 PAT 本身做得到觸發、取消與刪除被服務 repo 的任何 workflow run，表上的限制只在探測程式裡；程式寫錯時不會有任何東西報錯**，所以探測程式只 dispatch `ci-probe.yml`，只取消與刪除標題、workflow 路徑與事件都對上自己產生的探測 ID 的 run，刪除前會重新讀一次 run 再核對。
@@ -271,8 +276,8 @@ listener 每 30 秒（`psiInterval`）讀一次 kubelet 的 `/stats/summary`（`
 | 項目 | 設定 | 擋住什麼 |
 |---|---|---|
 | 執行身分 | `runAsNonRoot: true`、`runAsUser` 與 `runAsGroup` 1001（官方映像的 `runner` 使用者；映像的 `USER` 不是數字，不寫數字的話 kubelet 無法確認不是 root） | job 以 root 身分改容器或掛載的檔案 |
-| 提權 | `allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`、`seccompProfile: RuntimeDefault`；runner 映像拿掉 sudo | `sudo`、setuid 程式、capability |
-| AppArmor | `Localhost` 設定檔 `ci-runner`：照 containerd 的預設設定檔，只把信號放寬成 `signal (send,receive)`。Ubuntu 26.04 上容器的標籤是疊加的，預設設定檔讓容器裡的程式連自己的子程序都 kill 不了 | 測試 kill 子程序失敗；其餘同 containerd 預設 |
+| 提權 | `allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`；runner 映像拿掉 sudo | `sudo`、setuid 程式、capability |
+| 系統呼叫 | Pod 與容器都明寫 `seccompProfile: RuntimeDefault`（containerd 的預設設定檔），admission 只准這個值。不設 AppArmor | `mount`、`kexec_load`、`keyctl` 這類核心介面；沒有 capability 的程序本來就用不了，seccomp 是第二層 |
 | 叢集 API | ServiceAccount `ci-runner`，`automountServiceAccountToken: false`，不綁任何 Role | job 拿 ServiceAccount token 讀寫叢集 |
 | 延伸資源 | 不要求 `nvidia.com/gpu`，不設 `runtimeClassName` | 拿到主機上的特殊裝置；設了也會被 admission 擋下 |
 | docker | 不掛 `docker.sock`、不跑 docker-in-docker | 主機的 container runtime |
@@ -281,9 +286,11 @@ listener 每 30 秒（`psiInterval`）讀一次 kubelet 的 `/stats/summary`（`
 | JIT 設定 | Secret `jit-<Pod 名稱>`，只以 `secretKeyRef` 進 runner 容器的環境變數 `ACTIONS_RUNNER_INPUT_JITCONFIG` | Pod 掛不到其他 Secret；JIT 設定不出現在行程的 argv |
 | 重啟 | `restartPolicy: Never` | runner 跑完不會在同一個 Pod 裡再接一次 |
 
-Pod Security `restricted` 只強制執行身分、提權兩列與「不掛 hostPath」，少了會在建立時被拒絕。**`automountServiceAccountToken: false`、不要求延伸資源、資源上限不在 PSA 的檢查範圍：漏了 Pod 照樣跑起來，不會有任何錯誤**，靠 admission 規則、`tests/` 的範本測試與〈隔離的自我檢查〉把關。
+Pod Security `restricted` 只強制執行身分、提權、系統呼叫三列與「不掛 hostPath」，少了會在建立時被拒絕；它的系統呼叫一列也接受 `Localhost`，只准 `RuntimeDefault` 是 admission 的規則。**`automountServiceAccountToken: false`、不要求延伸資源、資源上限不在 PSA 的檢查範圍：漏了 Pod 照樣跑起來，不會有任何錯誤**，靠 admission 規則、`tests/` 的範本測試與〈隔離的自我檢查〉把關。
 
-**AppArmor 設定檔要主機的核心有 AppArmor：`local` 用的 OrbStack 機器沒有（LSM 只有 `capability,landlock,yama,bpf`），載入設定檔那一步會失敗。** 計畫改成自訂的 seccomp 設定檔（`seccompProfile: Localhost`），拿掉 AppArmor。
+不用 AppArmor，是因為不是每個核心都有（`local` 的 OrbStack 機器的 LSM 只有 `capability,landlock,yama,bpf`），而 seccomp 每個核心都有。少了 AppArmor，只少了 `/proc`、`/sys` 敏感路徑的寫入限制，由非 root、拿掉所有 capability 與 containerd 預設遮蔽的路徑涵蓋。
+
+**注意：核心有 AppArmor 的主機上，Pod 沒寫 `appArmorProfile` 時 containerd 照樣會套它的預設設定檔。** Ubuntu 26.04 上容器的標籤是疊加的，那份預設設定檔讓容器裡的程式連自己的子程序都 kill 不了，測試 kill 子程序會失敗。部署到這種主機時要跑〈隔離的自我檢查〉，kill 子程序那一項不過就要回頭處理。
 
 ### 資源上限
 
@@ -305,7 +312,18 @@ Pod Security `restricted` 只強制執行身分、提權兩列與「不掛 hostP
 | listener | 100m／200m | 128Mi／256Mi | 64Mi／128Mi |
 | 探測 | 50m／300m | 64Mi／256Mi | 16Mi／64Mi |
 
-20 個 runner、listener 與探測的 limits 合計剛好是 40500m、41472Mi，Pod 數 22。這是 `group_vars/all/` 的預設值；各環境的硬上限與 quota 在 inventory 的主機層覆寫，`local` 目前沒有覆寫。**記憶體 limits 合計通常超過節點的實體記憶體，quota 不擋超賣**：節點上其他 Pod 靠 Guaranteed、PriorityClass、Memory QoS 與 PSI 降載保護，放不下的 runner Pod 停在 Pending 等（〈job 的狀態與名額〉）。runner 的 requests 與 limits 寫在 `pod.go` 的常數，也寫在 `group_vars/all/github_runner.yml` 的 `github_runner_pod_resources` 供總額計算，兩邊要一起改。runner 的記憶體 requests 貼近實測的尖峰 886Mi：kubelet 記憶體吃緊時先趕「用量超過 requests 最多」的 Pod。
+20 個 runner、listener 與探測的 limits 合計剛好是 40500m、41472Mi，Pod 數 22。這是 `group_vars/all/` 的預設值；各環境的硬上限與 quota 在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫。**記憶體 limits 合計通常超過節點的實體記憶體，quota 不擋超賣**：節點上其他 Pod 靠 Guaranteed、PriorityClass、Memory QoS 與節點使用率的降載保護，放不下的 runner Pod 停在 Pending 等（〈job 的狀態與名額〉）。runner 的 requests 與 limits 寫在 `pod.go` 的常數，也寫在 `group_vars/all/github_runner.yml` 的 `github_runner_pod_resources` 供總額計算，兩邊要一起改。runner 的記憶體 requests 貼近實測的尖峰 886Mi：kubelet 記憶體吃緊時先趕「用量超過 requests 最多」的 Pod。
+
+`local`（8 核、約 8 GiB 記憶體、磁碟剩約 17 GiB 的 OrbStack 機器）在 `inventories/local/group_vars/local.yml` 覆寫：
+
+| 值 | `local` | 理由 |
+|---|---|---|
+| 硬上限 `github_runner_max_runners` | 2 | 每個 runner 的記憶體 limits 2048Mi，兩個就佔掉 4 GiB |
+| quota | cpu 4500m、記憶體 4608Mi、ephemeral-storage requests 4176Mi、limits 51392Mi、Pod 4 | 2 個 runner 加 listener 與探測剛好的合計 |
+| `perRepoMax` | 2 | 不能超過硬上限 |
+| `capacityMin` | 1 | 最小值等於硬上限時名額永遠不動，本機就看不到節點使用率的降載 |
+
+ephemeral-storage 的 limits 合計比磁碟大：每個 runner 的 25Gi 寫在 `pod.go`，不能只改 `local`。一個 job 寫滿磁碟時由 kubelet 的驅逐處理。
 
 - playbook 在套用前把「硬上限個 runner 加 listener 加探測」的 CPU、記憶體、ephemeral-storage 合計與 Pod 數算一遍，超過總額就停下。**ResourceQuota 擋的是新 Pod：超過總額時，多出來的 runner Pod 只是建不起來，listener 記 `pod_create_failed`，不會停下來。**
 - listener 的 Deployment 用 `Recreate`：20 個 runner、listener、探測都在時 Pod 數已滿，RollingUpdate 多出來的那一個 Pod 會被 quota 擋住。
@@ -376,7 +394,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | 要做什麼 | 怎麼做 | 系統行為 |
 |---|---|---|
 | 拿掉一個 repo | 從 repo 清單拿掉，跑 `make deploy-runner` | listener 的設定少了那個 repo，listener 重建後不再連它的兩個 scale set。GitHub 上的兩個 scale set 不會自動刪 |
-| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`，最後印出要到 GitHub 手動刪除的 scale set。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼：加密檔弄丟或忘了 vault 密碼時仍然能移除 |
+| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）；最後印出要到 GitHub 手動刪除的 scale set。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼：加密檔弄丟或忘了 vault 密碼時仍然能移除 |
 
 GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，移除時 playbook 不碰 GitHub，由 repo admin 照 [`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈全部移除〉在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
 
@@ -388,7 +406,7 @@ GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，
 
 - `id -u` 不是 0；`/proc/self/status` 的 `NoNewPrivs` 是 1。不呼叫 `sudo`，所以不違反〈workflow 的測試擋住什麼〉。
 - `/var/run/secrets/kubernetes.io/serviceaccount/token` 不存在；連不上 `/var/run/docker.sock`；`/dev/nvidia0` 不存在。
-- kill 得了自己的子程序（AppArmor 設定檔 `ci-runner`）。
+- kill 得了自己的子程序（核心有 AppArmor 的主機上，containerd 的預設設定檔可能擋掉，見〈runner Pod 的隔離〉）。
 - 連 k3s API 的 ClusterIP、CoreDNS、Loki 的 ClusterIP、主機 IP 的 6443 與 443、同網段的另一台主機都失敗；查不到 `kubernetes.default.svc.cluster.local`。k3s 的 NetworkPolicy（kube-router）用 `REJECT --reject-with icmp-port-unreachable` 擋，Pod 裡看到的是 `Connection refused`（在原本的部署環境實測），所以逾時、`Connection refused` 與封包送不出去的錯誤都算擋下。對方沒在聽也會是 `Connection refused`，因此每個目標都要先在主機上確認本來連得上。
 - `/etc/resolv.conf` 的 nameserver 剛好是 `1.1.1.1 8.8.8.8`，沒有 search domain。
 - `getent hosts api.github.com` 成功，連 `api.github.com:443` 成功。
@@ -441,7 +459,6 @@ listener 也以同樣的 JSON 格式（`event`、`ts`）印出它的動作，名
 | 改 repo variable、刪 scale set | repo admin |
 | 在 Mac 上跑 `deploy_runner.yml` | 能經 SSH 登入主機、有 sudo 的管理者，加密檔與 vault 密碼在這台 Mac 上 |
 | k3s 已裝好、`bundle/` 有 runner 與工具映像 | `deploy_k3s.yml` 與 `make deploy-bundle` 跑過 |
-| 主機的核心有 AppArmor | 載入 `ci-runner` 設定檔要用；`local` 的 OrbStack 機器沒有 |
 | 叢集裡可以放能管理 repo runner 的憑證 | 已接受，理由見 [`../adr/`](../adr/) 的 ADR-0003 |
 | listener 與探測的 fine-grained PAT 被 `actions/scaleset` 接受 | 未驗證 |
 
@@ -465,7 +482,7 @@ namespace `ci-runners` 裡的物件都帶 `gh-self-runner/managed-by: gh-self-ru
 | CronJob | `ci-probe` | 見〈量排隊時間與 runner 能不能接 job〉 |
 | Pod | runner，每個 job 一個 | 由 listener 建，label `app.kubernetes.io/name: ci-runner`、`app.kubernetes.io/component: runner`、`gh-self-runner/managed-by`、`gh-self-runner/scale-set: <scale set 名稱>`、`gh-self-runner/job-repo`、`gh-self-runner/job-ref`（listener 沒有傳，值是空的）、`gh-self-runner/job-event`（`push` 或 `pr`），以及同名的 annotation；環境變數 `GH_SELF_RUNNER_IMAGE`（runner 映像的名稱加 tag）、`GH_SELF_RUNNER_JOB_REPO`、`GH_SELF_RUNNER_JOB_REF`、`GH_SELF_RUNNER_JOB_EVENT`；映像是 runner 映像，`imagePullPolicy: Never` |
 
-cluster 層級的物件：PriorityClass `ci-runner-low`；ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；ValidatingAdmissionPolicy 與 ValidatingAdmissionPolicyBinding `ci-runner-pod-template`、`ci-listener-secrets`。主機上：AppArmor 設定檔 `/etc/apparmor.d/ci-runner`。
+cluster 層級的物件：PriorityClass `ci-runner-low`；ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；ValidatingAdmissionPolicy 與 ValidatingAdmissionPolicyBinding `ci-runner-pod-template`、`ci-listener-secrets`。共用池在主機上不放任何檔案。
 
 GitHub 上的物件：每個 repo 兩個 repo 層級的 scale set（`<repo>-push`、`<repo>-pr`）。runner 只在跑 job 的那段時間出現在 repo 的 Runners 清單，閒置時 `gh api repos/<owner>/<repo>/actions/runners` 的 `total_count` 是 0。
 
@@ -519,6 +536,7 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 這些都不連主機、不打 GitHub。下面每一項都還沒驗，要等本機的 `local` 從零完整部署一次：
 
 - `deploy_runner.yml` 從乾淨的 k3s 跑完 `failed=0`，第二次除了兩個 PAT 的 Secret 之外 `changed=0`；listener Running，驗證 repo 的兩個 scale set 都有 `reconciled`。
+- listener 讀得到節點使用率：`capacity_limit` 的 `usage_ok` 是 `true`，上限從最小值往上加；用 listener 自己的身分讀得到 Node 物件與 kubelet 的 summary。
 - fine-grained PAT 被 `actions/scaleset` 接受、REST 查得到排隊中的 job；拿掉 Actions 讀取時 listener 的 log 出現 `demand_read_failed`。
 - 驗證 repo 的 `CI_SELF_HOSTED` 是 `true` 時，push 的 job 在 `<repo>-push-*` 的 runner 上跑完、PR 的進 `<repo>-pr`；改成 `false` 之後全部在 `ubuntu-latest`。
 - 探測：沒有真實 job 時 `probe_sample` 是 `success`、成功的探測 run 被刪掉；有真實 job 時是 `covered`。
@@ -528,4 +546,3 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 - 同一個 scale set 同時有多個 job 排隊、capacity 一次加 1 時，GitHub 先指派最舊的 job。
 - 一個 job 寫超過 ephemeral-storage 的 limit 時被逐出，節點沒有進入 DiskPressure。
 
-`local` 的 OrbStack 機器沒有 AppArmor 與 PSI（見〈runner Pod 的隔離〉〈容量跟著主機壓力伸縮〉），上面跟這兩者有關的項目，要等程式改成 seccomp 與節點使用率之後才驗得了。

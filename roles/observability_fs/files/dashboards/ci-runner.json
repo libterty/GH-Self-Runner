@@ -441,7 +441,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "每個 repo 的名額（佔用與上限）",
-      "description": "listener 的 repo_slots 事件：held 是這個 repo 兩個 scale set 佔用加已分出的名額，cap 是它的上限（perRepoMax 或 repoMax），limit 是當下整池的名額上限（PSI 調整後）。實際能用的是 cap 與 limit 取小的。",
+      "description": "listener 的 repo_slots 事件：held 是這個 repo 兩個 scale set 佔用加已分出的名額，cap 是它的上限（perRepoMax 或 repoMax），limit 是當下整池的名額上限（依節點使用率調整後）。實際能用的是 cap 與 limit 取小的。",
       "datasource": {
         "type": "loki",
         "uid": "loki"

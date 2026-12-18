@@ -6,7 +6,7 @@
 
 加一個 repo 與拿掉一個 repo 見 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md)；k3s、觀測元件與打包見 [`runbook-deploy.md`](./runbook-deploy.md)；系統怎麼運作見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
-**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊的部署步驟還沒在 `local` 上從頭跑通過**：程式仍用 AppArmor 設定檔與 PSI，OrbStack 的核心兩個都沒有（計畫改成 seccomp 設定檔與節點使用率），主機架構與映像架構也還沒拆成兩個變數。部署驗證排在之後的本機驗收，跑過之後把結果補進這份手冊。
+**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊的部署步驟還沒在 `local` 上從頭跑通過**：程式與設定已經照 OrbStack 的機器改過，部署驗證排在之後的本機驗收，跑過之後把結果補進這份手冊。
 
 ---
 
@@ -25,7 +25,7 @@
 | Grafana 告警「runner 不能接 job」或「探測程式沒有出現」 | 12〈常見故障〉的〈告警與探測〉 |
 | 要同時多跑幾個 job，或主機有壓力時少跑幾個 | 6〈調整並行數〉 |
 | runner 版本快被 GitHub 淘汰，或要升 listener 與探測的映像 | 7〈升級 runner 或工具映像〉 |
-| 改了 runner 的 Pod 範本、NetworkPolicy、AppArmor 設定檔或 k3s 版本 | 9〈跑隔離的自我檢查〉 |
+| 改了 runner 的 Pod 範本、NetworkPolicy 或 k3s 版本，或部署到新的主機 | 9〈跑隔離的自我檢查〉 |
 | 把整個共用池拿掉 | 11〈全部移除〉 |
 
 ### 共用池怎麼運作
@@ -217,7 +217,7 @@ make deploy-runner ENV=local
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener | grep '"event":"capacity_limit"' | tail -3
    ```
 
-   最後一行的 `psi_ok` 是 `true`，`to` 在 `psiMin`（2）與硬上限（20）之間。`to` 停在 2 而且 `psi_ok` 是 `false`，代表 listener 讀不到 kubelet 的 PSI，見〈常見故障〉。**注意：核心沒有 PSI 時（OrbStack 就是），kubelet 照樣回 PSI 欄位但全是 0，listener 會把名額加到硬上限，看起來跟「完全沒有壓力」一樣。** 計畫改成讀節點使用率。
+   最後一行的 `usage_ok` 是 `true`，`to` 在 `capacityMin`（2）與硬上限（20）之間。`to` 停在 2 而且 `usage_ok` 是 `false`，代表 listener 讀不到節點使用率，見〈常見故障〉。
 5. 最近一輪探測：
 
    ```bash
@@ -251,16 +251,16 @@ make deploy-runner ENV=local
 並行數由三個數字決定：
 
 - 硬上限（`github_runner_max_runners`，預設 20），所有 repo 合計。
-- listener 依主機壓力調的名額上限（在 `psiMin` 與硬上限之間）。
+- listener 依節點使用率調的名額上限（在 `capacityMin` 與硬上限之間）。
 - 每個 repo 的上限（`perRepoMax` 預設 3，`repoMax` 逐 repo 覆寫，目前沒有覆寫）。一個 repo 實際能用的是它的上限與名額上限取小的；用滿時就算池裡有空名額也不分給它。
 
-| 要改什麼 | 改哪裡（`group_vars/all/github_runner.yml`，或 inventory 的 `host_vars` 覆寫） | 能改到多少 |
+| 要改什麼 | 改哪裡（`group_vars/all/github_runner.yml`，或 `inventories/<環境>/group_vars/<環境>.yml` 覆寫；`local` 的覆寫已經有一份） | 能改到多少 |
 | --- | --- | --- |
 | 同時最多幾個 runner | `github_runner_max_runners` | 至少 1，程式不另設上限。改了要一起改 ResourceQuota（`github_runner_quota_*`），`make check` 與部署前的檢查會算放不放得下 |
 | 每個 repo 最多幾個 | `github_runner_listener_settings.perRepoMax`（預設）與 `repoMax`（鍵是 `owner/name`） | 1 到硬上限；`repoMax` 只能寫 listener 管的 repo，寫錯時部署停在 `Check the per-repo slot caps` |
-| 主機有壓力時最少保留幾個 | `github_runner_listener_settings.psiMin` | 0 到硬上限 |
-| 什麼壓力算太高 | `psiMemory`（記憶體 PSI some avg10，%）、`psiCpu`（CPU，%） | 暫定 10 與 60 |
-| 每 30 秒加減幾個 | `psiStep` | 暫定 1 |
+| 主機有壓力時最少保留幾個 | `github_runner_listener_settings.capacityMin` | 0 到硬上限 |
+| 什麼算壓力太高 | `memAvailableMinPercent`（可用記憶體低於幾 %）、`cpuMaxPercent`（CPU 使用率高於幾 %） | 0 到 100，暫定 15 與 80 |
+| 每 30 秒加減幾個 | `capacityStep` | 暫定 1 |
 | PR 等多久就插隊 | `maxWait` | 暫定 `15m` |
 
 步驟：
@@ -377,7 +377,7 @@ PAT 快到期、或懷疑外洩時做。兩種情況步驟一樣。
 
 | 項目 | 說明 |
 | --- | --- |
-| 什麼時候跑 | 改了 runner 的 Pod 範本、NetworkPolicy、AppArmor 設定檔或 k3s 版本之後，以及新 repo 把 `CI_SELF_HOSTED` 設成 `true` 之前 |
+| 什麼時候跑 | 改了 runner 的 Pod 範本、NetworkPolicy 或 k3s 版本之後、第一次部署到一台主機之後，以及新 repo 把 `CI_SELF_HOSTED` 設成 `true` 之前 |
 | 怎麼觸發 | 從被服務 repo 的預設分支手動觸發 |
 | 跑在哪 | `<repo>-push`，例如 `floci-bedrock-cli-demo-ci-push` |
 
@@ -497,7 +497,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 
 之後要再裝，從〈部署或重新部署〉開始，要 listener 的 PAT；listener 啟動時找不到 scale set 會自己建。
 
-AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 不會被移除（`absent` 只刪叢集裡的物件）。要連 k3s 與觀測元件一起拿掉見 [`runbook-deploy.md`](./runbook-deploy.md)〈移除〉。
+主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時，`absent` 會一起刪掉（核心裡載入過就先卸載）。要連 k3s 與觀測元件一起拿掉見 [`runbook-deploy.md`](./runbook-deploy.md)〈移除〉。
 
 ---
 
@@ -515,19 +515,11 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 
 | 你看到的 | 去哪一張表 |
 | --- | --- |
-| 部署停在 AppArmor 的步驟 | 〈部署停下來〉 |
 | listener 在 `CrashLoopBackOff`、一直重啟，或重啟後不接 job | 〈listener 起不來或一直重啟〉 |
 | CI 排隊比平常久、某個 repo 一直排隊、只開得出 2 個 runner | 〈CI 排隊或並行數不對〉 |
 | runner Pod 停在 `Pending`、`Terminating`、`ErrImageNeverPull`，或 log 有 `pod_create_failed` | 〈runner Pod 建不起來或卡住〉 |
 | Grafana 告警響了、探測失敗 | 〈告警與探測〉 |
 | job 在 runner 上失敗、在 GitHub-hosted 成功 | 〈job 在 runner 上失敗〉 |
-
-### 部署停下來
-
-| 症狀 | 原因 | 怎麼確認與修 |
-| --- | --- | --- |
-| 停在 `List the AppArmor profiles loaded in the kernel`，訊息是 `/sys/kernel/security/apparmor/profiles` 不存在 | 主機的核心沒有 AppArmor。OrbStack 的機器就是這樣（LSM 只有 `capability,landlock,yama,bpf`） | 在主機上 `cat /sys/kernel/security/lsm`，沒有 `apparmor` 就是這個原因。目前沒有繞過的開關；計畫把 runner Pod 的 AppArmor 設定檔改成 seccomp 設定檔，改完 `local` 才部署得起來 |
-| 停在 `Load the AppArmor profile of the runner pods` | `apparmor_parser` 不在，或設定檔語法不被這版核心接受 | 在主機上 `command -v apparmor_parser`；沒有就 `sudo apt install apparmor`。語法錯誤時看訊息指出的行 |
 
 ### listener 起不來或一直重啟
 
@@ -545,8 +537,8 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | --- | --- | --- |
 | job 排隊比平常久，log 有 `demand_rate_limited` | REST 額度剩不到 100，或 GitHub 回 429、帶 rate limit 訊號的 403；listener 暫停查詢到重設時間（最長 1 小時）。fine-grained PAT 的額度算在建立者帳號的每小時 5000 次裡，跟他自己呼叫 GitHub API 共用 | 在 Mac 上用同一個帳號查 `gh api rate_limit --jq .resources.core`，`remaining` 很低就是這個原因，`reset` 是恢復的 Unix 時間。暫停超過 5 分鐘後，連已經分出、GitHub 還沒指派的名額也會收回（`demand_snapshot_expired`）。要獨立的額度只能改用 GitHub App |
 | log 一直有 `demand_read_failed`，CI 一直排隊，listener 沒有停 | PAT 少了 Actions 讀取，或 Repository access 沒選到那個 repo（REST 回 403 或 404） | 看 `error` 欄的狀態碼與 `repo`。照〈要哪兩把〉補權限或 repo，〈換 token〉 |
-| `capacity_limit` 停在 `to: 2`、`psi_ok: false`，只開得出 2 個 runner | listener 讀不到 kubelet 的 `/stats/summary`：主機換了 IP（NetworkPolicy 與 `kubeletUrl` 還是舊的 IP），或 kubelet 的 10250 不通 | `sudo k3s kubectl -n ci-runners get configmap ci-listener-config -o jsonpath='{.data.config\.json}'` 的 `kubeletUrl`，跟 `hostname -I` 的第一個比。不同就重跑 `make deploy-runner ENV=local` |
-| `capacity_limit` 在 `to: 2` 與更高之間來回，`psi_ok: true` | 主機的記憶體 PSI 超過 10% 或 CPU 超過 60%，listener 照設計讓路 | 不是故障。要調門檻照〈調整並行數〉 |
+| `capacity_limit` 停在 `to: 2`、`usage_ok: false`，只開得出 2 個 runner | listener 讀不到節點使用率：主機換了 IP（NetworkPolicy 與 `kubeletUrl` 還是舊的 IP）、kubelet 的 10250 不通，或讀不到 Node 物件（ClusterRole `ci-listener-node-stats` 少了 nodes 的 `get`） | `sudo k3s kubectl -n ci-runners get configmap ci-listener-config -o jsonpath='{.data.config\.json}'` 的 `kubeletUrl`，跟 `hostname -I` 的第一個比。不同就重跑 `make deploy-runner ENV=local` |
+| `capacity_limit` 在 `to: 2` 與更高之間來回，`usage_ok: true` | 節點的可用記憶體低於 15% 或 CPU 使用率高於 80%，listener 照設計讓路 | 不是故障。要調門檻照〈調整並行數〉 |
 | listener 健康、`slot_granted` 也有，但某個 repo 的 job 一直排隊 | 那個 repo 的 workflow 的 `runs-on` 寫錯（不是 `<repo>-push` 或 `<repo>-pr`），或那個 repo 不在 listener 的設定裡 | 看排隊中 job 的 `labels`：`gh api repos/libterty/<repo>/actions/runs/<run id>/jobs --jq '.jobs[] \| {name, status, labels}'`，跟 `reconciled` 的 `scale_set` 比 |
 | PR 的 job 比 push 的等很久 | listener 照設計先給 push；PR 等超過 `maxWait`（15 分鐘）才會插隊 | 不是故障。`slot_granted` 的 `priority` 0 是 push、1 是 PR |
 | 某個 repo 的 job 一直排隊，池裡卻還有空名額，log 有 `slot_repo_capped` | 那個 repo 已經用滿自己的上限（預設 3），照設計不再分給它 | 不是故障。CI dashboard〈每個 repo 的名額〉看佔用與上限。要調上限照〈調整並行數〉 |
@@ -563,7 +555,6 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | log 有 `pod_create_failed` 帶 `quota_rejected: true` | ResourceQuota 滿了。正常情況硬上限加 listener 與探測剛好放得下，滿了代表 namespace 裡有多出來的 Pod（例如卡在 Terminating 的 runner） | `sudo k3s kubectl -n ci-runners describe resourcequota ci-runners` 與 `get pods`。卡在 `Terminating` 的見下一列 |
 | runner Pod 卡在 `Terminating` 很久，佔著名額 | listener 不會強制刪除 Terminating 的 Pod，它一直算佔用 | 先確認那個 job 在 GitHub 上已經結束（`gh run view`）。結束了才在主機上 `sudo k3s kubectl -n ci-runners delete pod <Pod> --grace-period=0 --force` |
 | runner Pod 是 `ErrImageNeverPull` | runner 映像不在 containerd 裡：打包後沒有跑 `make deploy-runner` 匯入 | `sudo k3s crictl images \| grep gh-self-runner-runner` 有沒有 `bundle/ci-runner-image` 那個 tag。重跑 `make deploy-runner ENV=local` |
-| runner Pod 停在 `CreateContainerError` 或 `Blocked`，Events 提到 AppArmor | AppArmor 設定檔 `ci-runner` 沒載入核心 | `sudo grep '^ci-runner ' /sys/kernel/security/apparmor/profiles` 沒有輸出就是沒載入。重跑 `make deploy-runner ENV=local`，它會載入 |
 
 ### 告警與探測
 
