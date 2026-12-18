@@ -325,7 +325,7 @@ func TestPodCreatedOnlyForTheAssignedJobsWithoutOne(t *testing.T) {
 		t.Fatalf("JIT configs generated = %d, want 2", n)
 	}
 	for _, p := range e.pods() {
-		if p.Labels["talkbox.gc/scale-set"] != "a-pr" {
+		if p.Labels["gh-self-runner/scale-set"] != "a-pr" {
 			t.Errorf("pod %s label = %v", p.Name, p.Labels)
 		}
 	}

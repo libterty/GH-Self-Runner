@@ -7,16 +7,16 @@
       "labels": {
         "app.kubernetes.io/component": "runner",
         "app.kubernetes.io/name": "ci-runner",
-        "talkbox.gc/job-event": "push",
-        "talkbox.gc/job-ref": "refs-heads-main",
-        "talkbox.gc/job-repo": "example-repo",
-        "talkbox.gc/managed-by": "gh-self-runner",
-        "talkbox.gc/scale-set": "example-ci"
+        "gh-self-runner/job-event": "push",
+        "gh-self-runner/job-ref": "refs-heads-main",
+        "gh-self-runner/job-repo": "example-repo",
+        "gh-self-runner/managed-by": "gh-self-runner",
+        "gh-self-runner/scale-set": "example-ci"
       },
       "annotations": {
-        "talkbox.gc/job-event": "push",
-        "talkbox.gc/job-ref": "refs/heads/main",
-        "talkbox.gc/job-repo": "example/repo"
+        "gh-self-runner/job-event": "push",
+        "gh-self-runner/job-ref": "refs/heads/main",
+        "gh-self-runner/job-repo": "example/repo"
       }
     },
     "spec": {
@@ -66,19 +66,19 @@
               }
             },
             {
-              "name": "TALKBOX_JOB_REPO",
+              "name": "GH_SELF_RUNNER_JOB_REPO",
               "value": "example/repo"
             },
             {
-              "name": "TALKBOX_JOB_REF",
+              "name": "GH_SELF_RUNNER_JOB_REF",
               "value": "refs/heads/main"
             },
             {
-              "name": "TALKBOX_JOB_EVENT",
+              "name": "GH_SELF_RUNNER_JOB_EVENT",
               "value": "push"
             },
             {
-              "name": "TALKBOX_RUNNER_IMAGE",
+              "name": "GH_SELF_RUNNER_IMAGE",
               "value": "gh-self-runner-runner:2.330.0-0123456789ab"
             }
           ],
@@ -159,7 +159,7 @@
       "name": "jit-runner-abc12",
       "labels": {
         "app.kubernetes.io/name": "ci-runner",
-        "talkbox.gc/managed-by": "gh-self-runner"
+        "gh-self-runner/managed-by": "gh-self-runner"
       }
     },
     "data": {

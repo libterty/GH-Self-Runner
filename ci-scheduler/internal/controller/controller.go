@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	scaleSetLabel = "talkbox.gc/scale-set"
+	scaleSetLabel = "gh-self-runner/scale-set"
 	// maxScaleSetName keeps the name usable as a label value and leaves room for
 	// the "-xxxxx" Pod name suffix inside 63 characters (the Pod hostname).
 	maxScaleSetName = 57

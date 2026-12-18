@@ -143,11 +143,11 @@ func TestRunnerPodSecurityInvariants(t *testing.T) {
 func TestRunnerPodLabelsAndEnv(t *testing.T) {
 	pod, secret := RunnerPod(baseParams())
 	for _, l := range []map[string]string{pod.Labels, secret.Labels} {
-		if l["talkbox.gc/managed-by"] != "gh-self-runner" || l["app.kubernetes.io/name"] != "ci-runner" {
+		if l["gh-self-runner/managed-by"] != "gh-self-runner" || l["app.kubernetes.io/name"] != "ci-runner" {
 			t.Errorf("labels = %v", l)
 		}
 	}
-	if pod.Labels["app.kubernetes.io/component"] != "runner" || pod.Labels["talkbox.gc/scale-set"] != "example-ci" {
+	if pod.Labels["app.kubernetes.io/component"] != "runner" || pod.Labels["gh-self-runner/scale-set"] != "example-ci" {
 		t.Errorf("labels = %v", pod.Labels)
 	}
 	if secret.Name != "jit-runner-abc12" || string(secret.Data["jitconfig"]) != testJIT {
@@ -165,7 +165,7 @@ func TestRunnerPodLabelsAndEnv(t *testing.T) {
 	}
 }
 
-// The CI gate reads TALKBOX_RUNNER_IMAGE as the runner image identity, so it
+// The CI gate reads GH_SELF_RUNNER_IMAGE as the runner image identity, so it
 // must be a plain value equal to the configured image and follow it.
 func TestRunnerPodExposesItsImageToTheJob(t *testing.T) {
 	imageEnv := func(p RunnerParams) *corev1.EnvVar {
@@ -173,31 +173,31 @@ func TestRunnerPodExposesItsImageToTheJob(t *testing.T) {
 		c := pod.Spec.Containers[0]
 		var found *corev1.EnvVar
 		for i, e := range c.Env {
-			if e.Name == "TALKBOX_RUNNER_IMAGE" {
+			if e.Name == "GH_SELF_RUNNER_IMAGE" {
 				if found != nil {
-					t.Fatal("TALKBOX_RUNNER_IMAGE set twice")
+					t.Fatal("GH_SELF_RUNNER_IMAGE set twice")
 				}
 				found = &c.Env[i]
 			}
 		}
 		if found == nil {
-			t.Fatal("TALKBOX_RUNNER_IMAGE not set")
+			t.Fatal("GH_SELF_RUNNER_IMAGE not set")
 		}
 		if found.ValueFrom != nil {
-			t.Errorf("TALKBOX_RUNNER_IMAGE must be a plain value, got %+v", found.ValueFrom)
+			t.Errorf("GH_SELF_RUNNER_IMAGE must be a plain value, got %+v", found.ValueFrom)
 		}
 		if found.Value != c.Image {
-			t.Errorf("TALKBOX_RUNNER_IMAGE = %q, container image = %q", found.Value, c.Image)
+			t.Errorf("GH_SELF_RUNNER_IMAGE = %q, container image = %q", found.Value, c.Image)
 		}
 		return found
 	}
 	p := baseParams()
 	if got := imageEnv(p).Value; got != p.Image {
-		t.Errorf("TALKBOX_RUNNER_IMAGE = %q, want %q", got, p.Image)
+		t.Errorf("GH_SELF_RUNNER_IMAGE = %q, want %q", got, p.Image)
 	}
 	p.Image = "gh-self-runner-runner:2.338.2-e3514b322c2b"
 	if got := imageEnv(p).Value; got != p.Image {
-		t.Errorf("after changing the image: TALKBOX_RUNNER_IMAGE = %q, want %q", got, p.Image)
+		t.Errorf("after changing the image: GH_SELF_RUNNER_IMAGE = %q, want %q", got, p.Image)
 	}
 }
 

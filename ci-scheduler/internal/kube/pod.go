@@ -36,18 +36,18 @@ const (
 	// runnerImageEnvName tells the job which runner image it runs on. The CI
 	// gate in each repo (scripts/ci_gate.py) puts it in the pass-record key;
 	// the tag already identifies the image content (bundle_ci_runner_tag).
-	runnerImageEnvName = "TALKBOX_RUNNER_IMAGE"
+	runnerImageEnvName = "GH_SELF_RUNNER_IMAGE"
 
 	labelName      = "app.kubernetes.io/name"
 	labelComponent = "app.kubernetes.io/component"
-	labelManagedBy = "talkbox.gc/managed-by"
-	labelScaleSet  = "talkbox.gc/scale-set"
-	labelJobRepo   = "talkbox.gc/job-repo"
-	labelJobRef    = "talkbox.gc/job-ref"
-	labelJobEvent  = "talkbox.gc/job-event"
-	annJobRepo     = "talkbox.gc/job-repo"
-	annJobRef      = "talkbox.gc/job-ref"
-	annJobEvent    = "talkbox.gc/job-event"
+	labelManagedBy = "gh-self-runner/managed-by"
+	labelScaleSet  = "gh-self-runner/scale-set"
+	labelJobRepo   = "gh-self-runner/job-repo"
+	labelJobRef    = "gh-self-runner/job-ref"
+	labelJobEvent  = "gh-self-runner/job-event"
+	annJobRepo     = "gh-self-runner/job-repo"
+	annJobRef      = "gh-self-runner/job-ref"
+	annJobEvent    = "gh-self-runner/job-event"
 	componentValue = "runner"
 	nameValue      = "ci-runner"
 )
@@ -127,9 +127,9 @@ func RunnerPod(p RunnerParams) (*corev1.Pod, *corev1.Secret) {
 						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
 						Key:                  jitSecretKey,
 					}}},
-					{Name: "TALKBOX_JOB_REPO", Value: cleanMetadata(p.Repo)},
-					{Name: "TALKBOX_JOB_REF", Value: cleanMetadata(p.Ref)},
-					{Name: "TALKBOX_JOB_EVENT", Value: cleanMetadata(p.Event)},
+					{Name: "GH_SELF_RUNNER_JOB_REPO", Value: cleanMetadata(p.Repo)},
+					{Name: "GH_SELF_RUNNER_JOB_REF", Value: cleanMetadata(p.Ref)},
+					{Name: "GH_SELF_RUNNER_JOB_EVENT", Value: cleanMetadata(p.Event)},
 					{Name: runnerImageEnvName, Value: p.Image},
 				},
 				SecurityContext: &corev1.SecurityContext{
