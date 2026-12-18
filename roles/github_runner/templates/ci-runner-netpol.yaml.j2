@@ -1,0 +1,86 @@
+{# listener 與探測 Pod 的 NetworkPolicy（docs/spec/ci-runner.md〈權限分開〉）。參數：github_runner_node_ip（節點的 InternalIP，
+   部署時從叢集查）。
+   runner Pod 的 NetworkPolicy（ci-runner-public-egress-only）已經在 ci-runner-namespace.yaml.j2，這裡不重複；
+   它只選 component: runner，所以不會選中這裡的兩種 Pod。
+   - k3s 的 apiserver 是主機程序，不是 Pod：Pod 連 kube API 時目的地是節點 IP 的 6443，所以放行 <節點 IP>/32:6443。
+   - listener 讀 kubelet 的 PSI 要連 <節點 IP>/32:10250。
+   - DNS：兩種 Pod 都用 github_runner_nameservers（dnsPolicy: None），只放行這些位址的 53。
+   - 公網 443：0.0.0.0/0 扣掉 github_runner_denied_networks。
+   - 不寫 ingress：policyTypes 有 Ingress 又沒有規則就是全擋（理由見 ci-runner-namespace.yaml.j2）。 #}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ci-listener-egress
+  namespace: {{ github_runner_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ci-runner
+      app.kubernetes.io/component: listener
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: {{ github_runner_node_ip }}/32
+      ports:
+        - protocol: TCP
+          port: 6443
+        - protocol: TCP
+          port: 10250
+    - to:
+{% for address in github_runner_nameservers %}
+        - ipBlock:
+            cidr: {{ address }}/32
+{% endfor %}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+{% for network in github_runner_denied_networks %}
+              - {{ network }}
+{% endfor %}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ci-probe-egress
+  namespace: {{ github_runner_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ci-runner
+      app.kubernetes.io/component: probe
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+{% for address in github_runner_nameservers %}
+        - ipBlock:
+            cidr: {{ address }}/32
+{% endfor %}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+{% for network in github_runner_denied_networks %}
+              - {{ network }}
+{% endfor %}
+      ports:
+        - protocol: TCP
+          port: 443

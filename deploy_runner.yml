@@ -1,0 +1,33 @@
+# self-hosted CI runner 的共用池：k3s 裡 ci-runners namespace 的 listener 與它依需求建出來的 runner Pod
+# （roles/github_runner）。規格見 docs/spec/ci-runner.md，操作見 docs/runbook/runbook-ci-runner.md。
+# 入口是 make deploy-runner ENV=<環境> 與 make deploy-runner-check ENV=<環境>。
+# 只部署在 github_runner_environments 列的環境：其他環境的 inventory 一律停。
+#
+# listener 的 PAT（fine-grained）：環境變數 CI_LISTENER_PAT，沒有就提示輸入（不回顯）；沒給就停下，什麼都不改。
+# 探測的 PAT（fine-grained）：環境變數 CI_PROBE_PAT，沒有就提示輸入（不回顯）；都沒給就跳過探測的部署。
+# --check 不問、不建 Secret。映像只從 bundle/ 匯入（先跑 make deploy-bundle）。
+# 沒有註冊 token：runner 由 listener 用 JIT 設定建立。
+- name: Deploy or remove the self-hosted CI runners
+  hosts: all
+  become: true
+  vars:
+    # 模組與參數經 stdin 交給 python，不寫成 ~/.ansible/tmp 底下的 AnsiballZ 暫存檔：
+    # kubectl 的 stdin（PAT）是模組參數，沒開 pipelining 的話會在主機上短暫落檔
+    ansible_pipelining: true
+    github_runner_listener_pat: "{{ lookup('ansible.builtin.env', 'CI_LISTENER_PAT') | trim }}"
+    github_runner_probe_pat: "{{ lookup('ansible.builtin.env', 'CI_PROBE_PAT') | trim }}"
+  pre_tasks:
+    # inventories/<環境>/ 的目錄名稱：runner 跟叢集裡其他服務在同一台，裝錯台就是把 CI 交給那台
+    - name: Stop when this inventory is not an allowed environment
+      ansible.builtin.assert:
+        that:
+          - inventory_dir | basename in github_runner_environments
+        fail_msg: >-
+          self-hosted runner 只部署在 {{ github_runner_environments | join('、') }}（group_vars/all/github_runner.yml
+          的 github_runner_environments），這次的 inventory 是 {{ inventory_dir | basename }}。
+        quiet: true
+
+  tasks:
+    - name: Deploy or remove the runners
+      ansible.builtin.include_role:
+        name: github_runner

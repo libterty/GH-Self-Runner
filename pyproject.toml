@@ -15,6 +15,8 @@ dev = [
     "pyyaml>=6.0.4",
     # tests/ 用它直接 render Ansible 的模板與求值 when 條件式，不跑 Ansible。
     "jinja2>=3.1",
+    # tests/ 用它求值 ValidatingAdmissionPolicy 的 CEL 運算式（runner Pod 與 listener 寫的 Secret）。
+    "cel-python>=0.5",
 ]
 
 [tool.uv]

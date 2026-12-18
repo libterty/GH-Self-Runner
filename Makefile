@@ -26,7 +26,8 @@ PLAYBOOKS := $(wildcard site.yml deploy_*.yml bundle.yml)
 
 .PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
 	rulesync rulesync-check docs docs-check ansible-check deploy-inventory \
-	deploy-bundle deploy-k3s deploy-k3s-check deploy-observability deploy-observability-check check
+	deploy-bundle deploy-k3s deploy-k3s-check deploy-observability deploy-observability-check \
+	deploy-runner deploy-runner-check check
 
 help:
 	@echo "設定"
@@ -55,6 +56,9 @@ help:
 	@echo "  make deploy-k3s-check ENV=local      deploy_k3s.yml --check --diff"
 	@echo "  make deploy-observability ENV=local          deploy_observability.yml：裝 Loki、Grafana、Alloy"
 	@echo "  make deploy-observability-check ENV=local    deploy_observability.yml --check --diff"
+	@echo "  make deploy-runner ENV=local         deploy_runner.yml：部署共用池、升版（要 listener 的 PAT：先 export CI_LISTENER_PAT，或照提示輸入）"
+	@echo "  make deploy-runner-check ENV=local   deploy_runner.yml --check --diff（不問 PAT、不建 Secret）"
+	@echo "  移除共用池：make deploy-runner ENV=local ANSIBLE_ARGS='-e github_runner_state=absent'"
 
 doctor:
 	@bash scripts/doctor.sh
@@ -164,5 +168,13 @@ deploy-observability: deploy-inventory
 
 deploy-observability-check: deploy-inventory
 	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_observability.yml --check --diff $(ANSIBLE_ARGS)
+
+# 共用池：PAT 由 deploy_runner.yml 從環境變數 CI_LISTENER_PAT、CI_PROBE_PAT 讀或提示輸入
+# （playbook 自己讀，不進指令列）。--check 一律不問、不建 Secret。
+deploy-runner: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_runner.yml $(ANSIBLE_ARGS)
+
+deploy-runner-check: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_runner.yml --check --diff $(ANSIBLE_ARGS)
 
 check: format-check test hygiene-check shellcheck go-check rulesync-check docs-check ansible-check

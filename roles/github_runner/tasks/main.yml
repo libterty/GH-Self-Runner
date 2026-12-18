@@ -1,0 +1,20 @@
+# self-hosted CI runner 的共用池：k3s 裡 ci-runners namespace 的 listener 與它建出來的 runner Pod
+# （docs/spec/ci-runner.md）。由 deploy_runner.yml 用。
+# github_runner_state 決定部署（present）或移除（absent）。
+# PAT（listener、探測）需要時才問，或從環境變數 CI_LISTENER_PAT、CI_PROBE_PAT 讀；
+# 引用它的值的 task 一律 no_log，PAT 只經 stdin 交給 kubectl，不上命令列；deploy_runner.yml 開了 pipelining，模組參數也不落成主機上的暫存檔。
+- name: Check the state of the runner
+  ansible.builtin.assert:
+    that:
+      - github_runner_state in ['present', 'absent']
+    fail_msg: >-
+      github_runner_state 只能是 present（部署共用池）或 absent（移除），現在是 {{ github_runner_state }}。
+    quiet: true
+
+- name: Deploy the shared runner pool
+  ansible.builtin.include_tasks: present.yml
+  when: github_runner_state == 'present'
+
+- name: Remove the shared runner pool
+  ansible.builtin.include_tasks: absent.yml
+  when: github_runner_state == 'absent'

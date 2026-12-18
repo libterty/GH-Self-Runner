@@ -1,0 +1,90 @@
+# 檢查 repo 清單與資源上限，什麼都還沒動之前就停（docs/spec/ci-runner.md〈資源上限〉）。
+- name: Check each repo in the list
+  ansible.builtin.assert:
+    that:
+      - github_runner_repos | length > 0
+      - github_runner_repos | map(attribute='name') | unique | list | length == github_runner_repos | length
+      - >-
+        github_runner_repos | rejectattr('name', 'match', '^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$') | list | length == 0
+      - >-
+        github_runner_repos | rejectattr('url', 'match', '^https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+        | list | length == 0
+    fail_msg: >-
+      group_vars/all/github_runner.yml 的 github_runner_repos 不對：每筆要有 name（小寫英數與連字號、不重複，
+      跟 repo 名稱相同）與 url（https://github.com/<owner>/<repo>）。
+    quiet: true
+
+- name: Check that each runner name matches its repo
+  ansible.builtin.assert:
+    that:
+      - item.url.split('/') | last | lower == item.name
+    fail_msg: "{{ item.name }} 的 url 是 {{ item.url }}：name 要跟 repo 名稱相同（小寫）。"
+    quiet: true
+  loop: "{{ github_runner_repos }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# 每個 repo 的名額上限（docs/spec/ci-runner.md〈每個 repo 的上限〉）。listener 啟動時也會擋，但在部署前停下，
+# 不會留下一個一直起不來的 listener
+- name: Check the per-repo slot caps
+  ansible.builtin.assert:
+    that:
+      - github_runner_listener_settings.perRepoMax | int >= 1
+      - github_runner_listener_settings.perRepoMax | int <= github_runner_max_runners | int
+      - >-
+        (github_runner_listener_settings.repoMax | default({})).keys()
+        | reject('in', github_runner_repos | map(attribute='url') | map('replace', 'https://github.com/', '') | list)
+        | list | length == 0
+      - >-
+        (github_runner_listener_settings.repoMax | default({})).values() | map('int') | select('lt', 1)
+        | list | length == 0
+      - >-
+        (github_runner_listener_settings.repoMax | default({})).values() | map('int')
+        | select('gt', github_runner_max_runners | int) | list | length == 0
+    fail_msg: >-
+      github_runner_listener_settings 的 perRepoMax 與 repoMax 要在 1 到 github_runner_max_runners
+      （{{ github_runner_max_runners }}）之間，repoMax 的鍵要是 github_runner_repos 裡的 owner/name。什麼都還沒改。
+    quiet: true
+
+# 有 ResourceQuota 時，放不進總額的 Pod 只會建不起來、不報錯，所以在套用之前先算：
+# 最多 github_runner_max_runners 個 runner Pod，加上 listener 與探測各一個
+- name: Stop when the pool does not fit in the quota
+  ansible.builtin.assert:
+    that:
+      - >-
+        github_runner_max_runners * github_runner_pod_resources.limits.cpu_millicores
+        + github_runner_listener_resources.limits.cpu_millicores
+        + github_runner_probe_resources.limits.cpu_millicores <= github_runner_quota_cpu_millicores
+      - >-
+        github_runner_max_runners * github_runner_pod_resources.limits.memory_mib
+        + github_runner_listener_resources.limits.memory_mib
+        + github_runner_probe_resources.limits.memory_mib <= github_runner_quota_memory_mib
+      - >-
+        github_runner_max_runners * github_runner_pod_resources.requests.ephemeral_storage_mib
+        + github_runner_listener_resources.requests.ephemeral_storage_mib
+        + github_runner_probe_resources.requests.ephemeral_storage_mib
+        <= github_runner_quota_ephemeral_storage_requests_mib
+      - >-
+        github_runner_max_runners * github_runner_pod_resources.limits.ephemeral_storage_mib
+        + github_runner_listener_resources.limits.ephemeral_storage_mib
+        + github_runner_probe_resources.limits.ephemeral_storage_mib
+        <= github_runner_quota_ephemeral_storage_limits_mib
+    fail_msg: >-
+      {{ github_runner_max_runners }} 個 runner Pod（每個上限 {{ github_runner_pod_resources.limits.cpu_millicores }}m、
+      {{ github_runner_pod_resources.limits.memory_mib }}Mi）加上 listener 與探測 Pod 的上限，
+      超過 ci-runners 的總額（cpu {{ github_runner_quota_cpu_millicores }}m、記憶體 {{ github_runner_quota_memory_mib }}Mi、
+      ephemeral-storage requests {{ github_runner_quota_ephemeral_storage_requests_mib }}Mi、
+      limits {{ github_runner_quota_ephemeral_storage_limits_mib }}Mi）。減少 github_runner_max_runners，
+      或調低每個 Pod 的上限。什麼都還沒改。
+    quiet: true
+
+# runner、listener、探測各一個 Pod 數。多出來的 Pod 一樣只是建不起來
+- name: Stop when the pool exceeds the Pod count of the quota
+  ansible.builtin.assert:
+    that:
+      - github_runner_max_runners + 2 <= github_runner_quota_pods
+    fail_msg: >-
+      {{ github_runner_max_runners }} 個 runner Pod 加 listener 與探測共 {{ github_runner_max_runners + 2 }} 個，
+      超過 ci-runners 的 Pod 數上限 {{ github_runner_quota_pods }}。減少 github_runner_max_runners，
+      或調高 github_runner_quota_pods。什麼都還沒改。
+    quiet: true

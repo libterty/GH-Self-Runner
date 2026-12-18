@@ -1,0 +1,60 @@
+# 探測 CronJob 與它的 PAT（templates/ci-probe.yaml.j2；探測程式見 ci-scheduler/cmd/probe）。
+# PAT（fine-grained，只給探測用）：環境變數 CI_PROBE_PAT（github_runner_probe_pat），沒有就提示輸入（不回顯）。
+# 都沒給就整段跳過、印一行說明，不讓整個部署失敗；叢集裡已有的探測維持原狀。
+# PAT 只經 stdin 交給 kubectl，不上命令列、不寫成主機上的檔案；用 server-side apply，
+# client-side apply 會把整份 Secret 留在 last-applied annotation。碰到 PAT 值的 task 一律 no_log。
+- name: Ask for the probe PAT
+  ansible.builtin.pause:
+    prompt: >-
+      探測用的 fine-grained PAT（輸入不會顯示；沒有就按 Enter，跳過探測的部署。
+      也可以先 export CI_PROBE_PAT）
+    echo: false
+  register: github_runner_probe_pat_input
+  no_log: true
+  when:
+    - github_runner_probe_pat | length == 0
+    - not ansible_check_mode
+
+- name: Keep the probe PAT that was typed in
+  ansible.builtin.set_fact:
+    github_runner_probe_pat: "{{ github_runner_probe_pat_input.user_input | trim }}"
+  no_log: true
+  when: github_runner_probe_pat_input.user_input | default('') | length > 0
+
+- name: Say that the probe is skipped without a PAT
+  ansible.builtin.debug:
+    msg: >-
+      [SKIPPED] 沒有探測用的 PAT（CI_PROBE_PAT 沒設、提示也沒輸入）：不部署探測 CronJob，
+      叢集裡已有的探測維持原狀。
+  when: github_runner_probe_pat | length == 0
+
+# 工具映像已經由 present.yml 匯入（listener 也用它）
+# 先 render 成變數再傳給 include_role（vars 延遲求值，lookup 會跑到 kube 以外的 role 找模板）
+- name: Render the probe service account and cronjob
+  ansible.builtin.set_fact:
+    github_runner_probe_manifest: "{{ lookup('ansible.builtin.template', 'ci-probe.yaml.j2') }}"
+  when: github_runner_probe_pat | length > 0
+
+# Secret 要比 CronJob 早建：Pod 掛載的 Secret 不存在時，Pod 起不來
+- name: Apply the probe PAT Secret
+  ansible.builtin.command:
+    argv: [k3s, kubectl, apply, --server-side, --filename, "-"]
+    stdin: >-
+      {{ {'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
+          'metadata': {'name': 'ci-probe-pat', 'namespace': github_runner_namespace,
+                       'labels': {'gh-self-runner/managed-by': infra_managed_by}},
+          'stringData': {'token': github_runner_probe_pat}} | to_json }}
+  changed_when: true
+  no_log: true
+  when:
+    - github_runner_probe_pat | length > 0
+    - not ansible_check_mode
+
+- name: Apply the probe service account and cronjob
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: ci-probe
+    kube_manifest: "{{ github_runner_probe_manifest }}"
+  when: github_runner_probe_pat | length > 0

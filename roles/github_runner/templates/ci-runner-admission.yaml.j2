@@ -1,0 +1,146 @@
+{#- 鎖住 listener 建的 Pod 與它寫的 Secret（docs/spec/ci-runner.md〈權限分開〉）。參數：github_runner_image（runner 映像，名稱加 tag）。
+   兩組 policy 加 binding：ci-runner-pod-template 管 Pod，ci-listener-secrets 管 Secret（說明在那一組的上方）。
+
+   listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret、用任何 ServiceAccount、要 GPU、
+   用 system-* 優先級搶佔同機的服務，
+   所以只准它建出「範本」的樣子。只對 system:serviceaccount:<namespace>:ci-listener 建的 Pod 生效
+   （matchConditions）；其他身分建的 Pod（管理者、其他 controller）完全不經過這些規則。
+
+   CEL 的寫法：可省略的欄位一律先 has() 再讀；failurePolicy: Fail 會把運算式出錯當成拒絕，
+   但 matchConditions 擋在前面，出錯也只會連累 listener。
+   不拼接 containers 與 initContainers 兩個 list（型別在真的 apiserver 上不一定對得起來），兩個各自檢查。
+   ephemeralContainers 不檢查：只能經 pods/ephemeralcontainers 子資源加，Pod CREATE 帶不進來，
+   而 listener 的 Role 沒有那個子資源。 -#}
+{%- macro every_container(predicate) -%}
+(object.spec.containers.all(c, {{ predicate }})
+&& (!has(object.spec.initContainers) || object.spec.initContainers.all(c, {{ predicate }})))
+{%- endmacro -%}
+{%- macro some_container(predicate) -%}
+(object.spec.containers.exists(c, {{ predicate }})
+|| (has(object.spec.initContainers) && object.spec.initContainers.exists(c, {{ predicate }})))
+{%- endmacro -%}
+{%- macro resources_have_gpu(resources) -%}
+(has({{ resources }}.limits) && 'nvidia.com/gpu' in {{ resources }}.limits)
+|| (has({{ resources }}.requests) && 'nvidia.com/gpu' in {{ resources }}.requests)
+{%- endmacro -%}
+{%- set flat = {
+  'listenerUser': "request.userInfo.username == '" ~ ('system:serviceaccount:' ~ github_runner_namespace ~ ':ci-listener') ~ "'",
+  'noHostNetwork': '!(has(object.spec.hostNetwork) && object.spec.hostNetwork)',
+  'noHostPID': '!(has(object.spec.hostPID) && object.spec.hostPID)',
+  'noHostIPC': '!(has(object.spec.hostIPC) && object.spec.hostIPC)',
+  'onlyEmptyDirVolumes': '!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir))',
+  'noHostPath': '!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))',
+  'noSecretVolume': '!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.secret) || (has(v.projected) && v.projected.sources.exists(s, has(s.secret))))',
+  'defaultServiceAccount': "has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'ci-runner'",
+  'noTokenMount': 'has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken',
+  'runnerImageOnly': every_container('c.image == variables.runnerImage'),
+  'noGpu': '!' ~ some_container('has(c.resources) && (' ~ resources_have_gpu('c.resources') ~ ')')
+           ~ ' && !(has(object.spec.resources) && (' ~ resources_have_gpu('object.spec.resources') ~ '))',
+  'noRuntimeClass': '!has(object.spec.runtimeClassName) || object.spec.runtimeClassName == ""',
+  'runnerPriorityClass': "has(object.spec.priorityClassName) && object.spec.priorityClassName == '" ~ github_runner_priority_class ~ "'",
+  'noImagePullSecrets': '!has(object.spec.imagePullSecrets) || size(object.spec.imagePullSecrets) == 0',
+  'notPrivileged': every_container('!(has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged)'),
+  'noPrivilegeEscalation': every_container('!(has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation)'),
+  'noEnvFrom': every_container('!has(c.envFrom) || size(c.envFrom) == 0'),
+  'secretRefsOwnJit': every_container('!has(c.env) || !c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && e.valueFrom.secretKeyRef.name != variables.jitSecretName)'),
+  'runnerLabel': "has(object.metadata.labels) && 'app.kubernetes.io/component' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/component'] == 'runner'",
+} -%}
+{%- macro rule(key, message) %}
+    - expression: {{ (flat[key] | replace('\n', ' ')) | to_json }}
+      message: {{ message | to_json }}
+{%- endmacro -%}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ci-runner-pod-template
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE]
+        resources: [pods]
+  matchConditions:
+    - name: created-by-ci-listener
+      expression: {{ flat.listenerUser | to_json }}
+  variables:
+    - name: runnerImage
+      expression: {{ ("'" ~ github_runner_image ~ "'") | to_json }}
+    - name: jitSecretName
+      expression: {{ ("has(object.metadata.name) ? 'jit-' + object.metadata.name : ''") | to_json }}
+  validations:
+{{ rule('noHostNetwork', 'listener 建的 Pod 不能用 hostNetwork') }}
+{{ rule('noHostPID', 'listener 建的 Pod 不能用 hostPID') }}
+{{ rule('noHostIPC', 'listener 建的 Pod 不能用 hostIPC') }}
+{{ rule('onlyEmptyDirVolumes', 'listener 建的 Pod 的 volume 只能是 emptyDir（不能是 hostPath、Secret 或其他）') }}
+{{ rule('noHostPath', 'listener 建的 Pod 不能掛 hostPath') }}
+{{ rule('noSecretVolume', 'listener 建的 Pod 不能掛任何 Secret volume') }}
+{{ rule('defaultServiceAccount', 'listener 建的 Pod 的 ServiceAccount 只能是 ci-runner（不綁 Role、不掛 token）') }}
+{{ rule('noTokenMount', 'listener 建的 Pod 一定要明寫 automountServiceAccountToken: false') }}
+{{ rule('runnerImageOnly', 'listener 建的 Pod 的映像只能是 runner 映像 ' ~ github_runner_image) }}
+{{ rule('noGpu', 'listener 建的 Pod 不能要 nvidia.com/gpu') }}
+{{ rule('noRuntimeClass', 'listener 建的 Pod 不能設 runtimeClassName') }}
+{{ rule('runnerPriorityClass', 'listener 建的 Pod 的 priorityClassName 只能是 ' ~ github_runner_priority_class ~ '（不能用 system-* 之類能搶佔的優先級）') }}
+{{ rule('noImagePullSecrets', 'listener 建的 Pod 不能用 imagePullSecrets（runner 映像從 bundle 匯入，不拉 registry）') }}
+{{ rule('notPrivileged', 'listener 建的 Pod 不能是 privileged') }}
+{{ rule('noPrivilegeEscalation', 'listener 建的 Pod 不能 allowPrivilegeEscalation') }}
+{{ rule('noEnvFrom', 'listener 建的 Pod 不能用 envFrom') }}
+{{ rule('secretRefsOwnJit', 'listener 建的 Pod 的 secretKeyRef 只能指向 jit-<Pod 名稱>') }}
+{{ rule('runnerLabel', 'listener 建的 Pod 一定要有 label app.kubernetes.io/component: runner') }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ci-runner-pod-template
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  policyName: ci-runner-pod-template
+  validationActions: [Deny]
+{# listener 的 Role 有 secrets 的 create 與 delete，名稱是動態的 jit-<Pod 名稱>，不能用 resourceNames 限制。
+   沒有這組 policy 時，listener 能刪掉 ci-listener-pat、ci-probe-pat 再用自己的內容重建，或建一個
+   kubernetes.io/service-account-token 的 Secret 讓叢集替別的 ServiceAccount 簽 token。所以只准它寫
+   名稱 jit- 開頭、型別 Opaque 的 Secret（ci-scheduler/internal/kube/pod.go 的 RunnerPod 建的就是這種）。
+   DELETE 時 object 是 null，要看 oldObject。jit Secret 平常由 garbage collector 隨 Pod 刪掉，
+   那是別的身分，不經過這組規則；管理者的 playbook 建 PAT 的 Secret 也一樣。
+   Role 沒有 update 與 patch，仍把 UPDATE 列進來：以後 Role 改了也不會讓它改寫 PAT 的 Secret。
+   apiserver 在 admission 之前就把空的 type 補成 Opaque；這裡照慣例仍先 has()，沒有 type 就拒絕。 #}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ci-listener-secrets
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [secrets]
+  matchConditions:
+    - name: written-by-ci-listener
+      expression: {{ flat.listenerUser | to_json }}
+  variables:
+    - name: secret
+      expression: {{ "request.operation == 'DELETE' ? oldObject : object" | to_json }}
+  validations:
+    - expression: {{ "has(variables.secret.metadata.name) && variables.secret.metadata.name.startsWith('jit-')" | to_json }}
+      message: {{ 'listener 只能建立與刪除名稱 jit- 開頭的 Secret（不能碰 ci-listener-pat、ci-probe-pat 或其他 Secret）' | to_json }}
+    - expression: {{ "has(variables.secret.type) && variables.secret.type == 'Opaque'" | to_json }}
+      message: {{ 'listener 只能寫 type: Opaque 的 Secret（不能建 service-account-token 之類的型別）' | to_json }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ci-listener-secrets
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  policyName: ci-listener-secrets
+  validationActions: [Deny]

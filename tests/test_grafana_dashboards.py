@@ -257,7 +257,7 @@ def test_the_configmap_holds_the_file_unchanged() -> None:
 
 
 def test_the_configmap_label_follows_infra_managed_by() -> None:
-    for doc in _configmaps(infra_managed_by="sentinel-owner", asr_managed_by="someone-else"):
+    for doc in _configmaps(infra_managed_by="sentinel-owner"):
         assert doc["metadata"]["labels"]["gh-self-runner/managed-by"] == "sentinel-owner"
 
 
@@ -483,7 +483,7 @@ def test_ci_runner_dashboard_has_the_four_views_the_spec_lists() -> None:
 
 
 def test_ci_runner_dashboard_shows_the_slots_of_every_repo() -> None:
-    """PRD 2026-12-17-ci-runner-per-repo-cap：每個 repo 的佔用與因上限沒分的次數。
+    """每個 repo 的佔用與因上限沒分的次數。
     listener 的事件只從 listener container 讀：runner Pod 的 stdout 是 job 的輸出，可以偽造。"""
     exprs = _loki_exprs()
     slots = [e for e in exprs if 'event="repo_slots"' in e]

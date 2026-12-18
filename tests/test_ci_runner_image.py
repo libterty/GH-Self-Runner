@@ -5,9 +5,6 @@
 JIT 設定只經由環境變數交給 run.sh（不放進 argv）、不印出來，沒有 JIT 設定就失敗。
 刻意不測、只能在主機上驗的：docker build 真的建得起來、
 官方映像的 run.sh 不帶參數時會不會從環境變數讀到這份 JIT 設定。
-
-還沒有的斷言，等對應的檔案搬進來時補回：
-USER 的 uid 跟 group_vars/all/github_runner.yml 的 github_runner_uid 一致。
 """
 
 from __future__ import annotations
@@ -66,7 +63,8 @@ def test_the_image_adds_the_ci_tools_and_takes_sudo_away() -> None:
 def test_the_image_runs_as_the_numeric_runner_user_with_the_entrypoint() -> None:
     instructions = _instructions()
     users = [i for i in instructions if i.startswith("USER ")]
-    # 最後一個 USER 決定執行身分：數字的 1001，跟 Pod 的 runAsUser 一致
+    # 最後一個 USER 決定執行身分：數字的 uid，跟 Pod 的 runAsUser（github_runner_uid）一致
+    assert users[-1] == f"USER {group_vars('github_runner.yml')['github_runner_uid']}:1001"
     assert users[-1] == "USER 1001:1001"
     assert 'ENTRYPOINT ["/usr/local/bin/ci-runner-entrypoint.sh"]' in instructions
     copies = [i for i in instructions if i.startswith("COPY ")]
