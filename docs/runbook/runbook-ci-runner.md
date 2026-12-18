@@ -6,7 +6,7 @@
 
 加一個 repo 與拿掉一個 repo 見 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md)；k3s、觀測元件與打包見 [`runbook-deploy.md`](./runbook-deploy.md)；系統怎麼運作見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
-**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊的部署步驟還沒在 `local` 上從頭跑通過**：主機架構與映像架構還沒拆成兩個變數。部署驗證排在之後的本機驗收，跑過之後把結果補進這份手冊。
+**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊的部署步驟還沒在 `local` 上從頭跑通過**：程式與設定已經照 OrbStack 的機器改過，部署驗證排在之後的本機驗收，跑過之後把結果補進這份手冊。
 
 ---
 

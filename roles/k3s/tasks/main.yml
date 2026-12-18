@@ -22,7 +22,7 @@
 
 - name: Copy the k3s binary
   ansible.builtin.copy:
-    src: "{{ bundle_dir }}/k3s/{{ k3s_binary_name }}"
+    src: "{{ bundle_dir }}/k3s/{{ host_arch }}/{{ k3s_binary_name }}"
     dest: /usr/local/bin/k3s
     owner: root
     group: root
@@ -31,8 +31,8 @@
 
 - name: Copy the k3s airgap images
   ansible.builtin.copy:
-    src: "{{ bundle_dir }}/k3s/k3s-airgap-images-{{ target_arch }}.tar.zst"
-    dest: /var/lib/rancher/k3s/agent/images/k3s-airgap-images-{{ target_arch }}.tar.zst
+    src: "{{ bundle_dir }}/k3s/{{ host_arch }}/k3s-airgap-images-{{ host_arch }}.tar.zst"
+    dest: /var/lib/rancher/k3s/agent/images/k3s-airgap-images-{{ host_arch }}.tar.zst
     owner: root
     group: root
     mode: "0600"

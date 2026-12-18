@@ -20,21 +20,28 @@
     path: "{{ bundle_dir }}/{{ item }}"
     state: directory
     mode: "0700"
-  loop: [k3s, helm, charts, images]
+  loop: "{{ ['k3s', 'helm', 'charts', 'images'] + (bundle_host_archs | map('regex_replace', '^', 'k3s/') | list) }}"
 
 # ---------------------------------------------------------------------------
-# k3s 與 helm：下載後驗 sha256（官方發布的 checksum 檔；install.sh 用固定的雜湊）
+# k3s 與 helm：每個主機架構（bundle_host_archs）各一份，放在帶架構的路徑，兩種架構不互相覆蓋。
+# 下載後驗 sha256（官方發布的 checksum 檔；install.sh 跟架構無關，用固定的雜湊）
 # ---------------------------------------------------------------------------
 
-- name: Download the k3s release files
+- name: Download the k3s binary of each host architecture
   ansible.builtin.get_url:
-    url: "{{ bundle_k3s_url }}/{{ item }}"
-    dest: "{{ bundle_dir }}/k3s/{{ item }}"
-    checksum: "sha256:{{ bundle_k3s_url }}/sha256sum-{{ target_arch }}.txt"
+    url: "{{ bundle_k3s_url }}/{{ k3s_binary_names[item] }}"
+    dest: "{{ bundle_dir }}/k3s/{{ item }}/{{ k3s_binary_names[item] }}"
+    checksum: "sha256:{{ bundle_k3s_url }}/sha256sum-{{ item }}.txt"
     mode: "0600"
-  loop:
-    - "{{ k3s_binary_name }}"
-    - k3s-airgap-images-{{ target_arch }}.tar.zst
+  loop: "{{ bundle_host_archs }}"
+
+- name: Download the k3s airgap images of each host architecture
+  ansible.builtin.get_url:
+    url: "{{ bundle_k3s_url }}/k3s-airgap-images-{{ item }}.tar.zst"
+    dest: "{{ bundle_dir }}/k3s/{{ item }}/k3s-airgap-images-{{ item }}.tar.zst"
+    checksum: "sha256:{{ bundle_k3s_url }}/sha256sum-{{ item }}.txt"
+    mode: "0600"
+  loop: "{{ bundle_host_archs }}"
 
 - name: Download the k3s install script of the same tag
   ansible.builtin.get_url:
@@ -43,30 +50,32 @@
     checksum: "sha256:{{ k3s_install_script_sha256 }}"
     mode: "0600"
 
-- name: Download helm
+- name: Download helm for each host architecture
   ansible.builtin.get_url:
-    url: https://get.helm.sh/{{ bundle_helm_file }}
-    dest: "{{ bundle_dir }}/helm/{{ bundle_helm_file }}"
-    checksum: sha256:https://get.helm.sh/{{ bundle_helm_file }}.sha256sum
+    url: https://get.helm.sh/helm-{{ helm_version }}-linux-{{ item }}.tar.gz
+    dest: "{{ bundle_dir }}/helm/helm-{{ helm_version }}-linux-{{ item }}.tar.gz"
+    checksum: sha256:https://get.helm.sh/helm-{{ helm_version }}-linux-{{ item }}.tar.gz.sha256sum
     mode: "0600"
+  loop: "{{ bundle_host_archs }}"
 
 # 解壓縮到帶版本的目錄：creates 的路徑不含版本的話，改了 helm_version 後舊的 helm 還在，就不會重新解壓縮，
-# helm role 會繼續裝舊版
+# helm role 會繼續裝舊版。tarball 裡的目錄是 linux-<arch>/，所以兩種架構解在同一個版本目錄下不會衝突
 - name: Create the directory for this helm version
   ansible.builtin.file:
     path: "{{ bundle_dir }}/helm/{{ helm_version }}"
     state: directory
     mode: "0700"
 
-- name: Unpack helm
+- name: Unpack helm for each host architecture
   ansible.builtin.command:
     argv:
       - tar
       - -xzf
-      - "{{ bundle_dir }}/helm/{{ bundle_helm_file }}"
+      - "{{ bundle_dir }}/helm/helm-{{ helm_version }}-linux-{{ item }}.tar.gz"
       - -C
       - "{{ bundle_dir }}/helm/{{ helm_version }}"
-    creates: "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ target_arch }}/helm"
+    creates: "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ item }}/helm"
+  loop: "{{ bundle_host_archs }}"
 
 # ---------------------------------------------------------------------------
 # 觀測元件（Loki、Grafana、Alloy）的 helm chart：helm pull 固定版本，下載後核對 versions.yml 的 sha256
@@ -154,7 +163,7 @@
       - buildx
       - build
       - --platform
-      - linux/{{ target_arch }}
+      - linux/{{ image_arch }}
       - --tag
       - "{{ github_runner_image_name }}:{{ bundle_ci_runner_tag }}"
       - --output
@@ -207,7 +216,7 @@
       - buildx
       - build
       - --platform
-      - linux/{{ target_arch }}
+      - linux/{{ image_arch }}
       - --tag
       - "{{ github_runner_tools_image_name }}:{{ bundle_ci_tools_tag }}"
       - --output

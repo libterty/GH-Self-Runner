@@ -6,10 +6,16 @@
 from __future__ import annotations
 
 import ipaddress
+import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from helpers import INVENTORIES, ROOT, environments, git, group_vars, load_yaml
 
 # Ansible 會自動載入 host_vars/<主機> 加上這些副檔名（或同名目錄）
@@ -20,8 +26,9 @@ DOCUMENTATION_NETWORK = ipaddress.ip_network("192.0.2.0/24")
 
 
 def example_hosts(env: str) -> list[str]:
+    """範例 inventory 裡的主機：一律放在 all.children.<環境>.hosts 底下。"""
     inventory = load_yaml(INVENTORIES / env / "hosts.example.yml")
-    return sorted(inventory["all"]["hosts"])
+    return sorted(inventory["all"]["children"][env]["hosts"])
 
 
 def host_vars_example(env: str, host: str) -> Path:
@@ -79,9 +86,129 @@ def test_inventory_all_vars_do_not_shadow_group_vars(env):
     assert not inventory_vars & defaults
 
 
-def test_no_group_vars_directory_under_inventories():
-    found = sorted(str(p.relative_to(ROOT)) for p in INVENTORIES.glob("*/group_vars"))
-    assert found == []
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_every_host_is_in_the_group_named_after_its_environment(env):
+    """group_vars/<環境>.yml 只對這個 group 生效。
+
+    範例的主機不在 group 裡，複製出去的 hosts.yml 也不會在。
+    """
+    inventory = load_yaml(INVENTORIES / env / "hosts.example.yml")
+    assert set(inventory["all"]) <= {"children"}, "主機不要直接放在 all.hosts，也不要用 all.vars"
+    assert set(inventory["all"]["children"]) == {env}
+    assert example_hosts(env)
+
+
+def test_inventory_group_vars_are_one_file_per_environment_named_after_it():
+    """inventory 的 group_vars 只能是 group_vars/<環境>.yml。
+
+    group_vars/all.yml 的優先序比 playbook 旁的 group_vars/all/ 低，寫在那裡的值會被預設值蓋掉。
+    """
+    found = sorted(str(p.relative_to(INVENTORIES)) for p in INVENTORIES.glob("*/group_vars/*"))
+    expected = sorted(f"{env}/group_vars/{env}.yml" for env in environments())
+    print(f"inventory 的 group_vars {len(found)} 個：{found}")
+    assert found == expected
+
+
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_environment_group_vars_only_override_known_defaults(env):
+    """覆寫的鍵都要是 group_vars/all/ 已有的變數：拼錯的鍵不會蓋掉任何東西，也不會報錯。"""
+    overrides = load_yaml(INVENTORIES / env / "group_vars" / f"{env}.yml") or {}
+    defaults = set()
+    for path in (ROOT / "group_vars" / "all").glob("*.yml"):
+        defaults |= set(load_yaml(path))
+    print(f"{env} 覆寫 {len(overrides)} 個值")
+    assert overrides
+    assert set(overrides) <= defaults, set(overrides) - defaults
+    text = (INVENTORIES / env / "group_vars" / f"{env}.yml").read_text(encoding="utf-8")
+    assert "ansible_host" not in text and "ansible_user" not in text
+
+
+# ---------------------------------------------------------------------------
+# 真的 ansible-core：inventory 的 group_vars/<環境>.yml 蓋過 playbook 旁的 group_vars/all/
+# ---------------------------------------------------------------------------
+
+CORE_VERSION = re.search(
+    r"^ANSIBLE_CORE_VERSION := (\S+)", (ROOT / "Makefile").read_text(encoding="utf-8"), re.M
+)
+
+
+def resolved_vars(env: str, names: list[str], tmp_path: Path) -> dict[str, Any]:
+    """用範例 inventory 跑一次 ansible-playbook，回傳主機最後拿到的值。
+
+    playbook 放在暫存目錄，旁邊的 group_vars 連到 repo 的 group_vars，跟 site.yml 的位置等價。
+    只跑 debug（不連主機、不收集 facts）。
+    """
+    uvx = shutil.which("uvx")
+    if uvx is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI 上沒有 uvx，實際跑 ansible 的測試不能當成通過。", pytrace=False)
+        pytest.skip("沒有 uvx，略過實際跑 ansible 的測試。")
+    assert CORE_VERSION, "Makefile 找不到 ANSIBLE_CORE_VERSION"
+    (tmp_path / "group_vars").symlink_to(ROOT / "group_vars")
+    marker = "RESOLVED_VARS="
+    play = [
+        {
+            "hosts": "all",
+            "gather_facts": False,
+            "tasks": [
+                {
+                    "ansible.builtin.debug": {
+                        "msg": marker
+                        + "{{ {"
+                        + ", ".join(f"'{n}': {n}" for n in names)
+                        + "} | to_json }}"
+                    }
+                }
+            ],
+        }
+    ]
+    playbook = tmp_path / "play.yml"
+    playbook.write_text(yaml.safe_dump(play), encoding="utf-8")
+    env_vars = {
+        **os.environ,
+        "ANSIBLE_CONFIG": str(tmp_path / "none.cfg"),
+        "ANSIBLE_NOCOLOR": "1",
+        "ANSIBLE_STDOUT_CALLBACK": "default",
+    }
+    result = subprocess.run(
+        [
+            uvx,
+            "--from",
+            f"ansible-core=={CORE_VERSION.group(1)}",
+            "ansible-playbook",
+            "--inventory",
+            str(INVENTORIES / env / "hosts.example.yml"),
+            str(playbook),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+        env=env_vars,
+        cwd=tmp_path,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output[-4000:]
+    lines = [line for line in output.splitlines() if marker in line]
+    assert len(lines) == 1, output[-4000:]
+    payload = lines[0].split(marker, 1)[1].rstrip('"').replace('\\"', '"')
+    values = json.loads(payload)
+    assert isinstance(values, dict)
+    return values
+
+
+def test_the_local_group_vars_win_over_the_playbook_defaults(tmp_path: Path):
+    overrides = load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml")
+    names = sorted(overrides)
+    defaults: dict[str, Any] = {}
+    for path in (ROOT / "group_vars" / "all").glob("*.yml"):
+        defaults.update(load_yaml(path))
+    changed = [n for n in names if defaults[n] != overrides[n]]
+    print(f"local 覆寫 {len(names)} 個值，其中 {len(changed)} 個跟預設值不同")
+    assert changed, "沒有跟預設值不同的覆寫，這個測試分不出誰贏"
+    resolved = resolved_vars("local", names, tmp_path)
+    assert resolved == {n: overrides[n] for n in names}
+    assert resolved["host_arch"] == "arm64"
 
 
 def test_group_vars_main_has_the_planned_paths_and_owner():
@@ -110,5 +237,6 @@ def test_real_inventory_is_ignored_and_examples_are_tracked():
     print(f"檢查了 {checked} 個路徑，git 追蹤 {len(tracked)} 個 inventory 檔案")
     assert checked >= 5
     assert tracked, "git 沒有追蹤任何 inventory 範例，檢查會變成空集合"
-    # 加密檔也不進版控（repo 會公開）：追蹤的只能是範例
-    assert all(t.endswith(".example.yml") for t in tracked), tracked
+    # 加密檔也不進版控（repo 會公開）：追蹤的只能是範例與環境共用的 group_vars/<環境>.yml
+    shared = {f"inventories/{env}/group_vars/{env}.yml" for env in environments()}
+    assert all(t.endswith(".example.yml") or t in shared for t in tracked), tracked

@@ -1,10 +1,14 @@
 # local：Mac 上 OrbStack 的 arm64 機器，用來驗權限、冷啟動、網路這類單元測試看不到的東西。
 # 複製成 hosts.yml（不進 git），再把 host_vars/gh-self-runner-local.example.yml 複製成 host_vars/gh-self-runner-local.yml 填好。
-# 必填的值寫在 host_vars，不要寫在 all.vars：group_vars/all 的優先序比 inventory 的 all.vars 高，會被預設值蓋掉。
+# 主機一定要放在 local 這個 group 底下：local 共用的設定（主機架構、資源）在 group_vars/local.yml，
+# 只對這個 group 的主機生效。site.yml 的 preflight 會檢查，主機不在 group 裡就停。
+# 不要把值寫在 all.vars：playbook 旁的 group_vars/all 優先序比它高，會被預設值蓋掉。
 all:
-  hosts:
-    gh-self-runner-local:
-      # Ansible 從 Mac 經 SSH 連進機器。OrbStack 的 SSH 寫法是 ssh <機器>@orb，
-      # 主機名稱 orb 與 port 由 OrbStack 加進 ~/.ssh/config 的設定決定；機器名稱換成你建的那台
-      ansible_host: orb
-      ansible_user: gh-self-runner-arm64
+  children:
+    local:
+      hosts:
+        gh-self-runner-local:
+          # Ansible 從 Mac 經 SSH 連進機器。OrbStack 的 SSH 寫法是 ssh <機器>@orb，
+          # 主機名稱 orb 與 port 由 OrbStack 加進 ~/.ssh/config 的設定決定；機器名稱換成你建的那台
+          ansible_host: orb
+          ansible_user: gh-self-runner-arm64

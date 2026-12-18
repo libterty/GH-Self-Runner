@@ -1,4 +1,5 @@
-# site.yml 的 preflight：動主機之前檢查 inventory。只有 assert，不碰任何主機，也不需要 root。
+# site.yml 的 preflight：動主機之前檢查 inventory 與主機的架構。只有 assert，不改任何東西，也不需要 root；
+# 架構那一條要 facts，site.yml 的 preflight play 只收集最基本的那一組（min，含 architecture）。
 # 資料磁碟的剩餘空間由 site.yml 接著 include observability_fs 的 disk.yml 量，不在這個 role。
 
 # inventories/<環境>/ 的目錄名稱要在 github_runner_environments 裡。deploy_runner.yml 自己也擋，
@@ -12,14 +13,40 @@
       的 github_runner_environments），這次的 inventory 是 {{ inventory_dir | basename }}。
     quiet: true
 
+# 環境共用的覆寫寫在 inventories/<環境>/group_vars/<環境>.yml，只對 <環境> 這個 group 裡的主機生效。
+# hosts.yml 不進版控、由範例複製：主機沒放進那個 group 時，覆寫整份不會載入，而且不會有任何警告
+- name: Check that the host is in the group named after its environment
+  ansible.builtin.assert:
+    that:
+      - inventory_dir | basename in group_names
+    fail_msg: >-
+      主機 {{ inventory_hostname }} 不在 {{ inventory_dir | basename }} 這個 group 裡（目前在
+      {{ group_names | join('、') or '沒有任何 group' }}），inventories/{{ inventory_dir | basename }}/group_vars/
+      的設定不會載入。照 hosts.example.yml 把主機放在 all.children.{{ inventory_dir | basename }}.hosts 底下。
+    quiet: true
+
 - name: Check the values every host must set
   ansible.builtin.assert:
     that:
-      - target_arch in ['amd64', 'arm64']
+      - host_arch in bundle_host_archs
+      - image_arch in ['amd64', 'arm64']
       # -e 從指令列傳進來的是字串，所以比對寫法而不是型別
       - (lgtm_min_free_gb | string) is match('^[0-9]+([.][0-9]+)?$')
     fail_msg: >-
-      inventory 的值不對：target_arch 要是 amd64 或 arm64（目前是 {{ target_arch }}），
+      inventory 的值不對：host_arch 要是 {{ bundle_host_archs | join(' 或 ') }}（目前是 {{ host_arch }}），
+      image_arch 要是 amd64 或 arm64（目前是 {{ image_arch }}），
       lgtm_min_free_gb 要是不小於 0 的數字（目前是 {{ lgtm_min_free_gb }}）。
-      預設值在 group_vars/all/，覆寫寫在 inventories/<環境>/host_vars/<主機>.yml。
+      預設值在 group_vars/all/，覆寫寫在 inventories/<環境>/group_vars/<環境>.yml。
+    quiet: true
+
+# 主機實際的架構（uname -m 的寫法）換成 k3s 與 helm 的寫法再比。不符時裝上去的 k3s 會被轉譯執行
+# （例如 arm64 的 Mac 上用 Rosetta 跑 amd64 的 k3s，containerd 回 seccomp is not supported），所以動主機前就停
+- name: Check that the host has the CPU architecture host_arch says
+  ansible.builtin.assert:
+    that:
+      - "{'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_facts['architecture'], ansible_facts['architecture']) == host_arch"
+    fail_msg: >-
+      主機 {{ inventory_hostname }} 的架構是 {{ ansible_facts['architecture'] }}，設定的 host_arch 是 {{ host_arch }}。
+      改 inventories/{{ inventory_dir | basename }}/group_vars/{{ inventory_dir | basename }}.yml 的 host_arch，
+      或確認連到的是對的主機。
     quiet: true

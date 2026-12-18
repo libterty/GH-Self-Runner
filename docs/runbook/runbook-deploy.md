@@ -4,9 +4,7 @@
 
 這份文件說明怎麼在 Mac 上打包、把 k3s、觀測元件（Loki、Grafana、Alloy）與 CI runner 共用池部署到一台 Linux 主機，怎麼確認生效，以及怎麼移除。共用池本身的日常操作（PAT、並行數、回退、故障）見 [`runbook-ci-runner.md`](./runbook-ci-runner.md)；系統怎麼運作見 [`../spec/k3s-host.md`](../spec/k3s-host.md)、[`../spec/observability.md`](../spec/observability.md)、[`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
-**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 下面這件事做完之前，`make deploy-site ENV=local` 預期會停下來：
-
-- 主機架構與映像架構還是同一個變數 `target_arch`（預設 `amd64`），`local` 的機器是 arm64。計畫拆成兩個變數。
+**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 程式與設定已經照 OrbStack 的機器改過（arm64 的 k3s 與 helm、amd64 的映像、不用 AppArmor 與 PSI），但還沒有真的部署過，下面寫的輸出是預期值。
 
 跑通之後把實測的輸出與時間補進這份手冊。正式主機還沒到，到了再補它的環境。
 
@@ -73,7 +71,7 @@ make deploy-site ENV=local（第 5 節）                  --SSH-->  k3s → 觀
    cp inventories/local/host_vars/gh-self-runner-local.example.yml inventories/local/host_vars/gh-self-runner-local.yml
    ```
 
-   機器名稱不是 `gh-self-runner-arm64` 時，改 `hosts.yml` 的 `ansible_user`。要覆寫 `group_vars/all/` 的預設值（例如 `lgtm_min_free_gb`）寫在 `host_vars/gh-self-runner-local.yml`，**不要寫在 `hosts.yml` 的 `all.vars`**：`group_vars/all` 的優先序比它高，會被蓋掉。
+   機器名稱不是 `gh-self-runner-arm64` 時，改 `hosts.yml` 的 `ansible_user`。主機要留在 `all.children.local.hosts` 底下：`local` 共用的設定（主機架構 arm64）在會進版控的 `inventories/local/group_vars/local.yml`，只對 `local` 這個 group 的主機生效，主機不在 group 裡時 preflight 會停。只屬於這台主機、不想進版控的覆寫寫在 `host_vars/gh-self-runner-local.yml`。**不要寫在 `hosts.yml` 的 `all.vars`，也不要寫在 `inventories/local/group_vars/all.yml`**：兩者的優先序都比 repo 根目錄的 `group_vars/all/` 低，會被預設值蓋掉。
 5. 確認 Ansible 連得進去：
 
    ```bash
@@ -101,7 +99,7 @@ cat bundle/ci-runner-image bundle/ci-tools-image
 
 印出 `gh-self-runner-runner:<runner 版本>-<12 碼>` 與 `gh-self-runner-tools:<12 碼>`。
 
-- `make deploy-bundle` **不帶 `ENV=`**：它只在 Mac 本機跑，不讀 inventory。所以寫在 `host_vars` 的覆寫（例如 `target_arch`）不會影響打包。
+- `make deploy-bundle` **不帶 `ENV=`，也不用指定架構**：它只在 Mac 本機跑，不讀 inventory，所以 k3s 與 helm 的 amd64、arm64 兩份都打包（`bundle/k3s/<架構>/`、`bundle/helm/<版本>/linux-<架構>/`），部署時依 inventory 的 `host_arch` 取用。runner、工具與觀測元件的映像一律是 amd64（`image_arch`）。
 - 不能用 `--check` 跑打包：`--check` 會跳過所有指令，等於沒打包。
 - 第一次打包要下載 k3s、chart 與映像，需要多久還沒量過；已經下載過的不重抓。
 - Docker Desktop 要開著（`docker buildx` 要用）。
@@ -136,7 +134,7 @@ sudo 要密碼時加 `ANSIBLE_ARGS=-K`。結尾 `failed=0`。dry-run 不讀加�
 
 | 主機的狀態 | dry-run 驗得到什麼 |
 | --- | --- |
-| 還沒裝 k3s | preflight（環境、`target_arch`、`lgtm_min_free_gb`、資料磁碟）與 k3s 的檔案比對。需要叢集的部分都跳過，每一項印一行 `[WARNING] --check：…`：manifest 跟叢集的差異、containerd 裡的映像、helm release 的降版檢查、Grafana 的 admin 密碼在不在 |
+| 還沒裝 k3s | preflight（環境、主機在不在環境的 group、`host_arch` 跟主機實際的架構、`lgtm_min_free_gb`、資料磁碟）與 k3s 的檔案比對。需要叢集的部分都跳過，每一項印一行 `[WARNING] --check：…`：manifest 跟叢集的差異、containerd 裡的映像、helm release 的降版檢查、Grafana 的 admin 密碼在不在 |
 | 已經部署過 | 每份 manifest 會跟叢集比對；設定沒變時 `changed=0` |
 | 任何狀態 | helm 的 install／upgrade 是 command，`--check` 一律跳過，不算 changed。改了 Loki、Grafana、Alloy 的 values 時，dry-run 看不出 release 要升級，正式跑才會升 |
 
@@ -152,7 +150,7 @@ make deploy-site ENV=local
 
 - `inventories/local/ci-runner.vault` 存在時，make 會加 `--ask-vault-pass`，playbook 一開始就問 `Vault password:`，不會等到 k3s 與觀測元件裝完才問。
 - 沒有加密檔時，到共用池那一段才讀 `CI_LISTENER_PAT`、`CI_PROBE_PAT` 或提示輸入。沒有 listener 的 PAT 就停在那裡，前面裝好的 k3s 與觀測元件不受影響，補上 PAT 後重跑 `make deploy-runner ENV=local` 即可。
-- 順序是 preflight → `deploy_k3s.yml` → `deploy_observability.yml` → `deploy_runner.yml`。preflight 只做檢查：inventory 不在 `github_runner_environments`、`target_arch` 不是 `amd64` 或 `arm64`、`lgtm_min_free_gb` 不是數字、資料磁碟剩不到 `lgtm_min_free_gb` 時，在動主機之前就停。
+- 順序是 preflight → `deploy_k3s.yml` → `deploy_observability.yml` → `deploy_runner.yml`。preflight 只做檢查：inventory 不在 `github_runner_environments`、主機不在環境的 group、`host_arch` 跟主機實際的架構不符、`lgtm_min_free_gb` 不是數字、資料磁碟剩不到 `lgtm_min_free_gb` 時，在動主機之前就停。單獨跑 `make deploy-k3s` 沒有 preflight，不會核對架構，第一次部署一律用 `make deploy-site`。
 
 結尾 `failed=0`。接著馬上再跑一次：
 
@@ -310,7 +308,7 @@ orb delete gh-self-runner-arm64
 | `ENV=` | `local` | 新的環境名稱（`inventories/<環境>/` 的目錄名稱） |
 | inventory | `inventories/local/hosts.yml`，`ansible_host: orb` | 新目錄，從 `local` 的範例複製，`ansible_host` 換成主機名稱或 IP |
 | 允許部署的環境 | `group_vars/all/github_runner.yml` 的 `github_runner_environments` 有 `local` | 把新環境加進去，不然 preflight 與 `deploy_runner.yml` 都會停 |
-| 主機架構 | arm64（Rosetta 跑 amd64 映像） | 預期 amd64 |
+| 主機架構 | `inventories/local/group_vars/local.yml` 的 `host_arch: arm64`（Rosetta 跑 amd64 映像） | 預期 amd64，就是預設值；不是的話在新環境的 `group_vars/<環境>.yml` 覆寫 |
 | 資源與 quota | 機器小，計畫在 `host_vars` 覆寫成 2 個 runner 並重算 quota（還沒做） | 依主機的 CPU 與記憶體重算 `github_runner_max_runners` 與 `github_runner_quota_*` |
 | PAT 加密檔 | `inventories/local/ci-runner.vault` | `make ci-pat-store FOR=both ENV=<環境>` 另存一份 |
 | 部署前同意 | 不用 | 規則等主機到了再定 |
@@ -326,7 +324,9 @@ orb delete gh-self-runner-arm64
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
 | 停在 `Check that this inventory is an environment GH-Self-Runner deploys to` | `ENV` 指的目錄名稱不在 `github_runner_environments` | 確認 `ENV=` 打對。新環境要先加進清單，開 PR 合併 |
-| 停在 `Check the values every host must set` | `target_arch` 不是 `amd64` 或 `arm64`，或 `lgtm_min_free_gb` 不是數字 | 看 `host_vars` 與 `-e` 傳的值 |
+| 停在 `Check that the host is in the group named after its environment` | `hosts.yml` 的主機直接放在 `all.hosts`，或放在別的 group。這時 `group_vars/<環境>.yml` 不會載入 | 照 `hosts.example.yml` 把主機移到 `all.children.<環境>.hosts` 底下 |
+| 停在 `Check the values every host must set` | `host_arch` 不是 `bundle_host_archs` 裡的值、`image_arch` 不是 `amd64` 或 `arm64`，或 `lgtm_min_free_gb` 不是數字 | 看 `group_vars/<環境>.yml`、`host_vars` 與 `-e` 傳的值 |
+| 停在 `Check that the host has the CPU architecture host_arch says` | 主機實際的架構跟 `host_arch` 不符：`group_vars/<環境>.yml` 寫錯，或連到了別台主機 | 在主機上 `uname -m`（`aarch64` 是 arm64、`x86_64` 是 amd64），跟訊息裡的 `host_arch` 比 |
 | 停在 `Stop when there is not enough free disk space for the observability stack` | local-path 目錄 `/var/lib/rancher/k3s/storage` 所在的檔案系統剩不到 `lgtm_min_free_gb`（預設 25 GB）。這時什麼都還沒改 | 在主機上 `df -h /var/lib/rancher/k3s`。清出空間，或確認空間夠之後在 `host_vars` 調低 `lgtm_min_free_gb` |
 
 ### 打包與匯入映像
@@ -342,7 +342,7 @@ orb delete gh-self-runner-arm64
 
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
-| `deploy-k3s` 裝完 k3s 卻起不來，或系統 Pod 停在 `CreateContainerError`，訊息有 `seccomp is not supported` | 裝到的是 amd64 的 k3s，在 arm64 的機器上被 Rosetta 轉譯執行。`target_arch` 目前同時決定 k3s 與映像的架構，預設 `amd64` | 在主機上 `file /usr/local/bin/k3s`。這是已知的限制：主機架構與映像架構拆成兩個變數之前，`local` 的 arm64 機器裝不起來 |
+| `deploy-k3s` 裝完 k3s 卻起不來，或系統 Pod 停在 `CreateContainerError`，訊息有 `seccomp is not supported` | 裝到的是 amd64 的 k3s，在 arm64 的機器上被 Rosetta 轉譯執行。通常是單獨跑了 `make deploy-k3s`（沒有 preflight），而主機不在 `local` 這個 group，`host_arch` 停在預設的 `amd64` | 在主機上 `file /usr/local/bin/k3s`，是 x86-64 就是這個原因。照 `hosts.example.yml` 把主機放進 `local` 的 group，再跑 `make deploy-site ENV=local`，preflight 會先核對架構 |
 | 停在 `Check the installed k3s version before changing anything` | 主機上的 k3s 比 `k3s_version` 新：k3s 只升不降 | 確認 `versions.yml` 的版本。真的要降版就先照〈移除〉拿掉 k3s |
 | `deploy-observability` 停在「k3s 還沒 Ready，或 … 不在」 | `deploy-k3s` 還沒跑過或沒跑完 | 先 `make deploy-k3s ENV=local`，或用 `make deploy-site ENV=local` 照順序跑 |
 | 第二次 `deploy-site` 的 `changed` 除了兩個 PAT 的 Secret 之外不是 0 | 某個 task 每次都改東西，或主機上有人手動改過 | 看哪些 task 是 `changed`。`kube` 套用的 manifest 會先 `kubectl diff`，有差才 apply；有 changed 代表叢集裡的物件真的跟 render 出來的不同 |

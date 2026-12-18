@@ -1,0 +1,12 @@
+# local 環境（Mac 上 OrbStack 的 arm64 機器）共用的設定，會進版控，不放主機位址與使用者名稱這類實際值。
+#
+# 為什麼放在這裡：Ansible 的變數優先序裡，inventory 的 group_vars/<group>（這個檔案）高於 playbook 旁的
+# group_vars/all/（預設值）；inventory 的 group_vars/all.yml 反而比預設值低，寫在那裡會被蓋掉。
+# tests/test_inventories.py 用真的 ansible-core 確認這裡的值真的蓋過預設。
+# 只對 hosts.yml 裡放在 local 這個 group 的主機生效，site.yml 的 preflight 會檢查。
+#
+# 每台主機自己的值（例如之後真的要依主機調的東西）寫在 host_vars/<主機>.yml（不進版控）。
+
+# 主機是 arm64：k3s、k3s 自帶的映像與 helm 用 arm64。runner、工具與觀測元件的映像維持 amd64（image_arch），
+# 靠 Rosetta 執行
+host_arch: arm64
