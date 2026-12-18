@@ -32,7 +32,11 @@ spec 同時寫已上線的行為與已定案、還沒做的行為。還沒做的
 由 `scripts/docs-governance-spec.sh` 產生，不要手改。
 
 <!-- BEGIN_SPEC_DASHBOARD -->
-目前還沒有任何領域規格。
+| 領域檔案 | 標題 | 施工中的 PRD |
+|---|---|---|
+| [`ci-runner.md`](./ci-runner.md) | CI 的 self-hosted runner 共用池 | 無 |
+| [`k3s-host.md`](./k3s-host.md) | 主機與 k3s | 無 |
+| [`observability.md`](./observability.md) | 觀測元件 | 無 |
 <!-- END_SPEC_DASHBOARD -->
 
 ## 自動化治理
