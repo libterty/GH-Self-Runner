@@ -332,13 +332,17 @@ def _make_dry_run(target: str, inventories: str) -> str:
     return result.stdout
 
 
-def test_make_deploy_runner_asks_for_the_vault_password_only_when_the_file_exists(tmp_path) -> None:
+# site.yml 最後一支是 deploy_runner.yml，所以 deploy-site 跟 deploy-runner 問 vault 密碼的條件一樣
+@pytest.mark.parametrize("target", ["deploy-runner", "deploy-site"])
+def test_make_deploy_asks_for_the_vault_password_only_when_the_file_exists(
+    tmp_path, target: str
+) -> None:
     (tmp_path / "local").mkdir()
-    assert "--ask-vault-pass" not in _make_dry_run("deploy-runner", str(tmp_path))
+    assert "--ask-vault-pass" not in _make_dry_run(target, str(tmp_path))
     (tmp_path / "local" / "ci-runner.vault").write_bytes(VAULT_HEADER)
-    assert "--ask-vault-pass" in _make_dry_run("deploy-runner", str(tmp_path))
+    assert "--ask-vault-pass" in _make_dry_run(target, str(tmp_path))
     # --check 不讀加密檔，也就不問 vault 密碼
-    assert "--ask-vault-pass" not in _make_dry_run("deploy-runner-check", str(tmp_path))
+    assert "--ask-vault-pass" not in _make_dry_run(f"{target}-check", str(tmp_path))
 
 
 def test_make_remove_runner_removes_without_asking_for_the_vault_password(tmp_path) -> None:

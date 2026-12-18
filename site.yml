@@ -1,0 +1,37 @@
+# 部署的總入口：先 preflight（動主機之前確認 inventory 是允許的環境、必填值、資料磁碟的剩餘空間），
+# 再依序 import deploy_k3s.yml、deploy_observability.yml、deploy_runner.yml。順序就是安裝順序，
+# 沒有 claim 與主機鎖：k3s 與 helm 先，Loki、Grafana、Alloy 其次，共用池最後（它的告警與 dashboard
+# 要有 Grafana 才裝得進去）。跑之前要先在 Mac 上跑 bundle.yml（make deploy-bundle）。
+# 每支 deploy_*.yml 也能單獨跑，各自的 pre_tasks 會唯讀確認前一支已經跑過。
+#
+# PAT：deploy_runner.yml 讀 inventories/<環境>/ci-runner.vault。make deploy-site 跟 make deploy-runner 一樣，
+# 這個檔案存在時加 --ask-vault-pass，vault 密碼在 playbook 一開始就問，不會等到 k3s 與觀測元件裝完才問。
+# 沒有加密檔時，deploy_runner.yml 退回環境變數 CI_LISTENER_PAT、CI_PROBE_PAT，再沒有就在那一段提示輸入。
+# 第二次跑同一支 playbook，除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外不應該有 changed。
+- name: Preflight - check the inventory before touching any host
+  hosts: all
+  gather_facts: false
+  # preflight 只有 assert 與唯讀的檢查，不准做任何變更；量資料磁碟要 root
+  pre_tasks:
+    # 環境與必填值：用錯 inventory 就在這裡停，不會先把 k3s 裝到錯的主機才在 deploy_runner.yml 停下
+    - name: Check the environment and the values every host must set
+      ansible.builtin.include_role:
+        name: preflight
+
+    # local-path 目錄所在檔案系統的剩餘空間，跟 deploy_observability.yml 用同一份檢查與同一個門檻
+    # （lgtm_min_free_gb）。用 root 量：local-path 目錄在 /var/lib/rancher/k3s 底下，那層是 root 的 0700
+    - name: Check the free space of the data disk
+      ansible.builtin.include_role:
+        name: observability_fs
+        tasks_from: disk.yml
+        apply:
+          become: true
+
+- name: Install k3s and helm
+  ansible.builtin.import_playbook: deploy_k3s.yml
+
+- name: Install Loki, Grafana and Alloy
+  ansible.builtin.import_playbook: deploy_observability.yml
+
+- name: Deploy the shared runner pool
+  ansible.builtin.import_playbook: deploy_runner.yml

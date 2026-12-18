@@ -1,0 +1,139 @@
+name: Release
+
+# 只用 main 一條分支：要發版時手動執行，在 main 的 HEAD 建 tag 與 GitHub Release。步驟見 docs/runbook/runbook-release.md。
+# 一律跑在 GitHub-hosted 的 ubuntu-latest：它有 contents: write，不能跑在共用池（tests/test_ci_workflow.py 擋）。
+#
+# 版號由人決定：這支不讀 commit 推算版號、不維護 CHANGELOG、不改 pyproject.toml 的 version。
+# release notes 由 GitHub 從上一個 release 到這次的 commit 自動產生。
+#
+# 這個 tag 不會觸發任何 workflow：用 GITHUB_TOKEN 建立的 release 與 tag 不會再觸發
+# 其他 workflow（GitHub 刻意防止遞迴）。要「打 tag 就部署」得改用 PAT 或 GitHub App token。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版號，含 v 前綴（例：v1.2.3、v1.3.0-rc.1）"
+        required: true
+        type: string
+      dry_run:
+        description: "只檢查與試算，不建立 tag 與 Release"
+        required: false
+        type: boolean
+        default: false
+      expected_sha:
+        description: "試算時 summary 顯示的 commit SHA。填了的話，main 的 HEAD 不是它就不建立（防止試算之後有人合併進 main）"
+        required: false
+        type: string
+        default: ""
+
+# 兩個人同時發不同版號時，兩個 tag 都會指向當下的 main，事後分不出哪個才是那一版。
+# 序列化、不取消（已經建好的 tag 取消不掉）。
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # 一律 checkout main，不管觸發時選了哪個 ref。fetch-depth: 0 才拿得到既有 tag 與完整歷史。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: 檢查版號
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
+            echo "::error::版號格式不對：'$VERSION'。要 v<major>.<minor>.<patch>，可加 -<prerelease>。"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "::error::tag $VERSION 已經存在（指向 $(git rev-parse --short "refs/tags/$VERSION")）。這支不覆蓋既有 tag。"
+            exit 1
+          fi
+
+      # 先解析成具體 SHA。用分支名當 target 的話，這一步到建立 release 之間有人 push 進 main，
+      # tag 會指到沒人預期的 commit，而且不會有任何錯誤。
+      - name: 解析 main 的 HEAD
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          if [ -n "$EXPECTED" ] && [ "$head_sha" != "$(git rev-parse "$EXPECTED^{commit}" 2>/dev/null || echo "$EXPECTED")" ]; then
+            echo "::error::main 的 HEAD 是 $head_sha，不是試算時的 $EXPECTED。試算之後有人合併進 main，重新試算確認範圍。"
+            exit 1
+          fi
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "short=$(git rev-parse --short HEAD)"
+            echo "prev_tag=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 寫進 job summary
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ steps.target.outputs.sha }}
+          SHORT: ${{ steps.target.outputs.short }}
+          PREV: ${{ steps.target.outputs.prev_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Release $VERSION"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| tag | \`$VERSION\` |"
+            echo "| 指向 | \`$SHORT\`（main） |"
+            echo "| commit | $(git log -1 --format=%s "$SHA") |"
+            echo "| 上一個 release | ${PREV:-沒有，這是第一個} |"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "| 模式 | 試算，不會建立任何東西 |"
+            else
+              echo "| 模式 | 建立 tag 與 Release |"
+            fi
+            if [ -n "$PREV" ]; then
+              echo
+              echo "納入的 commit（不含 merge commit，最多列 50 筆）："
+              echo
+              echo '```'
+              # 先寫進檔案再取前 50 行：直接 `git log | head` 在 pipefail 下，log 太長時 head 提早關閉會讓 git log 失敗。
+              if git log --oneline --no-decorate --no-merges "$PREV..$SHA" > "$RUNNER_TEMP/commits.txt" 2>/dev/null; then
+                head -50 "$RUNNER_TEMP/commits.txt"
+              else
+                echo "（算不出範圍：$PREV 不在 main 的歷史裡）"
+              fi
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 建立 tag 與 Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # 帶 - 的版號當 prerelease，不會蓋掉正式版的 Latest。
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$VERSION" \
+            --target "$SHA" \
+            --title "$VERSION" \
+            --generate-notes \
+            "${prerelease[@]}"
+          gh release view "$VERSION" --json url --jq .url

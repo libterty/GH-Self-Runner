@@ -1,5 +1,5 @@
 # 開發與檢查的入口。需要：uv、git、bash、shellcheck、Go、Node.js（rulesync 用 npx）；ansible-check 用 uvx 跑 ansible-core 與 ansible-lint。
-# CI 不跑 pytest 與 ruff format 檢查，commit 前要在本機跑 make check。
+# CI（.github/workflows/ci.yml）跑的就是 make check 的全部項目；commit 前一樣要在本機跑 make check。
 SHELL := bash
 # pipefail：recipe 裡 `指令 | 過濾` 的結束碼要是前面那個指令的，不然失敗會被吞掉。
 .SHELLFLAGS := -eu -o pipefail -c
@@ -27,7 +27,7 @@ PYYAML_VERSION := 6.0.4
 SECRETS_TOOL ?= uv run --no-project --python '$(SECRETS_PYTHON)' --with ansible-core==$(ANSIBLE_CORE_VERSION) --with pyyaml==$(PYYAML_VERSION) python scripts/secrets_vault.py
 # ci-pat-store 存哪一把：listener、probe 或 both。
 FOR ?=
-# deploy-runner：這個環境有 PAT 的加密檔時才問 vault 密碼（沒有加密檔就退回環境變數與提示輸入）。
+# deploy-runner 與 deploy-site：這個環境有 PAT 的加密檔時才問 vault 密碼（沒有加密檔就退回環境變數與提示輸入）。
 # remove-runner 不用它：移除不讀加密檔
 CI_PAT_VAULT = $(INVENTORIES_DIR)/$(ENV)/ci-runner.vault
 CI_PAT_VAULT_ARGS = $(if $(wildcard $(CI_PAT_VAULT)),--ask-vault-pass)
@@ -37,7 +37,7 @@ PLAYBOOKS := $(wildcard site.yml deploy_*.yml bundle.yml)
 .PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
 	rulesync rulesync-check docs docs-check ansible-check deploy-inventory \
 	deploy-bundle deploy-k3s deploy-k3s-check deploy-observability deploy-observability-check \
-	deploy-runner deploy-runner-check remove-runner ci-pat-store check
+	deploy-runner deploy-runner-check remove-runner deploy-site deploy-site-check ci-pat-store check
 
 help:
 	@echo "設定"
@@ -62,6 +62,8 @@ help:
 	@echo ""
 	@echo "部署（在 Mac 上跑，經 SSH 連主機；一律要 ENV=<環境>，不給就列出可用的環境；ANSIBLE_ARGS=-K 傳額外參數）"
 	@echo "  make deploy-bundle                   bundle.yml：在 Mac 打包 airgap 要用的東西（不需要 ENV；要 skopeo、docker buildx、helm）"
+	@echo "  make deploy-site ENV=local           site.yml：preflight 之後依序跑 k3s、觀測元件、共用池（PAT 的讀法同 deploy-runner）"
+	@echo "  make deploy-site-check ENV=local     site.yml --check --diff（不問 PAT、不建 Secret）"
 	@echo "  make deploy-k3s ENV=local            deploy_k3s.yml：裝 k3s 與 helm"
 	@echo "  make deploy-k3s-check ENV=local      deploy_k3s.yml --check --diff"
 	@echo "  make deploy-observability ENV=local          deploy_observability.yml：裝 Loki、Grafana、Alloy"
@@ -179,6 +181,14 @@ deploy-observability: deploy-inventory
 
 deploy-observability-check: deploy-inventory
 	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_observability.yml --check --diff $(ANSIBLE_ARGS)
+
+# 全部：site.yml 依序 import 三支 deploy playbook，最後一支是 deploy_runner.yml，所以 vault 的參數跟 deploy-runner 一樣。
+# --ask-vault-pass 在 playbook 一開始就問密碼，不會等到裝完 k3s 與觀測元件才問。
+deploy-site: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) site.yml $(CI_PAT_VAULT_ARGS) $(ANSIBLE_ARGS)
+
+deploy-site-check: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) site.yml --check --diff $(ANSIBLE_ARGS)
 
 # 共用池：PAT 由 deploy_runner.yml 在 Mac 上從 inventories/<環境>/ci-runner.vault 讀（有這個檔就加 --ask-vault-pass），
 # 沒有加密檔時從環境變數 CI_LISTENER_PAT、CI_PROBE_PAT 讀或提示輸入（playbook 自己讀，不進指令列）。

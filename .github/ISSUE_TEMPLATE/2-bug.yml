@@ -1,0 +1,92 @@
+name: Bug
+description: 回報跟規格或預期不一樣的行為
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: 系統現況以 `docs/spec/` 為準：跟 spec 不一樣就是 bug；spec 沒寫到的行為改成功能需求。
+  - type: textarea
+    id: what
+    attributes:
+      label: 發生了什麼
+      description: 實際看到的行為。log 與錯誤訊息貼在下面那一欄。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 預期的行為
+      description: spec 有寫的話附上段落名稱。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟
+      description: 編號列出。重現不出來就寫發生的頻率與當時在做什麼。
+      placeholder: "1. \n2. \n3. "
+    validations:
+      required: true
+  - type: dropdown
+    id: regression
+    attributes:
+      label: 以前正常嗎
+      options:
+        - 以前正常，最近才壞
+        - 一直都這樣
+        - 不知道
+    validations:
+      required: true
+  - type: dropdown
+    id: env
+    attributes:
+      label: 哪個環境
+      options:
+        - local
+        - 正式主機
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: playbook
+    attributes:
+      label: 跑了哪個 playbook 或 role
+      placeholder: site.yml、deploy_runner.yml、roles/github_runner
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: GH-Self-Runner 的 commit，以及 `ansible --version` 與 `k3s --version` 的第一行。
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: 執行的指令
+      description: 完整的指令與參數，例如 `make deploy-site ENV=local ANSIBLE_ARGS=-v`。
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 錯誤訊息與 log
+      description: 貼之前先遮掉 key、token、PAT、密碼、主機位址與個人資料（email）。
+      render: shell
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影響與暫時的解法
+      description: 誰受影響、多嚴重、有沒有繞過去的方法。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 確認
+      options:
+        - label: 已搜尋過，沒有重複的 issue
+          required: true
+        - label: 已遮掉 key、token、PAT、密碼、主機位址與個人資料
+          required: true

@@ -1,0 +1,219 @@
+name: CI
+
+# 這個 repo 自己的檢查，內容就是本機的 make check。PR 只跑碰到的部分（hygiene 與 test 每次都跑）；
+# push 到 main（也就是合併之後）不看 path filter，全部重跑。
+# pull_request 不限 base：stacked PR 中間那幾支的 base 是別的功能分支，也要有 CI。
+# draft PR 什麼都不跑：每個 job 都帶 draft 判斷（含 always() 的 ci-ok），不佔 runner；
+# 標成 ready for review 時由 ready_for_review 觸發一次完整的 run，不用再 push。
+# 觸發條件讀不到 draft，所以 draft 仍會在 Actions 頁面留一筆全部 skipped 的 run。
+#
+# 所有 job 一律跑在 GitHub-hosted 的 ubuntu-latest，runs-on 只准寫這個字面值（tests/test_ci_workflow.py 擋）：
+# 這個 repo 會公開，fork 來的 PR 也會觸發這支 workflow，絕不能讓它碰到共用池。共用池壞掉時，
+# 這個 repo 的 CI 也還能跑，才修得了共用池。給被服務的 repo 用的 workflow 範本在 examples/consumer-workflows/。
+# 不准用 pull_request_target、workflow_run：它們拿得到 write 權限與 secret，fork 的程式碼不能在那裡跑。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  changes:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs: ${{ steps.filter.outputs.docs }}
+      ansible: ${{ steps.filter.outputs.ansible }}
+      agent-config: ${{ steps.filter.outputs.agent-config }}
+      shell: ${{ steps.filter.outputs.shell }}
+      go: ${{ steps.filter.outputs.go }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        # 只有 PR 用得到輸出（其他事件的 job 一律跑）
+        if: github.event_name == 'pull_request'
+        with:
+          # 每組都含 ci.yml 與 Makefile：只改檢查方式本身的 PR 也要跑一次被改的檢查，
+          # 否則那幾個 job 會全部 skip，而 CI 顯示通過。
+          filters: |
+            ansible:
+              - 'ansible.cfg'
+              - '.ansible-lint'
+              # ansible-lint 會 lint 整個 repo 的 YAML，含 .github/ 底下的 issue 範本、workflow
+              # 與 examples/ 的範本；不列進來的話，只改這些檔的 PR 會跳過 ansible，merge 進 main 才失敗
+              - '.github/**/*.yml'
+              - 'examples/**/*.yml'
+              - '*.yml'
+              - 'roles/**'
+              - 'group_vars/**'
+              - 'inventories/**'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+            docs:
+              - 'docs/**'
+              - 'scripts/docs-governance-*.sh'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+            agent-config:
+              - '.rulesync/**'
+              - 'rulesync.jsonc'
+              - 'CLAUDE.md'
+              - '.claude/**'
+              - '.cursor/**'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+            shell:
+              - 'scripts/**'
+              - '.githooks/**'
+              - 'images/**'
+              - '.github/workflows/ci.yml'
+            go:
+              - 'ci-scheduler/**'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+
+  # make check 的 format-check 與 test。每次都跑，不看 path filter：測試會讀 workflow、Makefile、role、
+  # 文件與 ci-scheduler 的 golden 檔，幾乎任何改動都可能讓它變紅。
+  # 需要 uv（含 uvx，跑 ansible-core 的 --check 測試與 ci-pat-store 的工具）、helm（render 觀測元件的 chart）、
+  # docker（alloy validate）與 shellcheck。ubuntu-latest 內建 helm、docker 與 shellcheck；
+  # Actions 會設 CI=true，少了 helm 或 docker 時測試直接失敗，不會靜靜跳過。
+  test:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - name: 印出測試用到的工具版本
+        run: |
+          set -euo pipefail
+          helm version --short
+          docker version --format '{{.Server.Version}}'
+          shellcheck --version | sed -n 2p
+      - run: make format-check
+      - run: make test
+
+  # ansible-check 用 uvx 跑固定版本的 ansible-core 與 ansible-lint；只看語法與 lint，不連任何主機。
+  ansible:
+    needs: changes
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.ansible == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - run: make ansible-check
+
+  docs:
+    needs: changes
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 檔名鎖要比對整段歷史
+      - name: make docs-check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then
+            base="origin/$BASE_REF"
+          elif [ -n "$BEFORE" ] && ! printf '%s' "$BEFORE" | grep -qE '^0+$'; then
+            base="$BEFORE"
+          fi
+          make docs-check DOCS_BASE="$base"
+
+  agent-config:
+    needs: changes
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.agent-config == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: make rulesync-check
+
+  shell:
+    needs: changes
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.shell == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make shellcheck
+
+  # go-check 跑 ci-scheduler/ 的 gofmt、go vet、go test -race；Go 版本取自 go.mod。
+  go:
+    needs: changes
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.go == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ci-scheduler/go.mod
+      - run: make go-check
+
+  hygiene:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make hygiene-check
+
+  # branch protection 只要求這一個 check。判定用允許清單（scripts/ci_ok.py）：changes 必須成功；
+  # 每個 job 是 success，或 PR 的路徑沒變而 skipped，否則失敗。
+  # GitHub 把 skipped 的 required check 當成通過，所以 ci-ok 本身絕不能被跳過（always()）。
+  # 唯一的例外是 draft PR：draft 不能 merge，標成 ready 時 ready_for_review 會重跑一次，ci-ok 照常判定。
+  # 新增 job 時記得加進 needs（tests/test_ci_workflow.py 會擋）。
+  ci-ok:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: [changes, test, ansible, docs, agent-config, shell, go, hygiene]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 彙總
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 scripts/ci_ok.py

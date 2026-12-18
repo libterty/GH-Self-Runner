@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -90 1600 880" width="1600" height="880" font-family='"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Helvetica Neue", Arial, sans-serif'>
+<rect x="-10" y="-90" width="1600" height="880" fill="#ffffff"/>
+<text x="20.0" y="-34.6" font-size="26" fill="#1e1e1e" text-anchor="start">架構：在 Mac 打包與部署，共用池跑在主機上的 k3s，連線都往外連 GitHub</text>
+<rect x="20.0" y="0.0" width="360.0" height="500.0" rx="0.0" fill="#f8f9fa" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="36.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">管理者的 Mac</text>
+<rect x="40.0" y="60.0" width="320.0" height="80.0" rx="20.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="200.0" y="95.6" font-size="16" fill="#1e1e1e" text-anchor="middle">make deploy-bundle</text><text x="200.0" y="115.6" font-size="16" fill="#1e1e1e" text-anchor="middle">打包 k3s、helm、chart 與映像</text>
+<rect x="40.0" y="220.0" width="320.0" height="80.0" rx="20.0" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="200.0" y="255.6" font-size="16" fill="#1e1e1e" text-anchor="middle">make deploy-site ENV=local</text><text x="200.0" y="275.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Ansible 經 SSH</text>
+<rect x="40.0" y="380.0" width="320.0" height="80.0" rx="20.0" fill="#f1f3f5" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="200.0" y="415.6" font-size="16" fill="#1e1e1e" text-anchor="middle">inventories/&lt;環境&gt;/ci-runner.vault</text><text x="200.0" y="435.6" font-size="16" fill="#1e1e1e" text-anchor="middle">兩把 PAT（不進 repo）</text>
+<rect x="490.0" y="0.0" width="700.0" height="760.0" rx="0.0" fill="#f8f9fa" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="506.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">主機上的 k3s（環境 local：Mac 上 OrbStack 的機器）</text>
+<rect x="510.0" y="50.0" width="660.0" height="450.0" rx="0.0" fill="#ebfbee" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="526.0" y="77.5" font-size="18" fill="#495057" text-anchor="start">namespace ci-runners</text>
+<rect x="540.0" y="100.0" width="360.0" height="80.0" rx="20.0" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="720.0" y="135.6" font-size="16" fill="#1e1e1e" text-anchor="middle">listener</text><text x="720.0" y="155.6" font-size="16" fill="#1e1e1e" text-anchor="middle">分名額、建立與刪除 runner Pod</text>
+<rect x="552.0" y="228.0" width="360.0" height="80.0" rx="20.0" fill="#fff3bf" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="540.0" y="240.0" width="360.0" height="80.0" rx="20.0" fill="#fff3bf" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="720.0" y="275.6" font-size="16" fill="#1e1e1e" text-anchor="middle">runner Pod</text><text x="720.0" y="295.6" font-size="16" fill="#1e1e1e" text-anchor="middle">一個 job 一個 Pod</text>
+<rect x="540.0" y="380.0" width="360.0" height="80.0" rx="20.0" fill="#f1f3f5" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="720.0" y="415.6" font-size="16" fill="#1e1e1e" text-anchor="middle">探測</text><text x="720.0" y="435.6" font-size="16" fill="#1e1e1e" text-anchor="middle">CronJob，每 5 分鐘</text>
+<rect x="510.0" y="540.0" width="660.0" height="200.0" rx="0.0" fill="#fff9db" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="964.3" y="725.0" font-size="18" fill="#495057" text-anchor="start">namespace monitoring</text>
+<rect x="540.0" y="580.0" width="160.0" height="80.0" rx="20.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="620.0" y="625.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Alloy</text>
+<rect x="770.0" y="580.0" width="130.0" height="80.0" rx="20.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="835.0" y="625.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Loki</text>
+<rect x="970.0" y="570.0" width="180.0" height="100.0" rx="25.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1060.0" y="605.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Grafana</text><text x="1060.0" y="625.6" font-size="16" fill="#1e1e1e" text-anchor="middle">CI 的 dashboard</text><text x="1060.0" y="645.6" font-size="16" fill="#1e1e1e" text-anchor="middle">與告警</text>
+<rect x="1290.0" y="80.0" width="270.0" height="400.0" rx="32.0" fill="#e7f5ff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1425.0" y="255.6" font-size="16" fill="#1e1e1e" text-anchor="middle">GitHub</text><text x="1425.0" y="275.6" font-size="16" fill="#1e1e1e" text-anchor="middle">被服務的 private repo</text><text x="1425.0" y="295.6" font-size="16" fill="#1e1e1e" text-anchor="middle">scale set</text><text x="1425.0" y="315.6" font-size="16" fill="#1e1e1e" text-anchor="middle">&lt;repo&gt;-push、&lt;repo&gt;-pr</text>
+<polyline points="200.0,140.0 200.0,220.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="194.1,207.3 200.0,220.0 205.9,207.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="200.0,380.0 200.0,300.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="205.9,312.7 200.0,300.0 194.1,312.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="360.0,260.0 490.0,260.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="477.3,265.9 490.0,260.0 477.3,254.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="374.0" y="219.7" font-size="14" fill="#495057" text-anchor="start">airgap 匯入</text><text x="374.0" y="237.2" font-size="14" fill="#495057" text-anchor="start">映像、安裝</text>
+<polyline points="720.0,180.0 720.0,228.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="714.1,215.3 720.0,228.0 725.9,215.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="732.0" y="205.7" font-size="14" fill="#495057" text-anchor="start">建立、刪除</text>
+<polyline points="900.0,140.0 1290.0,140.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="1277.3,145.9 1290.0,140.0 1277.3,134.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="960.0" y="129.7" font-size="14" fill="#495057" text-anchor="start">往外連</text>
+<polyline points="912.0,280.0 1290.0,280.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="1277.3,285.9 1290.0,280.0 1277.3,274.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="960.0" y="269.6" font-size="14" fill="#495057" text-anchor="start">往外連：接 job</text>
+<polyline points="900.0,420.0 1290.0,420.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="1277.3,425.9 1290.0,420.0 1277.3,414.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="960.0" y="409.6" font-size="14" fill="#495057" text-anchor="start">往外連：觸發 ci-probe.yml</text>
+<polyline points="620.0,500.0 620.0,580.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="614.1,567.3 620.0,580.0 625.9,567.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="632.0" y="523.6" font-size="14" fill="#495057" text-anchor="start">Pod 的 log</text>
+<polyline points="700.0,620.0 770.0,620.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="757.3,625.9 770.0,620.0 757.3,614.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="970.0,620.0 900.0,620.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="912.7,614.1 900.0,620.0 912.7,625.9" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="915.0" y="605.6" font-size="14" fill="#495057" text-anchor="start">查詢</text>
+</svg>

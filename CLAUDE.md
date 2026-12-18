@@ -60,7 +60,7 @@
 - PR 標題與描述用 `generate-pr-message` skill。一個功能拆成好幾支互相疊著的 PR 時，照 [`docs/runbook/runbook-stacked-prs.md`](./docs/runbook/runbook-stacked-prs.md)。
 - release 說明、changelog 這類「一個變更一句話」的清單用 `change-summary` skill。
 - 長命分支合併 `main` 前後，檢查 git 不會報衝突的撞號（ADR 編號、索引表的列），見 `development-workflow`〈合併前檢查會靜默撞號的東西〉。
-- CI 不跑 pytest 與 ruff format 檢查。commit 前跑 `make check`，那是唯一會跑到這些測試的地方。
+- CI（`.github/workflows/ci.yml`）跑的就是 `make check` 的全部項目，一律在 GitHub-hosted 的 `ubuntu-latest`，不上共用池：這個 repo 會公開，fork 的 PR 不能碰到共用池。commit 前仍要在本機跑 `make check`，不要等 CI 才發現。給被服務的 repo 用的 workflow 範本在 `examples/consumer-workflows/`。
 
 ## 寫文件
 
@@ -98,6 +98,7 @@
 | 共用池的部署、日常檢查、調並行數、升版、換 token、回退、移除、常見故障 | `docs/runbook/runbook-ci-runner.md` |
 | 把一個 repo 加進共用池或拿掉 | `docs/runbook/runbook-ci-runner-add-repo.md` |
 | 共用池的架構圖解 | `docs/guide/guide-ci-runner-architecture.md` |
+| 被服務的 repo 要放的 workflow 範本（探測、隔離的自我檢查） | `examples/consumer-workflows/` |
 | 調查與量測報告、工作計畫 | 本機的 `docs/reports/`、`docs/plans/`，不進版控；要長期留的結論寫進 spec、ADR 或 runbook |
 | 協作慣例（溝通、執行、授權邊界） | `.rulesync/rules/working-agreements.md`（產生 `.claude/rules/working-agreements.md`） |
 | 這份文件的來源 | `.rulesync/rules/overview.md`，改完跑 `make rulesync` |

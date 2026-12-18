@@ -8,3 +8,5 @@
 
 | 文件 | 給誰 |
 |---|---|
+| [`guide-issues-and-labels.md`](./guide-issues-and-labels.md) | 開 issue、整理 issue 的人：用哪個範本、每一欄寫到什麼程度、該掛哪個 label |
+| [`guide-ci-runner-architecture.md`](./guide-ci-runner-architecture.md) | 要改 workflow、加 repo，或 CI 卡住時想知道發生什麼事的工程師：job 跑在哪、名額怎麼分、為什麼會排隊、出事時去哪看 |
