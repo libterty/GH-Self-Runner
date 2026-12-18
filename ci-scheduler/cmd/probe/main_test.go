@@ -220,8 +220,29 @@ func TestReconcileWindowIsAlignedToPeriodBoundaries(t *testing.T) {
 	if in(first) || !in(second) {
 		t.Fatalf("job at 10:00:20: first=%v second=%v, want only second", in(first), in(second))
 	}
-	if !second.Since.Equal(at(10, 5, 40).Add(-lookback)) {
-		t.Fatalf("since %v", second.Since)
+	// Since counts back from the aligned boundary (10:05), not from the start.
+	if !second.Since.Equal(at(10, 5, 0).Add(-lookback)) {
+		t.Fatalf("since %v, want 10:05:00 minus lookback", second.Since)
+	}
+}
+
+// Since is counted back from the aligned boundary, not from the start time:
+// with the shortest allowed lookback (equal to period) a start-based Since
+// lands after From, and a run created just before the start drops out of
+// both cycles (Greptile on #16: start 10:05:40, run created 10:00:20).
+func TestReconcileWindowSinceNeverFallsInsideTheWindow(t *testing.T) {
+	const period = 5 * time.Minute
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	for _, lookback := range []time.Duration{period, 7 * time.Minute, 6 * time.Hour} {
+		for jitter := time.Duration(0); jitter < period; jitter += 10 * time.Second {
+			w := reconcileWindow(base.Add(period+jitter), period, lookback)
+			if w.Since.After(w.From) {
+				t.Fatalf("lookback %v, start +%v: Since %v is after From %v", lookback, jitter, w.Since, w.From)
+			}
+			if !w.Since.Equal(w.To.Add(-lookback)) {
+				t.Fatalf("lookback %v, start +%v: Since %v, want To-lookback %v", lookback, jitter, w.Since, w.To.Add(-lookback))
+			}
+		}
 	}
 }
 

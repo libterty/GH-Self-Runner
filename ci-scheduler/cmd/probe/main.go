@@ -104,11 +104,13 @@ func run(ctx context.Context, getenv func(string) string, stdout, stderr io.Writ
 // start times differ by any jitter below one period cover adjacent windows:
 // no job falls between them and none is in both. The period must equal the
 // CronJob's interval, otherwise the windows are still disjoint but leave gaps
-// or lag. Since stays lookback before start so runs created long before their
-// job began are still listed.
+// or lag. Since is lookback before the aligned boundary, not before start, so
+// it never falls inside the window: loadConfig keeps lookback >= period, and a
+// start-based Since with the shortest lookback would drop runs created between
+// From and start from both cycles.
 func reconcileWindow(start time.Time, period, lookback time.Duration) queuetime.Window {
 	to := start.Truncate(period)
-	return queuetime.Window{Since: start.Add(-lookback), From: to.Add(-period), To: to}
+	return queuetime.Window{Since: to.Add(-lookback), From: to.Add(-period), To: to}
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
