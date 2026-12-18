@@ -224,7 +224,7 @@ def test_without_a_listener_pat_the_run_stops_before_anything_is_changed() -> No
     assert {module_of(t) for t in tasks_in(TASKS / "validate.yml")} == {"ansible.builtin.assert"}
     assert names.index("Ask for the listener PAT") < stop
     assert stop < names.index("Read the runner image that bundle.yml built")
-    assert stop < names.index("Install the AppArmor profile of the runner pods")
+    assert stop < names.index("Apply the namespace on its own first")
 
 
 @pytest.mark.parametrize(

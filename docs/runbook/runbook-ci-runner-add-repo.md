@@ -293,7 +293,7 @@ listener 要在新 repo 建 scale set、查排隊，探測要在新 repo dispatc
 
 | 症狀 | 原因 | 修在哪 |
 | --- | --- | --- |
-| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 預設設定檔不准容器內互送信號 | runner Pod 用 `/etc/apparmor.d/ci-runner`。新 repo 不用另外處理；自我檢查有「kill 得了自己的子程序」這一項 |
+| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 預設設定檔不准容器內互送信號 | 只發生在核心有 AppArmor 的主機：runner Pod 不設 AppArmor，containerd 照樣套它的預設設定檔。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到；新主機要先跑自我檢查的「kill 得了自己的子程序」，不過就回頭處理 Pod 的 AppArmor 設定（見 [`../spec/ci-runner.md`](../spec/ci-runner.md)〈runner Pod 的隔離〉） |
 | shellcheck 印出 `commitBuffer: invalid argument (invalid character)` 後失敗 | Pod 沒有 UTF-8 語系，shellcheck 印中文訊息時當掉 | runner 容器設 `LANG`、`LC_ALL` 為 `C.UTF-8` |
 | shellcheck 在 runner 上回報 ubuntu-latest 沒報的警告（例如 SC2015） | 版本不同 | 映像用官方 release 的 0.11.0。ubuntu-latest 升 shellcheck 時要跟著改 `images/ci-runner/Dockerfile` |
 | 某個 job 在 ubuntu-latest 綠、在 runner 上找不到指令 | ubuntu-latest 預裝了那個工具，runner 映像沒有 | 在 job 加 setup action，或照〈處理 runner 映像沒有的工具〉加進映像 |

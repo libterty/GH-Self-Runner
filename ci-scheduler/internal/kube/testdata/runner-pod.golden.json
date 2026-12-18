@@ -135,10 +135,6 @@
         "fsGroup": 1001,
         "seccompProfile": {
           "type": "RuntimeDefault"
-        },
-        "appArmorProfile": {
-          "type": "Localhost",
-          "localhostProfile": "ci-runner"
         }
       },
       "priorityClassName": "ci-runner-low",

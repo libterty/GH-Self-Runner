@@ -58,6 +58,7 @@ def _legal_pod() -> Doc:
             "serviceAccountName": "ci-runner",
             "automountServiceAccountToken": False,
             "priorityClassName": "ci-runner-low",
+            "securityContext": {"seccompProfile": {"type": "RuntimeDefault"}},
             "containers": [
                 {
                     "name": "runner",
@@ -74,6 +75,7 @@ def _legal_pod() -> Doc:
                     "securityContext": {
                         "allowPrivilegeEscalation": False,
                         "privileged": False,
+                        "seccompProfile": {"type": "RuntimeDefault"},
                     },
                     "resources": {
                         "requests": {"cpu": "500m"},
@@ -213,6 +215,19 @@ def _security(key: str, value: Any) -> Any:
     return change
 
 
+def _pod_seccomp(profile: dict[str, str] | None) -> Any:
+    def change(pod: Doc) -> None:
+        if profile is None:
+            del pod["spec"]["securityContext"]["seccompProfile"]
+        else:
+            pod["spec"]["securityContext"]["seccompProfile"] = profile
+
+    return change
+
+
+LOCALHOST = {"type": "Localhost", "localhostProfile": "profiles/any.json"}
+
+
 def _init_container(**extra: Any) -> Any:
     def change(pod: Doc) -> None:
         pod["spec"]["initContainers"] = [{"name": "i", "image": RUNNER_IMAGE, **extra}]
@@ -330,6 +345,25 @@ DENIED = [
         ),
         "secretKeyRef",
     ),
+    ("Pod 沒有 seccompProfile", _pod_seccomp(None), "Pod 層級的 seccompProfile"),
+    (
+        "Pod 沒有 securityContext",
+        lambda p: p["spec"].pop("securityContext"),
+        "Pod 層級的 seccompProfile",
+    ),
+    (
+        "Pod 的 seccomp 是 Unconfined",
+        _pod_seccomp({"type": "Unconfined"}),
+        "Pod 層級的 seccompProfile",
+    ),
+    ("Pod 的 seccomp 是 Localhost", _pod_seccomp(LOCALHOST), "Pod 層級的 seccompProfile"),
+    ("容器的 seccomp 是 Unconfined", _security("seccompProfile", {"type": "Unconfined"}), "容器"),
+    ("容器的 seccomp 是 Localhost", _security("seccompProfile", LOCALHOST), "容器"),
+    (
+        "initContainer 的 seccomp 是 Unconfined",
+        _init_container(securityContext={"seccompProfile": {"type": "Unconfined"}}),
+        "容器",
+    ),
     ("label 少了 component", _label(None), "component: runner"),
     ("label component 不是 runner", _label("listener"), "component: runner"),
     ("沒有任何 label", lambda p: p["metadata"].pop("labels"), "component: runner"),
@@ -390,6 +424,25 @@ def test_a_pod_without_a_name_cannot_reference_any_jit_secret() -> None:
     assert any("secretKeyRef" in m for m in _failed_messages(_mutated(nameless)))
 
 
+def test_a_container_without_its_own_seccomp_profile_inherits_the_pod_one() -> None:
+    """容器沒寫 seccompProfile 時沿用 Pod 層級的 RuntimeDefault；容器明寫 RuntimeDefault 也放行。"""
+
+    def drop(pod: Doc) -> None:
+        del pod["spec"]["containers"][0]["securityContext"]["seccompProfile"]
+
+    assert _failed_messages(_mutated(drop)) == []
+    assert _failed_messages(_mutated(_init_container(securityContext={}))) == []
+
+
+def test_the_golden_pod_pins_runtime_default_and_has_no_apparmor() -> None:
+    """listener 真的建的 Pod：Pod 與容器都明寫 RuntimeDefault，沒有 AppArmor 的欄位。"""
+    pod = _golden_pod()
+    assert pod["spec"]["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
+    (container,) = pod["spec"]["containers"]
+    assert container["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
+    assert "apparmor" not in json.dumps(pod).lower()
+
+
 def test_a_configmap_env_and_field_refs_are_allowed() -> None:
     def add(pod: Doc) -> None:
         pod["spec"]["containers"][0]["env"] += [
@@ -413,6 +466,9 @@ def test_every_guarded_field_uses_has_before_reading() -> None:
         "object.spec.initContainers",
         "object.spec.hostNetwork",
         "object.spec.runtimeClassName",
+        "object.spec.securityContext",
+        "object.spec.securityContext.seccompProfile",
+        "c.securityContext.seccompProfile",
         "object.metadata.labels",
         "c.env",
         "c.envFrom",

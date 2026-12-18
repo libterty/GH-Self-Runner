@@ -195,7 +195,6 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 | `python3` | Ansible 的模組、`observability_fs` 的磁碟檢查 | 停在第一個要 python 的 task |
 | sudo（Ansible 的 `become`） | 每支 `deploy_*.yml` | 要密碼時加 `ANSIBLE_ARGS=-K` |
 | cgroup v2 | Memory QoS | 不會寫 `memory.high` |
-| AppArmor | 共用池的 runner Pod，見 [`ci-runner.md`](./ci-runner.md)〈runner Pod 的隔離〉 | 載入設定檔那一步失敗 |
 | 連外到 `api.github.com` | `deploy_runner.yml` 的 private 檢查，見 [`ci-runner.md`](./ci-runner.md)〈部署與註冊〉 | 停在檢查那一步 |
 
 Mac 這一側：skopeo、docker 加 buildx、helm（打包）、uv（`make deploy-*` 用 `uvx` 跑釘住的 ansible-core 2.22.1）。`make doctor` 會列出缺什麼。
@@ -210,7 +209,7 @@ Mac 這一側：skopeo、docker 加 buildx、helm（打包）、uv（`make deplo
 | `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf` | root | kubelet 的 Memory QoS drop-in |
 | `/etc/rancher/k3s/k3s.yaml` | root，0600 | k3s 的管理者 kubeconfig，Ansible 與這個 repo 的 helm 用它 |
 
-觀測元件在主機上的路徑見 [`observability.md`](./observability.md)；共用池的 AppArmor 設定檔見 [`ci-runner.md`](./ci-runner.md)〈叢集裡的物件〉。
+觀測元件在主機上的路徑見 [`observability.md`](./observability.md)。共用池在主機上不放任何檔案；舊版留下的 `/etc/apparmor.d/ci-runner` 由移除共用池時清掉，見 [`ci-runner.md`](./ci-runner.md)〈移除共用池〉。
 
 ### label
 

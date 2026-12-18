@@ -9,6 +9,8 @@
    CEL 的寫法：可省略的欄位一律先 has() 再讀；failurePolicy: Fail 會把運算式出錯當成拒絕，
    但 matchConditions 擋在前面，出錯也只會連累 listener。
    不拼接 containers 與 initContainers 兩個 list（型別在真的 apiserver 上不一定對得起來），兩個各自檢查。
+   seccomp 只准 RuntimeDefault：Pod Security restricted 也接受 Localhost，但 Localhost 能指向主機上任何設定檔，
+   runner Pod 不用 AppArmor，seccomp 是唯一的系統呼叫限制，所以鎖死成 containerd 的預設。
    ephemeralContainers 不檢查：只能經 pods/ephemeralcontainers 子資源加，Pod CREATE 帶不進來，
    而 listener 的 Role 沒有那個子資源。 -#}
 {%- macro every_container(predicate) -%}
@@ -48,6 +50,8 @@
   'noImagePullSecrets': '!has(object.spec.imagePullSecrets) || size(object.spec.imagePullSecrets) == 0',
   'notPrivileged': every_container('!(has(c.securityContext) && has(c.securityContext.privileged) && c.securityContext.privileged)'),
   'noPrivilegeEscalation': every_container('!(has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation)'),
+  'podSeccompRuntimeDefault': "has(object.spec.securityContext) && has(object.spec.securityContext.seccompProfile) && object.spec.securityContext.seccompProfile.type == 'RuntimeDefault'",
+  'containerSeccompRuntimeDefault': every_container("!(has(c.securityContext) && has(c.securityContext.seccompProfile)) || c.securityContext.seccompProfile.type == 'RuntimeDefault'"),
   'noEnvFrom': every_container('!has(c.envFrom) || size(c.envFrom) == 0'),
   'secretRefsOwnJit': every_container('!has(c.env) || !c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && e.valueFrom.secretKeyRef.name != variables.jitSecretName)'),
   'runnerLabels': 'has(object.metadata.labels) && ' ~ (runner_label_checks | join(' && ')),
@@ -94,6 +98,8 @@ spec:
 {{ rule('noImagePullSecrets', 'listener 建的 Pod 不能用 imagePullSecrets（runner 映像從 bundle 匯入，不拉 registry）') }}
 {{ rule('notPrivileged', 'listener 建的 Pod 不能是 privileged') }}
 {{ rule('noPrivilegeEscalation', 'listener 建的 Pod 不能 allowPrivilegeEscalation') }}
+{{ rule('podSeccompRuntimeDefault', 'listener 建的 Pod 一定要明寫 Pod 層級的 seccompProfile.type: RuntimeDefault（不能是 Unconfined 或 Localhost）') }}
+{{ rule('containerSeccompRuntimeDefault', 'listener 建的 Pod 的容器若設 seccompProfile，只能是 RuntimeDefault（不能是 Unconfined 或 Localhost）') }}
 {{ rule('noEnvFrom', 'listener 建的 Pod 不能用 envFrom') }}
 {{ rule('secretRefsOwnJit', 'listener 建的 Pod 的 secretKeyRef 只能指向 jit-<Pod 名稱>') }}
 {{ rule('runnerLabels', 'listener 建的 Pod 一定要有 label app.kubernetes.io/name: ci-runner 與 app.kubernetes.io/component: runner（runner 的 NetworkPolicy 靠這兩個 label 選中它）') }}

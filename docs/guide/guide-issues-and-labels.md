@@ -26,7 +26,7 @@
 - **對應的 PRD**：連到檔案。PRD 還在分支上時連到分支上的那個檔案，並在內文寫明分支名稱。
 - **相依**：跨 repo 的寫成 `<owner>/<repo>#N`（例如被服務的 repo 的 issue），GitHub 才會連起來。
 - **完成的條件**：照 PRD〈驗收條件〉，只有部署到主機之後才驗得到的項目要標出來。
-- **Bug 的環境與版本**：一定要填。環境是 `local`（Mac 上 OrbStack 的機器）或正式主機；版本是 GH-Self-Runner 的 commit、`ansible --version` 與 `k3s --version` 的第一行。同一個 bug 在不同環境的表現可能不一樣，例如 OrbStack 的核心沒有 AppArmor 與 PSI。
+- **Bug 的環境與版本**：一定要填。環境是 `local`（Mac 上 OrbStack 的機器）或正式主機；版本是 GH-Self-Runner 的 commit、`ansible --version` 與 `k3s --version` 的第一行。同一個 bug 在不同環境的表現可能不一樣，例如 OrbStack 的核心沒有 AppArmor 與 PSI，正式主機可能有。
 - **log**：貼之前先遮掉 key、token、PAT、密碼、主機位址與個人資料。
 
 ## 標哪個 label

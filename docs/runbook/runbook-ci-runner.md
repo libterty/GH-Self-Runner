@@ -6,7 +6,7 @@
 
 加一個 repo 與拿掉一個 repo 見 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md)；k3s、觀測元件與打包見 [`runbook-deploy.md`](./runbook-deploy.md)；系統怎麼運作見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
-**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊的部署步驟還沒在 `local` 上從頭跑通過**：程式仍用 AppArmor 設定檔與 PSI，OrbStack 的核心兩個都沒有（計畫改成 seccomp 設定檔與節點使用率），主機架構與映像架構也還沒拆成兩個變數。部署驗證排在之後的本機驗收，跑過之後把結果補進這份手冊。
+**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊的部署步驟還沒在 `local` 上從頭跑通過**：listener 仍用 PSI 決定名額，OrbStack 的核心沒有 PSI（計畫改成節點使用率），主機架構與映像架構也還沒拆成兩個變數。部署驗證排在之後的本機驗收，跑過之後把結果補進這份手冊。
 
 ---
 
@@ -25,7 +25,7 @@
 | Grafana 告警「runner 不能接 job」或「探測程式沒有出現」 | 12〈常見故障〉的〈告警與探測〉 |
 | 要同時多跑幾個 job，或主機有壓力時少跑幾個 | 6〈調整並行數〉 |
 | runner 版本快被 GitHub 淘汰，或要升 listener 與探測的映像 | 7〈升級 runner 或工具映像〉 |
-| 改了 runner 的 Pod 範本、NetworkPolicy、AppArmor 設定檔或 k3s 版本 | 9〈跑隔離的自我檢查〉 |
+| 改了 runner 的 Pod 範本、NetworkPolicy 或 k3s 版本，或部署到新的主機 | 9〈跑隔離的自我檢查〉 |
 | 把整個共用池拿掉 | 11〈全部移除〉 |
 
 ### 共用池怎麼運作
@@ -377,7 +377,7 @@ PAT 快到期、或懷疑外洩時做。兩種情況步驟一樣。
 
 | 項目 | 說明 |
 | --- | --- |
-| 什麼時候跑 | 改了 runner 的 Pod 範本、NetworkPolicy、AppArmor 設定檔或 k3s 版本之後，以及新 repo 把 `CI_SELF_HOSTED` 設成 `true` 之前 |
+| 什麼時候跑 | 改了 runner 的 Pod 範本、NetworkPolicy 或 k3s 版本之後、第一次部署到一台主機之後，以及新 repo 把 `CI_SELF_HOSTED` 設成 `true` 之前 |
 | 怎麼觸發 | 從被服務 repo 的預設分支手動觸發 |
 | 跑在哪 | `<repo>-push`，例如 `floci-bedrock-cli-demo-ci-push` |
 
@@ -497,7 +497,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 
 之後要再裝，從〈部署或重新部署〉開始，要 listener 的 PAT；listener 啟動時找不到 scale set 會自己建。
 
-AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 不會被移除（`absent` 只刪叢集裡的物件）。要連 k3s 與觀測元件一起拿掉見 [`runbook-deploy.md`](./runbook-deploy.md)〈移除〉。
+主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時，`absent` 會一起刪掉（核心裡載入過就先卸載）。要連 k3s 與觀測元件一起拿掉見 [`runbook-deploy.md`](./runbook-deploy.md)〈移除〉。
 
 ---
 
@@ -515,19 +515,11 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 
 | 你看到的 | 去哪一張表 |
 | --- | --- |
-| 部署停在 AppArmor 的步驟 | 〈部署停下來〉 |
 | listener 在 `CrashLoopBackOff`、一直重啟，或重啟後不接 job | 〈listener 起不來或一直重啟〉 |
 | CI 排隊比平常久、某個 repo 一直排隊、只開得出 2 個 runner | 〈CI 排隊或並行數不對〉 |
 | runner Pod 停在 `Pending`、`Terminating`、`ErrImageNeverPull`，或 log 有 `pod_create_failed` | 〈runner Pod 建不起來或卡住〉 |
 | Grafana 告警響了、探測失敗 | 〈告警與探測〉 |
 | job 在 runner 上失敗、在 GitHub-hosted 成功 | 〈job 在 runner 上失敗〉 |
-
-### 部署停下來
-
-| 症狀 | 原因 | 怎麼確認與修 |
-| --- | --- | --- |
-| 停在 `List the AppArmor profiles loaded in the kernel`，訊息是 `/sys/kernel/security/apparmor/profiles` 不存在 | 主機的核心沒有 AppArmor。OrbStack 的機器就是這樣（LSM 只有 `capability,landlock,yama,bpf`） | 在主機上 `cat /sys/kernel/security/lsm`，沒有 `apparmor` 就是這個原因。目前沒有繞過的開關；計畫把 runner Pod 的 AppArmor 設定檔改成 seccomp 設定檔，改完 `local` 才部署得起來 |
-| 停在 `Load the AppArmor profile of the runner pods` | `apparmor_parser` 不在，或設定檔語法不被這版核心接受 | 在主機上 `command -v apparmor_parser`；沒有就 `sudo apt install apparmor`。語法錯誤時看訊息指出的行 |
 
 ### listener 起不來或一直重啟
 
@@ -563,7 +555,6 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | log 有 `pod_create_failed` 帶 `quota_rejected: true` | ResourceQuota 滿了。正常情況硬上限加 listener 與探測剛好放得下，滿了代表 namespace 裡有多出來的 Pod（例如卡在 Terminating 的 runner） | `sudo k3s kubectl -n ci-runners describe resourcequota ci-runners` 與 `get pods`。卡在 `Terminating` 的見下一列 |
 | runner Pod 卡在 `Terminating` 很久，佔著名額 | listener 不會強制刪除 Terminating 的 Pod，它一直算佔用 | 先確認那個 job 在 GitHub 上已經結束（`gh run view`）。結束了才在主機上 `sudo k3s kubectl -n ci-runners delete pod <Pod> --grace-period=0 --force` |
 | runner Pod 是 `ErrImageNeverPull` | runner 映像不在 containerd 裡：打包後沒有跑 `make deploy-runner` 匯入 | `sudo k3s crictl images \| grep gh-self-runner-runner` 有沒有 `bundle/ci-runner-image` 那個 tag。重跑 `make deploy-runner ENV=local` |
-| runner Pod 停在 `CreateContainerError` 或 `Blocked`，Events 提到 AppArmor | AppArmor 設定檔 `ci-runner` 沒載入核心 | `sudo grep '^ci-runner ' /sys/kernel/security/apparmor/profiles` 沒有輸出就是沒載入。重跑 `make deploy-runner ENV=local`，它會載入 |
 
 ### 告警與探測
 

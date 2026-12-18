@@ -148,8 +148,8 @@ jobs:
             test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
           check "連不上 /var/run/docker.sock" cannot_connect_unix /var/run/docker.sock
           check "/dev/nvidia0 不存在" test ! -e /dev/nvidia0
-          # Ubuntu 26.04 上 containerd 預設的 AppArmor 讓程式 kill 不了自己的子程序；runner 改用 ci-runner 設定檔
-          check "kill 得了自己的子程序（AppArmor 設定檔 ci-runner）" kill_own_child
+          # 核心有 AppArmor 的主機上，containerd 預設的設定檔可能讓程式 kill 不了自己的子程序（Ubuntu 26.04 就是）
+          check "kill 得了自己的子程序" kill_own_child
 
           # 網路：叢集、主機、區網都連不上
           check_target_blocked "連不上 k3s API 的 ClusterIP" "$API_SERVER"

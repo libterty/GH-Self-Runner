@@ -7,7 +7,7 @@
 **目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 下面兩件事做完之前，`make deploy-site ENV=local` 預期會停下來：
 
 - 主機架構與映像架構還是同一個變數 `target_arch`（預設 `amd64`），`local` 的機器是 arm64。計畫拆成兩個變數。
-- 共用池仍用 AppArmor 設定檔與 PSI，OrbStack 的核心兩個都沒有。計畫改成 seccomp 設定檔與節點使用率。
+- listener 仍用 PSI 決定名額，OrbStack 的核心沒有 PSI，名額會照「讀到全是 0」加到硬上限。計畫改成節點使用率。
 
 跑通之後把實測的輸出與時間補進這份手冊。正式主機還沒到，到了再補它的環境。
 
@@ -298,7 +298,7 @@ orb delete gh-self-runner-arm64
 
 刪之前先照〈只拿掉共用池〉的 GitHub 那幾步（把被服務 repo 的 `CI_SELF_HOSTED` 改成 `false`、刪 scale set），否則 GitHub 上的 scale set 會留著。Mac 上的 `bundle/`、`inventories/local/hosts.yml`、`host_vars` 與 `ci-runner.vault` 不受影響，要重建機器時可以直接用。
 
-不能刪機器的主機（例如之後的正式主機），k3s 安裝時留了 `/usr/local/bin/k3s-uninstall.sh`，跑它會停掉 k3s 並刪掉 `/var/lib/rancher/k3s`（未在這個 repo 實測）；之後再刪 `/var/lib/gh-self-runner`、`/var/lib/gh-self-runner-lgtm` 與 `/etc/apparmor.d/ci-runner`。
+不能刪機器的主機（例如之後的正式主機），k3s 安裝時留了 `/usr/local/bin/k3s-uninstall.sh`，跑它會停掉 k3s 並刪掉 `/var/lib/rancher/k3s`（未在這個 repo 實測）；之後再刪 `/var/lib/gh-self-runner` 與 `/var/lib/gh-self-runner-lgtm`。
 
 ---
 
@@ -347,7 +347,6 @@ orb delete gh-self-runner-arm64
 | 停在 `Check the installed k3s version before changing anything` | 主機上的 k3s 比 `k3s_version` 新：k3s 只升不降 | 確認 `versions.yml` 的版本。真的要降版就先照〈移除〉拿掉 k3s |
 | `deploy-observability` 停在「k3s 還沒 Ready，或 … 不在」 | `deploy-k3s` 還沒跑過或沒跑完 | 先 `make deploy-k3s ENV=local`，或用 `make deploy-site ENV=local` 照順序跑 |
 | 第二次 `deploy-site` 的 `changed` 除了兩個 PAT 的 Secret 之外不是 0 | 某個 task 每次都改東西，或主機上有人手動改過 | 看哪些 task 是 `changed`。`kube` 套用的 manifest 會先 `kubectl diff`，有差才 apply；有 changed 代表叢集裡的物件真的跟 render 出來的不同 |
-| `deploy-runner` 停在 `List the AppArmor profiles loaded in the kernel` | 主機的核心沒有 AppArmor（OrbStack 就是） | 見 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈常見故障〉的〈部署停下來〉 |
 
 ### 觀測元件
 

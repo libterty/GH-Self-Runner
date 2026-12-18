@@ -51,7 +51,7 @@
 
 - 可能跑在共用池的 job **不得**部署、執行 `sudo`、引用 secret，生效的 `permissions` 也不能有 `write`。這個 repo 的 `tests/test_ci_workflow.py` 用這套規則檢查 [`examples/consumer-workflows/`](../../examples/consumer-workflows/) 的範本；被服務的 repo 要自己守住，那是防手誤的護欄，不是隔離邊界。
 - listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret，所以 `ci-runner-pod-template` 把它建的 Pod 鎖在固定範本。Pod Security `restricted` 不檢查 `automountServiceAccountToken` 與資源上限，漏了 Pod 照樣跑起來，靠 admission 規則、`tests/` 的範本測試與自我檢查（`runner-selftest.yml`）把關。
-- runner Pod 目前用 AppArmor 設定檔 `ci-runner`，計畫改成自訂的 seccomp 設定檔，因為 OrbStack 的核心沒有 AppArmor。
+- runner Pod 不用 AppArmor（不是每個核心都有，OrbStack 就沒有），系統呼叫由 seccomp `RuntimeDefault` 限制，admission 只准這個值。核心有 AppArmor 的主機上 containerd 照樣會套它的預設設定檔，新主機要跑自我檢查確認 kill 得了子程序。
 - 被服務 repo 的任何 repo admin 都能透過 PR 讓自己改過的 workflow 跑在這池 runner 上。repo 要改成 public 之前，必須先從共用池拿掉那個 repo；部署時也會不帶憑證查 GitHub API，repo 是 public 就停。
 - 探測的 PAT 本身做得到觸發、取消與刪除那個 repo 的任何 workflow run；只碰 `ci-probe.yml` 與自己的探測 run 是探測程式自己的檢查，不是權限邊界。
 

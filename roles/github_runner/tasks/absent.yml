@@ -48,6 +48,43 @@
   changed_when: github_runner_cluster_objects_deleted.stdout | length > 0
   when: kube_cluster_reachable | bool
 
+# 舊版在主機上裝過 AppArmor 設定檔（runner Pod 現在只用 seccomp RuntimeDefault），有就清掉。
+# 核心沒有 AppArmor（例如 OrbStack）或從沒裝過時，這幾步都跳過，不會失敗。
+- name: Look for the AppArmor profile an older version installed
+  ansible.builtin.stat:
+    path: /etc/apparmor.d/ci-runner
+  register: github_runner_old_apparmor_file
+
+- name: Look for the AppArmor interface of the kernel
+  ansible.builtin.stat:
+    path: /sys/kernel/security/apparmor/profiles
+  register: github_runner_apparmor_interface
+
+- name: List the AppArmor profiles loaded in the kernel
+  ansible.builtin.command:
+    argv: [cat, /sys/kernel/security/apparmor/profiles]
+  register: github_runner_apparmor_loaded
+  changed_when: false
+  check_mode: false
+  when:
+    - github_runner_old_apparmor_file.stat.exists
+    - github_runner_apparmor_interface.stat.exists
+
+# 卸載要讀設定檔本身（取得 profile 名稱），所以先卸載再刪檔
+- name: Unload the old AppArmor profile from the kernel
+  ansible.builtin.command:
+    argv: [apparmor_parser, --remove, /etc/apparmor.d/ci-runner]
+  changed_when: true
+  when:
+    - github_runner_old_apparmor_file.stat.exists
+    - github_runner_apparmor_interface.stat.exists
+    - github_runner_apparmor_loaded.stdout is search('^ci-runner \\(', multiline=True)
+
+- name: Delete the old AppArmor profile
+  ansible.builtin.file:
+    path: /etc/apparmor.d/ci-runner
+    state: absent
+
 - name: Say which scale sets must be deleted on GitHub by hand
   ansible.builtin.debug:
     msg: >-
