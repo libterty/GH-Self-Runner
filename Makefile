@@ -26,7 +26,7 @@ PLAYBOOKS := $(wildcard site.yml deploy_*.yml bundle.yml)
 
 .PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
 	rulesync rulesync-check docs docs-check ansible-check deploy-inventory \
-	deploy-k3s deploy-k3s-check check
+	deploy-bundle deploy-k3s deploy-k3s-check check
 
 help:
 	@echo "設定"
@@ -50,6 +50,7 @@ help:
 	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查"
 	@echo ""
 	@echo "部署（在 Mac 上跑，經 SSH 連主機；一律要 ENV=<環境>，不給就列出可用的環境；ANSIBLE_ARGS=-K 傳額外參數）"
+	@echo "  make deploy-bundle                   bundle.yml：在 Mac 打包 airgap 要用的東西（不需要 ENV；要 skopeo、docker buildx、helm）"
 	@echo "  make deploy-k3s ENV=local            deploy_k3s.yml：裝 k3s 與 helm"
 	@echo "  make deploy-k3s-check ENV=local      deploy_k3s.yml --check --diff"
 
@@ -145,7 +146,11 @@ deploy-inventory:
 		echo "$(INVENTORIES_DIR)/$(ENV)/host_vars/ 底下沒有填好的 <主機>.yml：把 host_vars/<主機>.example.yml 複製成 host_vars/<主機>.yml 並填好（不進 git）。"; exit 1; \
 	fi
 
-# 真的部署。先用對應的 -check 目標 dry-run，確認沒問題才跑。
+# 打包在 Mac 本機跑（localhost），不需要 ENV 與 inventory。不能用 --check：--check 會跳過所有 command，打包等於沒做。
+deploy-bundle:
+	$(ANSIBLE_PLAYBOOK) --inventory localhost, bundle.yml $(ANSIBLE_ARGS)
+
+# 真的部署。先 make deploy-bundle，再用對應的 -check 目標 dry-run，確認沒問題才跑。
 deploy-k3s: deploy-inventory
 	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_k3s.yml $(ANSIBLE_ARGS)
 

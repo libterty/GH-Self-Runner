@@ -1,4 +1,4 @@
-"""images/ci-runner/：CI runner 的映像（Dockerfile 與進入點腳本）。
+"""images/ci-runner/：CI runner 的映像（Dockerfile 與進入點腳本），以及 bundle 怎麼建它。
 
 規格見 docs/spec/ci-runner.md〈共用一池與 listener〉〈runner Pod 的隔離〉。
 進入點腳本在 tmp_path 裡用假的 env.sh、run.sh 實際跑：
@@ -7,7 +7,7 @@ JIT 設定只經由環境變數交給 run.sh（不放進 argv）、不印出來�
 官方映像的 run.sh 不帶參數時會不會從環境變數讀到這份 JIT 設定。
 
 還沒有的斷言，等對應的檔案搬進來時補回：
-USER 的 uid 跟 group_vars/all/github_runner.yml 一致、bundle role 怎麼建映像與寫紀錄檔。
+USER 的 uid 跟 group_vars/all/github_runner.yml 的 github_runner_uid 一致。
 """
 
 from __future__ import annotations
@@ -20,11 +20,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from helpers import ROOT, group_vars
+from helpers import ROLES, ROOT, group_vars, jinja_env, load_yaml, tasks_in
 
 IMAGE_DIR = ROOT / "images" / "ci-runner"
 DOCKERFILE = IMAGE_DIR / "Dockerfile"
 ENTRYPOINT = IMAGE_DIR / "entrypoint.sh"
+BUNDLE_TASKS = ROLES / "bundle" / "tasks" / "main.yml"
+BUNDLE_DEFAULTS = ROLES / "bundle" / "defaults" / "main.yml"
 
 
 def _instructions() -> list[str]:
@@ -72,6 +74,82 @@ def test_the_image_runs_as_the_numeric_runner_user_with_the_entrypoint() -> None
         "COPY --chown=root:root --chmod=0755 entrypoint.sh /usr/local/bin/ci-runner-entrypoint.sh"
     ]
     assert os.access(ENTRYPOINT, os.X_OK)
+
+
+# ---------------------------------------------------------------------------
+# bundle：建 runner 映像、寫紀錄檔
+# ---------------------------------------------------------------------------
+
+
+def _bundle_task(name: str) -> dict:
+    (task,) = [t for t in tasks_in(BUNDLE_TASKS) if t["name"] == name]
+    return task
+
+
+def _tag(dockerfile: str, entrypoint: str) -> str:
+    expression = load_yaml(BUNDLE_DEFAULTS)["bundle_ci_runner_tag"]
+    files = {"/i/Dockerfile": dockerfile, "/i/entrypoint.sh": entrypoint}
+    env = jinja_env()
+    return env.from_string(expression).render(
+        github_runner_version="2.338.2",
+        github_runner_image_dir="/i",
+        lookup=lambda kind, path: files[path],
+    )
+
+
+def test_the_image_tag_is_the_version_and_a_hash_of_the_files() -> None:
+    tag = _tag("FROM x", "echo")
+    assert re.fullmatch(r"2\.338\.2-[0-9a-f]{12}", tag), tag
+    # 改任何一個檔就是新的 tag，listener 建的 Pod 才會換新
+    assert _tag("FROM y", "echo") != tag
+    assert _tag("FROM x", "echo hi") != tag
+    assert _tag("FROM x", "echo") == tag
+
+
+def test_bundle_builds_the_runner_image_from_the_repo_and_writes_the_record() -> None:
+    build = _bundle_task("Build the CI runner image and save it as a tarball")
+    argv = build["ansible.builtin.command"]["argv"]
+    assert argv[:3] == ["docker", "buildx", "build"]
+    assert argv[argv.index("--file") + 1] == "{{ github_runner_image_dir }}/Dockerfile"
+    assert argv[-1] == "{{ github_runner_image_dir }}"
+    tag = "{{ github_runner_image_name }}:{{ bundle_ci_runner_tag }}"
+    assert argv[argv.index("--tag") + 1] == tag
+    assert argv[argv.index("--output") + 1] == (
+        "type=docker,dest={{ bundle_dir }}/{{ bundle_ci_runner_tarball }}.tmp"
+    )
+    assert build["ansible.builtin.command"]["creates"] == (
+        "{{ bundle_dir }}/{{ bundle_ci_runner_tarball }}"
+    )
+    record = _bundle_task("Write the CI runner image name for deploy_runner.yml")
+    copy = record["ansible.builtin.copy"]
+    assert copy["dest"] == "{{ bundle_dir }}/{{ github_runner_image_record }}"
+    assert copy["content"] == "{{ github_runner_image_name }}:{{ bundle_ci_runner_tag }}\n"
+    assert group_vars("github_runner.yml")["github_runner_image_record"] == "ci-runner-image"
+    assert group_vars("github_runner.yml")["github_runner_image_name"] == "gh-self-runner-runner"
+
+
+def test_the_runner_tarball_name_matches_what_airgap_images_imports() -> None:
+    """airgap_images 用 docker.io/library/<名稱:tag> 把 [/:@] 換成 _ 找 tarball。"""
+    defaults = load_yaml(BUNDLE_DEFAULTS)
+    rendered = (
+        jinja_env()
+        .from_string(defaults["bundle_ci_runner_tarball"])
+        .render(
+            github_runner_image_name="gh-self-runner-runner",
+            bundle_ci_runner_tag="2.338.2-0123456789ab",
+        )
+    )
+    ref = "docker.io/library/gh-self-runner-runner:2.338.2-0123456789ab"
+    assert rendered == "images/" + re.sub(r"[/:@]", "_", ref) + ".tar"
+
+
+def test_the_runner_tarball_is_made_private_and_summed_like_the_rest() -> None:
+    names = [t["name"] for t in tasks_in(BUNDLE_TASKS)]
+    moved = names.index("Move the finished CI runner tarball into place")
+    assert moved < names.index("Take group and other access off every bundle file")
+    assert names.index("Write the CI runner image name for deploy_runner.yml") < names.index(
+        "Write SHA256SUMS for the whole bundle"
+    )
 
 
 # ---------------------------------------------------------------------------

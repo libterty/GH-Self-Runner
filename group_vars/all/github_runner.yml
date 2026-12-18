@@ -1,0 +1,12 @@
+# self-hosted CI runner 的共用池。runner 版本在 versions.yml。
+
+# runner 映像（images/ci-runner/，bundle.yml 建置）。tag 是 runner 版本加上 Dockerfile 與進入點腳本內容的
+# sha256 前 12 碼：改了任何一個檔案就是新的 tag。bundle.yml 把名稱與 tag 寫進 bundle/ci-runner-image，
+# deploy_runner.yml 從那裡讀，不自己算。
+github_runner_image_name: gh-self-runner-runner
+github_runner_image_dir: "{{ playbook_dir }}/images/ci-runner"
+github_runner_image_record: ci-runner-image
+
+# 工具映像（ci-scheduler/，打成 /listener 與 /probe 兩支 binary）：名稱與 bundle 紀錄檔比照 runner 映像
+github_runner_tools_image_name: gh-self-runner-tools
+github_runner_tools_image_record: ci-tools-image

@@ -1,0 +1,2 @@
+# 觀測元件：Loki、Grafana、Alloy。chart 版本與 sha256 在 versions.yml，映像在 images.yml 的 lgtm_images。
+lgtm_releases: [loki, grafana, alloy]
