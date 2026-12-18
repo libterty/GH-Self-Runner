@@ -1,0 +1,149 @@
+// Package queuetime reconciles real CI jobs against the GitHub API and prints
+// how long each one waited for a runner. It is the only source for the p95
+// queue-time target; probe runs are excluded because they measure whether a
+// runner can take a job at all, not how long real work waits.
+package queuetime
+
+import (
+	"context"
+	"time"
+
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/event"
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/ghrest"
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/job"
+)
+
+// API is what the reconciler needs from GitHub; *ghrest.Client implements it.
+type API interface {
+	ListRunsSince(ctx context.Context, repo string, since time.Time) ([]ghrest.Run, error)
+	ListJobs(ctx context.Context, repo string, runID int64) ([]ghrest.Job, error)
+}
+
+// Window says what one reconcile covers.
+//
+// Since is the cursor: runs created at or after it are listed. From, when set,
+// and To, when set, limit which jobs are reported to those that started (or,
+// for jobs cancelled before starting, finished) in [From, To). A one-shot
+// process has no memory between runs, so consecutive windows that share a
+// boundary are what keep two runs from reporting the same job twice, while
+// Since stays far enough back to see jobs whose run was created long before
+// the job began.
+type Window struct {
+	Since time.Time
+	From  time.Time
+	To    time.Time
+}
+
+type jobKey struct {
+	repo       string
+	runID      int64
+	runAttempt int
+	jobID      int64
+}
+
+// Reconciler prints job_queue_time, job_cancelled_before_start and
+// reconcile_gap events. Keep one across calls to keep its de-duplication.
+type Reconciler struct {
+	API   API
+	Repos []string
+	Emit  *event.Emitter
+	Now   func() time.Time
+
+	seen map[jobKey]struct{}
+}
+
+// Reconcile processes every repo. A failing API call never stops the other
+// repos; it prints one reconcile_gap for the repo instead, so the missing time
+// is visible rather than looking like an empty queue.
+func (r *Reconciler) Reconcile(ctx context.Context, w Window) {
+	if r.seen == nil {
+		r.seen = make(map[jobKey]struct{})
+	}
+	for _, repo := range r.Repos {
+		r.reconcileRepo(ctx, repo, w)
+	}
+}
+
+func (r *Reconciler) gap(repo string, w Window) {
+	from := w.From
+	if from.IsZero() {
+		from = w.Since
+	}
+	to := w.To
+	if to.IsZero() {
+		to = r.Now()
+	}
+	r.Emit.Emit("reconcile_gap", map[string]any{
+		"repo": repo,
+		"from": from.UTC().Format(time.RFC3339),
+		"to":   to.UTC().Format(time.RFC3339),
+	})
+}
+
+func (r *Reconciler) reconcileRepo(ctx context.Context, repo string, w Window) {
+	runs, err := r.API.ListRunsSince(ctx, repo, w.Since)
+	if err != nil {
+		r.gap(repo, w)
+		return
+	}
+	gapReported := false
+	for _, run := range runs {
+		if isProbeRun(run) {
+			continue
+		}
+		jobs, err := r.API.ListJobs(ctx, repo, run.ID)
+		if err != nil {
+			if !gapReported {
+				r.gap(repo, w)
+				gapReported = true
+			}
+			continue
+		}
+		for _, j := range jobs {
+			r.report(repo, run, j, w)
+		}
+	}
+}
+
+func isProbeRun(run ghrest.Run) bool { return run.IsProbe() }
+
+func (r *Reconciler) report(repo string, run ghrest.Run, j ghrest.Job, w Window) {
+	var (
+		name string
+		at   time.Time // the moment that decides whether it is in the window
+	)
+	switch {
+	case didStart(j):
+		name, at = "job_queue_time", j.StartedAt
+	case j.Conclusion == "cancelled" && !j.CompletedAt.IsZero():
+		name, at = "job_cancelled_before_start", j.CompletedAt
+	default:
+		return // still waiting, skipped, or not enough data yet
+	}
+	if (!w.From.IsZero() && at.Before(w.From)) || (!w.To.IsZero() && !at.Before(w.To)) {
+		return
+	}
+
+	key := jobKey{repo: repo, runID: run.ID, runAttempt: j.RunAttempt, jobID: j.ID}
+	if _, dup := r.seen[key]; dup {
+		return
+	}
+	r.seen[key] = struct{}{}
+
+	f := map[string]any{
+		"repo": repo, "event_type": run.Event,
+		"run_id": run.ID, "run_attempt": j.RunAttempt, "job_id": j.ID,
+	}
+	if name == "job_queue_time" {
+		f["priority"] = int(job.PriorityOf(run.Event))
+		f["queue_seconds"] = j.StartedAt.Sub(j.CreatedAt).Seconds()
+	} else {
+		// The API does not say why a job was cancelled (user, concurrency
+		// group, or a failed needs), only that it was.
+		f["reason"] = "cancelled"
+	}
+	r.Emit.Emit(name, f)
+}
+
+// didStart reports whether a runner took the job.
+func didStart(j ghrest.Job) bool { return j.RunnerTook() }
