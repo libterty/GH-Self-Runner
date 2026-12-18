@@ -1,0 +1,13 @@
+{
+  "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
+  // .rulesync/ 是 AI 規則與 skill 唯一的來源；CLAUDE.md、.claude/、.cursor/ 都由它產生，不要直接改。
+  // 要支援其他工具（例如 kiro、codexcli）就在 targets 加一項，跑 make rulesync，把產出一起 commit。
+  "targets": {
+    "claudecode": { "rules": true, "skills": true },
+    "cursor": { "rules": true, "skills": true }
+  },
+  "outputRoots": ["."],
+  "delete": true,
+  "verbose": false,
+  "gitignoreTargetsOnly": true
+}
