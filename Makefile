@@ -1,4 +1,4 @@
-# 開發與檢查的入口。需要：uv、git、bash、shellcheck、Node.js（rulesync 用 npx）。
+# 開發與檢查的入口。需要：uv、git、bash、shellcheck、Go、Node.js（rulesync 用 npx）；ansible-check 用 uvx 跑 ansible-core 與 ansible-lint。
 # CI 不跑 pytest 與 ruff format 檢查，commit 前要在本機跑 make check。
 SHELL := bash
 # pipefail：recipe 裡 `指令 | 過濾` 的結束碼要是前面那個指令的，不然失敗會被吞掉。
@@ -11,8 +11,22 @@ RULESYNC_VERSION := 16.21.0
 # CI 傳 PR 的 base（例如 origin/main），讓文件的檔名鎖比對整個 PR；本機留空。
 DOCS_BASE ?=
 
+# Ansible 的工具用 uvx 跑固定版本（不裝進專案環境）。升版時兩個一起確認 ansible-lint 支援該 ansible-core。
+ANSIBLE_CORE_VERSION := 2.22.1
+ANSIBLE_LINT_VERSION := 26.11.1
+ANSIBLE_ARGS ?=
+# 部署一律要 ENV=<環境>（inventories/ 底下的目錄名稱）；沒有預設值，避免打到錯的主機。
+# INVENTORIES_DIR 只有測試會覆寫。
+ENV ?=
+INVENTORIES_DIR ?= inventories
+INVENTORY = $(INVENTORIES_DIR)/$(ENV)/hosts.yml
+ANSIBLE_PLAYBOOK ?= uvx --from ansible-core==$(ANSIBLE_CORE_VERSION) ansible-playbook
+# 語法檢查時對每個存在的 playbook 跑；之後新增的 deploy_*.yml、bundle.yml、site.yml 會自動加進來。
+PLAYBOOKS := $(wildcard site.yml deploy_*.yml bundle.yml)
+
 .PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
-	rulesync rulesync-check docs docs-check check
+	rulesync rulesync-check docs docs-check ansible-check deploy-inventory \
+	deploy-k3s deploy-k3s-check check
 
 help:
 	@echo "設定"
@@ -26,13 +40,18 @@ help:
 	@echo "  make docs            重產 PRD、spec、ADR 三個看板（會拔掉已實作 PRD 的施工標籤）"
 	@echo ""
 	@echo "提交前"
-	@echo "  make check           format-check test hygiene-check shellcheck go-check rulesync-check docs-check"
+	@echo "  make check           format-check test hygiene-check shellcheck go-check rulesync-check docs-check ansible-check"
+	@echo "  make ansible-check   用範例 inventory 對所有 playbook 跑 syntax-check，再跑 ansible-lint"
 	@echo "  make format-check    ruff lint 與排版檢查，不改檔"
 	@echo "  make hygiene-check   掃 git 追蹤的檔案有沒有金鑰與憑證"
 	@echo "  make shellcheck      檢查 scripts/、.githooks/ 與 images/ 的 shell"
 	@echo "  make go-check        ci-scheduler 的 gofmt、go vet、go test（有 cgo 時帶 -race）"
 	@echo "  make rulesync-check  重產 AI 設定並確認跟暫存區一致"
 	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查"
+	@echo ""
+	@echo "部署（在 Mac 上跑，經 SSH 連主機；一律要 ENV=<環境>，不給就列出可用的環境；ANSIBLE_ARGS=-K 傳額外參數）"
+	@echo "  make deploy-k3s ENV=local            deploy_k3s.yml：裝 k3s 與 helm"
+	@echo "  make deploy-k3s-check ENV=local      deploy_k3s.yml --check --diff"
 
 doctor:
 	@bash scripts/doctor.sh
@@ -97,4 +116,40 @@ docs-check:
 	bash scripts/docs-governance-spec.sh check
 	bash scripts/docs-governance-adr.sh check $(DOCS_BASE)
 
-check: format-check test hygiene-check shellcheck go-check rulesync-check docs-check
+# 只做語法與 lint，不連任何主機。每個環境的範例 inventory 都要過：每個 playbook 對每份範例各跑一次。
+ansible-check:
+	@test -n "$(PLAYBOOKS)" || { echo "ansible-check：找不到任何 playbook。"; exit 1; }
+	@for inventory in $(INVENTORIES_DIR)/*/hosts.example.yml; do \
+		for playbook in $(PLAYBOOKS); do \
+			echo "syntax-check $$playbook ($$inventory)"; \
+			uvx --from ansible-core==$(ANSIBLE_CORE_VERSION) ansible-playbook \
+				--syntax-check --inventory "$$inventory" "$$playbook" || exit 1; \
+		done; \
+	done
+	uvx --from ansible-lint==$(ANSIBLE_LINT_VERSION) --with ansible-core==$(ANSIBLE_CORE_VERSION) \
+		ansible-lint --profile production
+
+# 部署前的共同檢查：環境名稱、hosts.yml、host_vars。實際的檔案不進 git，要從範例複製。
+deploy-inventory:
+	@envs=$$(ls -1 $(INVENTORIES_DIR) | tr '\n' ' '); \
+	if [ -z "$(ENV)" ]; then \
+		echo "要指定環境：make $(MAKECMDGOALS) ENV=<環境>。可用的環境：$$envs"; exit 1; \
+	fi; \
+	if [ ! -d "$(INVENTORIES_DIR)/$(ENV)" ]; then \
+		echo "找不到環境 $(ENV)。可用的環境：$$envs"; exit 1; \
+	fi; \
+	if [ ! -f "$(INVENTORY)" ]; then \
+		echo "找不到 $(INVENTORY)：先把 $(INVENTORIES_DIR)/$(ENV)/hosts.example.yml 複製成 hosts.yml，再把 host_vars/<主機>.example.yml 複製成 host_vars/<主機>.yml 並填好。"; exit 1; \
+	fi; \
+	if ! ls $(INVENTORIES_DIR)/$(ENV)/host_vars/*.yml 2>/dev/null | grep -qv '\.example\.yml$$'; then \
+		echo "$(INVENTORIES_DIR)/$(ENV)/host_vars/ 底下沒有填好的 <主機>.yml：把 host_vars/<主機>.example.yml 複製成 host_vars/<主機>.yml 並填好（不進 git）。"; exit 1; \
+	fi
+
+# 真的部署。先用對應的 -check 目標 dry-run，確認沒問題才跑。
+deploy-k3s: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_k3s.yml $(ANSIBLE_ARGS)
+
+deploy-k3s-check: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_k3s.yml --check --diff $(ANSIBLE_ARGS)
+
+check: format-check test hygiene-check shellcheck go-check rulesync-check docs-check ansible-check

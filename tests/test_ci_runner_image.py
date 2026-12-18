@@ -6,7 +6,7 @@ JIT 設定只經由環境變數交給 run.sh（不放進 argv）、不印出來�
 刻意不測、只能在主機上驗的：docker build 真的建得起來、
 官方映像的 run.sh 不帶參數時會不會從環境變數讀到這份 JIT 設定。
 
-還沒有的斷言，等對應的檔案搬進來時補回：底層映像的版本跟 group_vars/all/versions.yml 一致、
+還沒有的斷言，等對應的檔案搬進來時補回：
 USER 的 uid 跟 group_vars/all/github_runner.yml 一致、bundle role 怎麼建映像與寫紀錄檔。
 """
 
@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from helpers import ROOT
+from helpers import ROOT, group_vars
 
 IMAGE_DIR = ROOT / "images" / "ci-runner"
 DOCKERFILE = IMAGE_DIR / "Dockerfile"
@@ -42,7 +42,8 @@ def test_the_base_is_the_official_runner_pinned_by_the_amd64_digest() -> None:
     (base,) = [i for i in _instructions() if i.startswith("FROM ")]
     match = re.fullmatch(r"FROM ghcr\.io/actions/actions-runner:(\S+)@(sha256:[0-9a-f]{64})", base)
     assert match, base
-    assert re.fullmatch(r"\d+\.\d+\.\d+", match.group(1)), match.group(1)
+    # 版本跟 versions.yml 一致：升版要兩邊一起改
+    assert match.group(1) == group_vars("versions.yml")["github_runner_version"]
     # linux/amd64 的 manifest，不是多平台 index
     assert match.group(2) != (
         "sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300"

@@ -1,0 +1,19 @@
+# 叢集讀不讀得到：結果放 kube_cluster_reachable，讀叢集的 task 靠它決定 --check 時要不要跳過。
+# 乾淨主機上跑 --check 時 k3s 不會真的裝，讀叢集的指令一定失敗；這時跳過那些步驟、印警告，讓 dry-run 跑完。
+# 只在 --check 時探測 API。正式跑一律當成叢集在：讀不到就讓原本的 task 照常失敗，行為跟以前一樣。
+# 一次執行只探測一次：fact 會留到同一次執行的後面幾個 play，而 --check 不會改變叢集在不在。
+- name: Probe the cluster API
+  ansible.builtin.command:
+    argv: [k3s, kubectl, get, --raw, /readyz]
+  register: kube_cluster_probe
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when:
+    - ansible_check_mode
+    - kube_cluster_reachable is not defined
+
+- name: Record whether the cluster can be read
+  ansible.builtin.set_fact:
+    kube_cluster_reachable: "{{ not ansible_check_mode or kube_cluster_probe.rc == 0 }}"
+  when: kube_cluster_reachable is not defined

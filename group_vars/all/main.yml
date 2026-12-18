@@ -1,0 +1,23 @@
+# GH-Self-Runner 的共用變數。
+#
+# 這裡不放任何機密。inventory 的值一律寫在主機層（host_vars），不要寫在 hosts.yml 的 all.vars：
+# Ansible 的優先序是 playbook 旁的 group_vars/all 高於 inventory 檔案的 all.vars，寫在 all.vars 會被這裡的預設值蓋掉。
+
+# ---------------------------------------------------------------------------
+# 主機上的目錄
+# ---------------------------------------------------------------------------
+
+# 這個 repo 在主機上的部署目錄（root 擁有）：k3s 的 install.sh、manifest、airgap tarball、chart、helm 都放這裡
+infra_deploy_dir: /var/lib/gh-self-runner
+# 這個 repo 自己的 helm，不放進主機共用的 PATH
+infra_helm_path: "{{ infra_deploy_dir }}/bin/helm"
+
+# ---------------------------------------------------------------------------
+# k3s 與映像
+# ---------------------------------------------------------------------------
+
+# bundle.yml 把 k3s、helm、映像下載到這裡（執行 Ansible 的那台 Mac），deploy_*.yml 從這裡複製到主機
+bundle_dir: "{{ playbook_dir }}/bundle"
+
+k3s_cluster_cidr: 10.42.0.0/16
+k3s_service_cidr: 10.43.0.0/16

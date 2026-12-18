@@ -1,0 +1,7 @@
+# 由 Ansible 產生（roles/k3s）。改這裡要重跑 deploy_k3s.yml（或 site.yml），k3s 會重啟。
+write-kubeconfig-mode: "0600"
+cluster-cidr: {{ k3s_cluster_cidr }}
+service-cidr: {{ k3s_service_cidr }}
+# Secret 在 k3s 的資料庫裡加密存放。金鑰也在同一顆磁碟上，擋不住拿走整顆磁碟的人
+# （主機磁碟不加密是 PRD 接受的風險）；只擋只拿到資料庫檔案、沒拿到金鑰的情況
+secrets-encryption: true
