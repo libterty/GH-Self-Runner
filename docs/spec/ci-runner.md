@@ -422,8 +422,9 @@ GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，
 - CronJob `ci-probe`，schedule `*/5 * * * *`、`concurrencyPolicy: Forbid`（上一輪沒結束就跳過這一輪）、`backoffLimit: 0`、`activeDeadlineSeconds` 是「repo 數 x（15 分鐘 + 1 分鐘等刪除）+ 5 分鐘」。
 - 一輪依序處理 `PROBE_REPOS` 的每個 repo（`owner/repo@分支`，分支預設 `main`（`github_runner_probe_default_ref`），可在 `github_runner_probe_refs` 個別指定）。先看這個 repo 最近有沒有真實 job（見下面的略過），有就不探測；沒有才觸發 `ci-probe.yml`，帶唯一的 `probe_id`（run 的標題是 `ci-probe <probe_id>`），每 15 秒輪詢，最多等 15 分鐘（`github_runner_probe_timeout_minutes`）。
 - **每一輪每個 repo 都印一筆 `probe_sample`**，`result` 是 `success`（帶 `queue_seconds`）、`covered`（沒探測，帶那個真實 job 的 `run_id` 與 `job_id`）、`timeout`（並取消這個 run）、`dispatch_failed`、`poll_failed`、`id_mismatch` 其中之一，失敗時帶 `http_status`。沒開始的探測如果從統計裡消失，runner 全掛時圖上是空的，看起來像沒事。
-- 一輪結束印 `probe_cycle`（`repos`、`samples`、`failed`；`failed` 不含 `success` 與 `covered`）。取消失敗印 `probe_cancel_failed`，不影響樣本，下一輪不重試同一個 run。
-- 只取消標題、workflow 路徑與事件都對上自己 `probe_id` 的探測 run；對不上就不取消，記 `id_mismatch`。
+- 一輪結束印 `probe_cycle`（`repos`、`samples`、`failed`；`failed` 不含 `success` 與 `covered`）。逾時取消失敗印 `probe_cancel_failed`（`repo`、`run_id`，加上 `http_status`），不影響樣本，也不在行程內重試：CronJob 每輪都是新的行程，記在記憶體裡的重試會跟著行程消失。
+- **每一輪開頭先掃殘留的探測 run**：對每個 repo 列 `ci-probe.yml` 最新的 30 個 `workflow_dispatch` run，取消還沒開始的探測 run，印 `probe_stale_cancelled`（`repo`、`run_id`）。所以上一輪（或更早的行程）取消失敗的 run，最晚下一輪會被取消，不會一直排在隊伍裡跟真實 job 搶 runner。取消失敗印 `probe_cancel_failed`，列表讀不到印 `probe_stale_sweep_failed`（`repo`，加上 `http_status`），都不影響這一輪的探測；這一輪被取消時不印。掃描沒有帶新的權限：列 run 用 Actions 讀取、取消用 Actions 寫入，探測的 PAT 本來就有。列表只看最新 30 個，殘留的 run 被擠出這個範圍就掃不到。
+- 取消的條件：只取消這一輪自己剛觸發、標題、workflow 路徑與事件都對上 `probe_id` 的探測 run（對不上就不取消，記 `id_mismatch`）；以及掃描找到的殘留 run。殘留 run 要同時是 `ci-probe.yml` 的 `workflow_dispatch` run、標題是 `ci-probe probe-` 開頭（探測程式產生的 `probe_id` 長這樣）、狀態不是 `in_progress` 或 `completed`（有 runner 接了或已經結束的不動）、建立時間早於探測逾時（15 分鐘，`github_runner_probe_timeout_minutes`；比這新的可能是還在跑的探測）。不是探測的 run 一律不碰。
 - 不用 GitHub 的 `schedule` 觸發：負載高時會延遲或漏掉。
 
 **真實 CI 在跑時略過探測，成功的探測 run 跑完就刪**
@@ -522,7 +523,7 @@ listener 與探測每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC
 | `pod_unschedulable`、`pod_unschedulable_released` | listener | 節點放不下的 Pod 停滿 30 分鐘，之後每 30 分鐘一筆；放不下的 Pod 因為 job 已被取消而刪掉 |
 | `pod_delete_failed`、`pod_list_failed` | listener | 刪或列 Pod 失敗 |
 | `job_started`、`job_completed` | listener | GitHub 通知 job 開始與結束（`runner`、`result`） |
-| `probe_sample`、`probe_cycle`、`probe_cancel_failed`、`probe_skip_check_failed`、`probe_run_deleted`、`probe_delete_failed` | 探測 | 見〈量排隊時間與 runner 能不能接 job〉 |
+| `probe_sample`、`probe_cycle`、`probe_cancel_failed`、`probe_stale_cancelled`、`probe_stale_sweep_failed`、`probe_skip_check_failed`、`probe_run_deleted`、`probe_delete_failed` | 探測 | 見〈量排隊時間與 runner 能不能接 job〉 |
 | `job_queue_time`、`job_cancelled_before_start`、`reconcile_gap` | 探測 | 同上 |
 
 JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進事件欄位，錯誤訊息裡的 JIT 設定換成 `[redacted]`；探測的事件裡含有 token 的字串整個換成 `[redacted]`。
@@ -533,7 +534,7 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 
 單元測試與靜態檢查鎖住的部分：
 
-- `ci-scheduler` 的 Go 測試鎖住 listener 的挑選、名額、repo 上限、Pending 的分法、對帳、事件與 runner Pod 的範本（含隨機事件下每個 repo 被指派的 job 不超過上限的 property test、`runner-pod.golden.json`），以及探測的略過、刪除與對帳。
+- `ci-scheduler` 的 Go 測試鎖住 listener 的挑選、名額、repo 上限、Pending 的分法、對帳、事件與 runner Pod 的範本（含隨機事件下每個 repo 被指派的 job 不超過上限的 property test、`runner-pod.golden.json`），以及探測的略過、刪除、殘留 run 的掃描取消與對帳。
 - `tests/` 用 jinja2 render 模板、求值條件式，鎖住 quota 與 `validate.yml` 的加總（`tests/test_github_runner.py`）、admission 規則的 CEL（`tests/test_runner_admission.py`、`tests/test_listener_secret_admission.py`）、listener 與探測的模板、PAT 的讀法與 `make ci-pat-store`（`tests/test_ci_pat_vault.py`）、workflow 的護欄（`tests/test_ci_workflow.py`）。
 - `make ansible-check` 對範例 inventory 跑 syntax-check 與 ansible-lint（production profile）。
 
