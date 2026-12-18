@@ -1,6 +1,6 @@
 # 觀測元件
 
-這份文件負責 `deploy_observability.yml`（`roles/observability_fs`）裝的觀測元件：Alloy 收 Pod 的 log、Loki 存、Grafana 看，包括版本怎麼收斂、什麼情況會停下來、資料放在哪、誰連得到；以及共用池的告警規則與 dashboard 怎麼從 repo 進 Grafana。
+這份文件負責 `deploy_observability.yml`（`roles/observability_fs`）裝的觀測元件：Alloy 收 Pod 的 log、Loki 存、Grafana 看，包括版本怎麼收斂、什麼情況會停下來、資料放在哪、誰連得到；以及共用池的告警規則與 dashboard 怎麼進 Grafana：內容由 `github_runner` role 放成帶 label 的 ConfigMap，這個 role 只負責讓 Grafana 收得到。
 
 共用池本身、它印出的 JSON 事件與排隊時間怎麼量見 [`ci-runner.md`](./ci-runner.md)；k3s、打包與 airgap 匯入見 [`k3s-host.md`](./k3s-host.md)。操作步驟見 [`../runbook/runbook-deploy.md`](../runbook/runbook-deploy.md)，決策理由見 [`../adr/`](../adr/)。
 
@@ -13,9 +13,10 @@
 | 觀測元件 | `observability stack` | 三個 helm release：`loki`、`grafana`、`alloy`，都在 namespace `monitoring`（`lgtm_namespace`）。安裝順序是 `lgtm_releases` 的順序：Loki 先，Grafana 的 datasource 與 Alloy 的送出端才有對象。 |
 | release | `helm release` | helm 在叢集裡記的一次安裝。release 記錄一律用 helm 預設的 Secret driver。 |
 | 收斂 | `converge` | 每次跑都把 release 調到 `versions.yml` 釘的 chart 版本與 role 產生的 values；已經一致時不動。 |
-| dashboard | `grafana dashboard` | repo 裡 `roles/observability_fs/files/dashboards/<uid>.json` 的一份 JSON，由 Grafana 從掛進來的 ConfigMap 載入。目前只有一份：`ci-runner`。在 Grafana UI 改了存不回去。 |
+| dashboard | `grafana dashboard` | repo 裡 `roles/github_runner/files/ci-runner-dashboard.json` 的一份 JSON，由 `github_runner` 放進 ConfigMap，Grafana 的 dashboard sidecar 收進來。目前只有一份：`ci-runner`。在 Grafana UI 改了存不回去。 |
 | CI dashboard | `ci-runner` | 只查 Loki：`ci-runners` 的 job 排隊時間、探測成功率與 `queue_seconds`、`job_cancelled_before_start` 數量、每個 repo 的名額，加告警清單。資料是 listener 與探測印到 stdout 的 JSON 事件。 |
-| 告警規則 | `alert rules` | repo 裡 `roles/observability_fs/files/alerts/<name>.yaml`，Grafana file provisioning 的格式。目前只有 `ci-runner.yaml`。 |
+| 告警規則 | `alert rules` | repo 裡 `roles/github_runner/files/ci-runner-alerts.yaml`，Grafana file provisioning 的格式，由 `github_runner` 放進 ConfigMap，Grafana 的告警 sidecar 收進來。 |
+| sidecar | `grafana sidecars` | Grafana chart 的兩個 k8s-sidecar container（dashboard 與告警），都是原生 sidecar，只收 `monitoring` namespace 裡帶指定 label 的 ConfigMap（〈Grafana 的 dashboard 與告警 sidecar〉）。 |
 
 ## 2. 系統行為與約束
 
@@ -29,10 +30,9 @@
 4. Grafana 的 admin 密碼（〈Grafana 的 admin 密碼〉）
 5. 複製並驗三個 chart
 6. **三個 release 的降版檢查全部做完**
-7. 套用 dashboard 的 ConfigMap、讀告警規則
+7. 建 Grafana 的 sidecar 讀 ConfigMap 用的 Role（〈Grafana 的 dashboard 與告警 sidecar〉）
 8. 依序安裝三個 release
-9. 刪掉多出來的 dashboard ConfigMap
-10. 套用 `monitoring` 的 NetworkPolicy
+9. 套用 `monitoring` 的 NetworkPolicy
 
 降版檢查集中在前面，不會前兩個裝完了才在第三個停下來。
 
@@ -88,26 +88,25 @@ Secret `grafana-admin`（`monitoring`，`lgtm_grafana_secret`）不存在時，A
 
 Grafana 不開 ingress，`allow_sign_up: false`，要看時用 `kubectl port-forward`。
 
-### Grafana 的 dashboard
+### Grafana 的 dashboard 與告警 sidecar
 
-dashboard 只從 repo 進 Grafana，不在 UI 手動建。流程：
+Grafana 的 dashboard 與告警規則都不在 Grafana 的 helm values 裡，也不由這個 role 管：`github_runner` 把它們放成 `monitoring` namespace 裡帶 label 的 ConfigMap（〈CI 的告警與 dashboard〉），Grafana chart 的兩個 sidecar 收進 Grafana。這個 role 沒有任何 CI 的內容，改 dashboard 或規則不會讓 Grafana 的 release `helm upgrade`。
 
-```mermaid
-flowchart LR
-    J["roles/observability_fs/files/dashboards/{uid}.json"] -->|"fileglob 列出檔案"| A["Ansible"]
-    A -->|"kube apply.yml"| C["ConfigMap grafana-dashboard-{uid}（monitoring）"]
-    A -->|"dashboardsConfigMaps 一個 key 對一個 ConfigMap"| V["grafana 的 values"]
-    C -->|"掛成 /var/lib/grafana/dashboards/{uid}/"| G["Grafana 的 file provider"]
-    V --> G
-```
+| | dashboard sidecar | 告警 sidecar |
+|---|---|---|
+| container（chart 14.7.1 的命名） | `grafana-init-sc-dashboard` | `grafana-init-sc-alerts` |
+| 收哪些 ConfigMap | `monitoring` 裡帶 `gh-self-runner/grafana-dashboard: "true"` | `monitoring` 裡帶 `gh-self-runner/grafana-alert: "true"` |
+| 寫到哪 | `/tmp/dashboards`（provider 讀這裡） | `/etc/grafana/provisioning/alerting` |
+| 通知 Grafana | POST `/api/admin/provisioning/dashboards/reload` | POST `/api/admin/provisioning/alerting/reload` |
+| 健康檢查埠 | 8084 | 8081 |
 
-- **檔案清單決定一切。** `observability_fs` 用 `fileglob` 列出 `files/dashboards/*.json`，set_fact 成 `observability_fs_dashboards`（uid 的清單）。ConfigMap 與 `dashboardsConfigMaps` 都由這份清單產生，加減一份 dashboard 不用手改 values。
-- **一份 JSON 一個 ConfigMap**，名稱 `grafana-dashboard-<uid>`，資料鍵 `<uid>.json`，label `gh-self-runner/grafana-dashboard: "true"`，經 `kube` 的 `apply.yml` 套用。內容沒變就不動。
-- **ConfigMap 要在安裝 release 之前套用。** `helm upgrade` 帶 `--wait`，`dashboardsConfigMaps` 指到的 ConfigMap 不存在時 Grafana 的 Pod 卡在 ContainerCreating，等到逾時才失敗。
-- **多出來的 ConfigMap 在三個 release 裝完之後刪**：先列出帶 `gh-self-runner/grafana-dashboard=true` 的 ConfigMap（唯讀、不回報 changed），只對 uid 不在清單裡的刪除。沒有這個 label 的 ConfigMap 一律不碰。
-- Grafana 的 values 裡只有 ConfigMap 的名稱，沒有 dashboard 的 JSON 內容。改一份 JSON 只改那個 ConfigMap，Grafana 的 release 不會因此 `helm upgrade`；kubelet 更新掛進去的檔案後，Grafana 的 file provider 自己重新讀（未驗證）。
-
-Grafana chart 的設定：一個 file provider `gh-self-runner`，資料夾 `CI`，`allowUiUpdates: false`，`path: /var/lib/grafana/dashboards`，`foldersFromFilesStructure: false`。chart 14.7.1 把 `dashboardsConfigMaps` 的每個 key 掛成 `/var/lib/grafana/dashboards/<key>` 這個目錄（靜態查核：讀 chart 的 `_pod.tpl`），provider 的 `path` 指到上一層，file provider 會讀子目錄。`allowUiUpdates: false`：在 UI 或用 API 存檔會被拒，要改就改 repo 的 JSON 再跑 `deploy_observability.yml`。
+- **兩個都是原生 sidecar**：`initDashboards: true`、`initAlerts: true`，加 `restartPolicy: Always` 與 `startupProbe`（`/healthz`，埠同上）。Grafana 在兩個 sidecar 的 startupProbe 都通過之後才啟動，所以一起來就帶著 dashboard 與規則。兩個 sidecar 依序啟動，各有 5 分鐘的寬限（每 2 秒一次、150 次）：`local` 的 sidecar 映像靠 Rosetta 執行，冷啟動到 health server 起來實測要 1 到 2 分多鐘，整個 Pod 到 Ready 約 5 分鐘。chart 在 init 模式下不再 render 一般的 sidecar container，所以每個 sidecar 只出現一次（`tests/test_lgtm_charts.py` 檢查，沒有重複的 container）。
+- **chart 14.7.1 的 init 版告警 sidecar 沒有 reload 的 URL 與帳密**（一般版才有）。不補的話，規則改了、移除時的 `deleteRules` 都要等 Grafana 重啟才生效，所以 `grafana.yaml.j2` 用 `sidecar.alerts.env` 與 `envValueFrom` 補上 `REQ_URL`、`REQ_METHOD`，帳密 `REQ_USERNAME`、`REQ_PASSWORD` 從 admin 的 Secret（`lgtm_grafana_secret`）的 `secretKeyRef` 讀，不寫進 values。
+- **只收 ConfigMap**：`resource: configmap`、`searchNamespace: [monitoring]`，不看 Secret，不看別的 namespace。
+- **RBAC 不用 chart 自己建的**：chart 的 ClusterRole 與 Role 都帶 `configmaps` 加 `secrets` 的 `get`、`list`、`watch`。這個 role 自己建 Role `grafana-sidecar`（`lgtm_grafana_sidecar_role`，`grafana-sidecar-rbac.yaml.j2`）：`monitoring` 裡只有 `configmaps` 的 `get`、`list`、`watch`。chart 用 `rbac.namespaced: true` 加 `rbac.useExistingRole` 只建指到它的 RoleBinding，不建 ClusterRole 與 ClusterRoleBinding。`tests/test_lgtm_charts.py` 檢查整份 render：沒有 ClusterRole、唯一的綁定指到這個 Role、任何 RBAC 物件都沒有 `secrets`。Role 要在安裝 release 之前建好。
+- **provider**：一個 file provider `gh-self-runner`（沿用以前 values 裡的名稱，升級時 Grafana 認得同一個 provider，不會留下孤兒 dashboard），**不寫死資料夾**，`allowUiUpdates: false`（在 UI 或用 API 存檔會被拒，要改就改 repo 的 JSON），`disableDelete: false`（ConfigMap 刪掉、檔案消失時 Grafana 跟著刪 dashboard，移除共用池靠這個），`foldersFromFilesStructure: true`，約每 30 秒（`updateIntervalSeconds` 的預設）重掃。dashboard 放進哪個資料夾由 ConfigMap 的 annotation `gh-self-runner/grafana-folder`（`lgtm_grafana_folder_annotation`，chart 的 `sidecar.dashboards.folderAnnotation`）決定：sidecar 把檔案寫進同名子目錄，Grafana 把子目錄建成同名資料夾，沒有 annotation 的放 General。**provider 寫死資料夾的話，Grafana 每次重掃都會把它建回來**（v13.3.2 的 `storeDashboardsInFolder`），移除共用池後刪了又出現（2026-12-18 在 `local` 實測）；`foldersFromFilesStructure` 只替真的有 dashboard 檔案的目錄建資料夾。
+- **資源**：兩個 sidecar 各一份 `lgtm_resources.grafana_sidecar`（預設與 `local` 都是 cpu 100m、memory 128Mi，requests 等於 limits，Grafana 的 Pod 才維持 Guaranteed）。沒有量測，是推測值。
+- 映像 `quay.io/kiwigrid/k8s-sidecar:2.14.3` 在 `lgtm_images`，一樣是 tag 加 digest、`imagePullPolicy: Never`。
 
 datasource 只有一個：Loki，uid `loki`。
 
@@ -115,25 +114,22 @@ dashboard JSON 的寫法：
 
 | 規則 | 違反時 |
 |---|---|
-| 檔名是 `<uid>.json`，JSON 裡的 `uid` 等於檔名 | 單元測試擋下 |
+| JSON 裡的 `uid` 是 `ci-runner`（`github_runner_dashboard_uid` 從檔案讀，移除時依它查） | 單元測試擋下 |
 | `id: null`、`editable: false` | 單元測試擋下 |
 | 每個面板與每個查詢都明寫 `datasource: {"type": ..., "uid": ...}`，uid 只能是 `loki` | 單元測試擋下 |
 | 整份沒有 `${DS_` 字串、沒有 `__inputs`（那是匯入用的變數，provisioning 不會代換） | 單元測試擋下 |
 | 只用現有的 label：`namespace`、`pod`、`container`，與 JSON 事件的欄位 | 查不到資料，面板顯示 No data |
 
-### Grafana 的告警規則
+告警規則的寫法：
 
-告警規則從 repo provision，放進 Grafana，不經過 UI：
-
-- 規則檔在 `roles/observability_fs/files/alerts/<name>.yaml`，格式是 Grafana 的 file provisioning（`apiVersion: 1`、`groups`），資料夾 `CI`。檔裡只有規則群組，沒有 contact point、notification policy。
-- `alerts.yml` 在安裝 release 之前用 `fileglob` 讀每個檔，解析成 `observability_fs_alerting`（檔名對內容），`grafana.yaml.j2` 放進 chart 的 `alerting` values。chart 把每個 key 放進 Grafana 的 config ConfigMap，掛到 `/etc/grafana/provisioning/alerting/<key>`。**規則在 values 裡，改規則會讓 Grafana 的 release `helm upgrade`**（dashboard 是獨立的 ConfigMap，不會）。
-- 檔案裡不能有連續兩個左大括號：chart 對 `alerting` 的值跑 Helm 的 `tpl`，單元測試擋下。
+- 規則檔是 Grafana 的 file provisioning 格式（`apiVersion: 1`、`groups`），資料夾寫 `CI`（跟 provider 的資料夾同一個標題，Grafana 依標題找或建）。檔裡只有規則群組，沒有 contact point、notification policy。
+- 檔案內容原樣放進 ConfigMap，不經過 Helm 的 `tpl`，所以可以寫 Grafana 的 Go 模板（兩個左大括號）。
 - 每條規則的 `noDataState` 與 `execErrState` 都是 `Alerting`。正常狀態查詢本身要回 0（用 `or vector(0)` 補值），不然正常時反而是 No Data。
 - 在 Grafana UI 改了存不回去。不開 Loki 的 ruler。
 
 ### CI 的告警與 dashboard
 
-共用池的量測（見 [`ci-runner.md`](./ci-runner.md)〈量排隊時間與 runner 能不能接 job〉）由 Grafana 評估告警。規則在 `roles/observability_fs/files/alerts/ci-runner.yaml`，由 `deploy_observability.yml` provision：
+共用池的量測（見 [`ci-runner.md`](./ci-runner.md)〈量排隊時間與 runner 能不能接 job〉）由 Grafana 評估告警。規則在 `roles/github_runner/files/ci-runner-alerts.yaml`，由 `deploy_runner.yml` 放進 Grafana：
 
 - 規則群組 `ci-runner` 放在 `CI` 資料夾，每 1 分鐘評估，`for: 0s`。
 - 不設 contact point，不寄信、不送 Slack；狀態只在 Grafana 的告警頁與 API（`/api/prometheus/grafana/api/v1/alerts`）看得到。沒有人打開告警頁就等於沒有告警。
@@ -154,7 +150,35 @@ dashboard JSON 的寫法：
 
 「runner 不能接 job」的 15 分鐘與「探測程式沒有出現」的 20 分鐘是暫定值。
 
-dashboard `ci-runner`（`roles/observability_fs/files/dashboards/ci-runner.json`）只查 Loki：job 排隊時間的 p95 與 p50（依 repo、事件類型、優先級）、選定時間範圍內的 p95 與 job 數、探測成功率（`success` 加 `covered` 占全部樣本的比例；分子用同一個 repo 的全部樣本乘 0 補齊，全部失敗時顯示 0%，那段時間沒有任何探測樣本才是無資料）、探測的 `queue_seconds`（只算 `success`）、探測失敗數（依結果，不含 `success` 與 `covered`）、`job_cancelled_before_start` 數量、每個 repo 的名額（`repo_slots` 的佔用與上限）與因 repo 上限沒分到名額的次數（`slot_repo_capped`），加告警清單。
+dashboard `ci-runner`（`roles/github_runner/files/ci-runner-dashboard.json`）只查 Loki：job 排隊時間的 p95 與 p50（依 repo、事件類型、優先級）、選定時間範圍內的 p95 與 job 數、探測成功率（`success` 加 `covered` 占全部樣本的比例；分子用同一個 repo 的全部樣本乘 0 補齊，全部失敗時顯示 0%，那段時間沒有任何探測樣本才是無資料）、探測的 `queue_seconds`（只算 `success`）、探測失敗數（依結果，不含 `success` 與 `covered`）、`job_cancelled_before_start` 數量、每個 repo 的名額（`repo_slots` 的佔用與上限）與因 repo 上限沒分到名額的次數（`slot_repo_capped`），加告警清單。
+
+### CI 內容的部署與移除
+
+dashboard 與告警規則的生命週期由 `roles/github_runner` 管，跟共用池一起部署與移除（`deploy_runner.yml`）。為什麼這樣分工見 [ADR-0005](../adr/0005-grafana-sidecars-owned-by-the-runner-role.md)。
+
+**部署（`github_runner_state: present`）**
+
+1. 在動任何東西之前，唯讀確認 `monitoring` 裡的 Grafana Deployment（`github_runner_grafana_deployment`）的 init container 同時有 `grafana-init-sc-dashboard` 與 `grafana-init-sc-alerts`。沒有就停下，訊息要求先跑 `make deploy-observability ENV=<環境>`：沒有 sidecar 的 Grafana 不會收 ConfigMap，放了也不會有 dashboard 與告警，而且沒有任何錯誤。`--check` 時只警告，不停。
+2. 共用池都部署完之後，經 `kube` 的 `apply.yml` 套用兩份 ConfigMap（`ci-grafana.yaml.j2`）：`grafana-dashboard-ci-runner`（資料鍵 `ci-runner.json`，label `gh-self-runner/grafana-dashboard: "true"`，annotation `gh-self-runner/grafana-folder: CI`）與 `grafana-alert-ci-runner`（資料鍵 `ci-runner.yaml`，label `gh-self-runner/grafana-alert: "true"`），都帶 `gh-self-runner/managed-by`。內容沒變就不動。
+
+**升級既有的安裝**：先跑 observability（`helm upgrade` 之後 values 不再帶 `dashboardsConfigMaps` 與 `alerting`），sidecar 認領同名、同 label 的 dashboard ConfigMap，不會多出第二份；舊 values 建的規則還在 Grafana 的資料庫裡，之後 `deploy_runner.yml` 套用的規則用相同的 uid，就地更新，不會重複。
+
+**移除（`github_runner_state: absent`）**：共用池的物件都刪掉之後才做，所以 Grafana 有狀況時不會擋住共用池的移除。每一步都可以重跑。順序是「刪規則、確認、才刪 ConfigMap」：
+
+1. 先進告警 sidecar 查 Grafana 還有沒有這五條規則（唯讀，`--check` 也查）。都沒了（例如重跑移除）就跳過第 2、3 步，不再建只有 `deleteRules` 的那一份再刪掉，所以第二次跑是 `changed=0`。
+2. 告警 ConfigMap 換成只有 `deleteRules`（`apiVersion: 1`、五個 uid、`orgId: 1`）的那一份，名稱、label、資料鍵都不變，sidecar 把同一個檔案換掉並 reload，Grafana 刪掉規則。**Grafana 在檔案消失時不會刪 provisioning 建的規則，只有 `deleteRules` 會刪**；刪不存在的規則不會失敗。uid 從規則檔讀，不另外寫一份。
+3. 進告警 sidecar 容器打 Grafana 的 API，確認每條規則 `GET /api/v1/provisioning/alert-rules/<uid>` 都是 404；還在就每 5 秒重試，最多 24 次（2 分鐘），之後失敗。
+4. 確認之後才刪告警 ConfigMap，再刪 dashboard ConfigMap。東西不在時不算變更。
+5. 等 provider 把 dashboard 刪掉（`GET /api/dashboards/uid/ci-runner` 是 404；每 5 秒、最多 12 次）。
+6. 依標題 `CI`（`github_runner_grafana_folder`）找資料夾，**裡面什麼都沒有才刪**（dashboard、子資料夾、告警規則、library panel 都算），找不到就當作已完成。任何一個清單查詢失敗（404、格式不對）都當錯誤停下，不當成「這類東西沒有」。裡面還有別人放的東西時不刪，只印 `[WARNING]`，不算錯誤。
+
+API 為什麼在 sidecar 容器裡呼叫：`monitoring` 的 NetworkPolicy 只收同 namespace 的連線，Grafana 的映像是 distroless（沒有 shell 與 curl），而 k8s-sidecar 的映像有 Python。`kubectl exec --stdin` 進告警 sidecar，把 `roles/github_runner/files/grafana_api.py` 從 stdin 送進 `python3 -`；帳密是容器自己的環境變數，不經過 Ansible，任何 task 的輸出都不會有密碼。
+
+特殊情況：
+
+- `monitoring` namespace 或 Grafana 的 Deployment 不存在：印 `[WARNING]`，沒有 Grafana 裡的東西可以清；還留著的兩份 ConfigMap 照樣刪（`--ignore-not-found`），不然之後再裝 observability 會把它們放回 Grafana。
+- Deployment 在但沒有兩個 sidecar（舊版的 release，CI 的內容還在 Grafana 的資料庫裡）：停下，要求先跑 `make deploy-observability ENV=<環境>` 再重跑 `make remove-runner ENV=<環境>`。這時共用池已經刪掉了。
+- 叢集讀不到的 `--check`：整段跳過並警告。叢集讀得到的 `--check`，`command` 不執行，不會刪也不會進容器。
 
 ### 誰連得到 monitoring
 
@@ -172,11 +196,11 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 |---|
 | 三個 release 的現況，當成還沒安裝，降版檢查沒有實際驗證 |
 | Grafana 的 admin Secret 在不在 |
-| dashboard ConfigMap 與 NetworkPolicy 跟叢集的差異；叢集裡有哪些帶 label 的 ConfigMap，所以「刪掉多出來的」沒有實際驗證 |
+| sidecar 的 Role 與 NetworkPolicy 跟叢集的差異 |
 
 磁碟檢查在 `--check` 時照跑，它什麼都不寫。
 
-**叢集讀得到時，dry-run 也看不出哪個 helm release 要升級：`helm upgrade --install` 是 command task，`--check` 一律 skipping，不算 changed。** 改了 Alloy 或 Grafana 的 values（例如加 dashboard、改告警規則），dry-run 的 `changed` 只反映 manifest 與映像，正式跑才會升級 release。
+**叢集讀得到時，dry-run 也看不出哪個 helm release 要升級：`helm upgrade --install` 是 command task，`--check` 一律 skipping，不算 changed。** 改了 Alloy 或 Grafana 的 values（例如改 sidecar 的設定），dry-run 的 `changed` 只反映 manifest 與映像，正式跑才會升級 release。
 
 ## 3. 相依與資料合約
 
@@ -187,8 +211,11 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 | 三個 chart 的 repo、名稱、版本、sha256 | `group_vars/all/versions.yml` 的 `lgtm_charts` |
 | 映像的 tag 與 digest | `group_vars/all/images.yml` 的 `lgtm_images` |
 | 保留、大小、資源、寫入上限、磁碟門檻、positions 目錄 | `group_vars/all/lgtm.yml` |
-| dashboard 的 JSON | `roles/observability_fs/files/dashboards/<uid>.json` |
-| 告警規則 | `roles/observability_fs/files/alerts/<name>.yaml` |
+| sidecar 的映像 | `group_vars/all/images.yml` 的 `lgtm_images`（`k8s-sidecar`） |
+| sidecar 的 label、資料夾、Role 名稱、資源 | `group_vars/all/lgtm.yml`（`lgtm_grafana_*`、`lgtm_resources.grafana_sidecar`） |
+| dashboard 的 JSON | `roles/github_runner/files/ci-runner-dashboard.json` |
+| 告警規則 | `roles/github_runner/files/ci-runner-alerts.yaml` |
+| ConfigMap 與 Grafana 容器的名稱、移除時的等待次數 | `group_vars/all/github_runner.yml`（`github_runner_grafana_*`） |
 
 > **改了 chart 版本或 values，`lgtm_images` 要跟著重查：映像清單是 chart 在這組 values 下 render 出來的 image，chart 換了映像而清單沒換，打包不會報錯，Pod 會停在 `ErrImageNeverPull`。** `tests/test_lgtm_charts.py` 會 render 並比對（需要 helm 與外網；本機沒有 helm 時跳過，CI 一定要有）。
 
@@ -200,12 +227,17 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 |---|---|---|
 | Loki 的位址 | `http://loki.monitoring.svc.cluster.local:3100` | `alloy.yaml.j2` 送；`grafana.yaml.j2` 的 datasource 讀 |
 | 資料來源的 uid | `loki` | `grafana.yaml.j2`；dashboard 的每個查詢；告警規則 |
-| dashboard 的 ConfigMap | `grafana-dashboard-<uid>`，在 `monitoring`，資料鍵 `<uid>.json`，label `gh-self-runner/grafana-dashboard: "true"` 與 `gh-self-runner/managed-by: gh-self-runner` | `observability_fs` 建與刪；Grafana 的 `dashboardsConfigMaps` 讀 |
-| Grafana 的 provider | 一個 file provider，`path: /var/lib/grafana/dashboards`，資料夾 `CI`，`allowUiUpdates: false` | `grafana.yaml.j2` |
+| dashboard 的 ConfigMap | `grafana-dashboard-ci-runner`，在 `monitoring`，資料鍵 `ci-runner.json`，label `gh-self-runner/grafana-dashboard: "true"` 與 `gh-self-runner/managed-by: gh-self-runner` | `github_runner` 建與刪；Grafana 的 dashboard sidecar（`grafana.yaml.j2` 的 `sidecar.dashboards.label`）讀 |
+| 告警的 ConfigMap | `grafana-alert-ci-runner`，在 `monitoring`，資料鍵 `ci-runner.yaml`，label `gh-self-runner/grafana-alert: "true"` 與 `gh-self-runner/managed-by: gh-self-runner`。移除時換成只有 `deleteRules` 的內容，名稱、label、資料鍵要一樣 | `github_runner` 建、換、刪；Grafana 的告警 sidecar 讀 |
+| Grafana 的 provider | 一個 file provider `gh-self-runner`，不寫死資料夾，`foldersFromFilesStructure: true`，`allowUiUpdates: false`，`disableDelete: false`；資料夾由 ConfigMap 的 annotation `gh-self-runner/grafana-folder` 決定 | `grafana.yaml.j2` |
+| CI 資料夾的標題 | `CI` | `github_runner_grafana_folder`：dashboard ConfigMap 的 annotation；告警規則檔的 `folder`；`github_runner` 移除時依標題刪 |
+| Grafana 的 Deployment 與 sidecar 的名稱 | `grafana`、`grafana-init-sc-dashboard`、`grafana-init-sc-alerts` | chart 14.7.1 取的名字；`github_runner` 套用前確認、移除時 `kubectl exec` 進去；`tests/test_lgtm_charts.py` 對照 render 的結果 |
+| sidecar 的 Role | `grafana-sidecar`（`lgtm_grafana_sidecar_role`），只有 `configmaps` 的 `get`、`list`、`watch` | `observability_fs` 建；chart 的 RoleBinding 讀（`rbac.useExistingRole`） |
 | log 的 label | `namespace`、`pod`、`container` | `alloy.yaml.j2` 加；告警規則與 dashboard 查 |
 | 事件的名稱與欄位 | 見 [`ci-runner.md`](./ci-runner.md)〈stdout 事件〉 | listener 與探測印；告警規則與 dashboard 查；`tests/ci_events.py` 鎖住 |
 
 ### 驗證到哪裡
 
-- 單元測試鎖住：dashboard JSON 的格式、uid 與資料來源（`tests/test_grafana_dashboards.py`）；Grafana、Loki、Alloy 的 values 在三個 chart 下 render 出來的物件，含一個 file provider、`allowUiUpdates: false`、`dashboardsConfigMaps` 跟檔案一一對應、values 裡沒有 dashboard 內容、Alloy 的 ClusterRole 與唯讀掛載、`alloy validate` 驗設定檔語法（`tests/test_lgtm_charts.py`，需要 helm、docker 與外網）；告警規則的查詢、container 限定與 repo 清單（`tests/test_ci_runner_alerts.py`）；觀測元件是 Guaranteed（`tests/test_guaranteed_qos.py`）；磁碟檢查的判斷（`tests/test_observability_fs.py`）；叢集讀不到時 dry-run 跑得完（`tests/test_check_mode.py`）。
-- **這個 repo 還沒在任何主機上部署過觀測元件。** 還沒驗：三個 release 都是 `deployed`、重跑 `changed=0`；dashboard 在 `CI` 資料夾、是 provisioned；告警規則已載入；Alloy 實際收到 `ci-runners` 的事件；Pod 重建後 positions 從上次的位置接著讀；`lgtm_resources` 是 Alloy 還收 metric 與 trace 時量的，只收 log 之後的用量要重量（`local` 已先把 Loki 與 Alloy 縮到 512Mi，也還沒驗）；`lgtm_limits` 與 `lgtm_min_free_gb` 沒有量測依據。
+- 單元測試鎖住：dashboard JSON 的格式、uid 與資料來源，與 Grafana 的 provider 設定（`tests/test_grafana_dashboards.py`）；Grafana、Loki、Alloy 的 values 在三個 chart 下 render 出來的物件，含兩個原生 sidecar 沒有重複的 container、startupProbe 的埠、只收帶 label 的 ConfigMap、告警 sidecar 有 reload 的帳密、values 裡沒有 CI 內容、**Grafana 的 ServiceAccount 在整份 render 裡沒有任何 `secrets` 權限**、Alloy 的 ClusterRole 與唯讀掛載、`alloy validate` 驗設定檔語法（`tests/test_lgtm_charts.py`，需要 helm、docker 與外網）；告警規則的查詢、container 限定與 repo 清單（`tests/test_ci_runner_alerts.py`）；ConfigMap 的模板、移除的順序與條件、`grafana_api.py` 對本機假 Grafana 的行為（`tests/test_ci_grafana.py`）；觀測元件是 Guaranteed（`tests/test_guaranteed_qos.py`）；磁碟檢查的判斷（`tests/test_observability_fs.py`）；叢集讀不到時 dry-run 跑得完（`tests/test_check_mode.py`）。
+- **在 `local` 實際看到的（2026-12-18）**：三個 release 部署成功；兩個原生 sidecar 先同步完 Grafana 才啟動（冷啟動時告警 sidecar 要 1 到 2 分多鐘，整個 Pod 約 5 分鐘到 Ready，startupProbe 因此給 5 分鐘）；`rbac.useExistingRole` 的 Role 夠 sidecar 讀 ConfigMap，Grafana 的 ServiceAccount 在 `ci-runners`、`monitoring`、`kube-system`、`default` 都讀不到 Secret，chart 舊的 ClusterRole 已經不在；從舊版升級時 sidecar 認領既有的 dashboard ConfigMap，dashboard 只有一份；五條告警規則載入、health 是 `ok`，探測恢復後原本 firing 的兩條自己解除；Alloy 收到 `ci-runners` 的事件，dashboard 有資料；`make remove-runner` 進原生 sidecar 跑 `grafana_api.py`，`deleteRules` 刪掉五條規則（每條都是 404），dashboard 在 ConfigMap 刪除後消失，資料夾用 API 刪得掉——但當時 provider 寫死資料夾，30 秒內又被建回來，所以改成由 annotation 決定資料夾。
+- 還沒驗：改成 annotation 決定資料夾之後，dashboard 仍在 `CI`、移除後資料夾不再出現；重跑移除是 `changed=0`；重跑部署 `changed=0`；Grafana 不存在、或還是舊版（沒有 sidecar）時的移除；Pod 重建後 positions 從上次的位置接著讀；`lgtm_resources` 是 Alloy 還收 metric 與 trace 時量的，只收 log 之後的用量要重量（`local` 已先把 Loki 與 Alloy 縮到 512Mi）；sidecar 的 100m、128Mi 與等待的次數是推測值；`lgtm_limits` 與 `lgtm_min_free_gb` 沒有量測依據。

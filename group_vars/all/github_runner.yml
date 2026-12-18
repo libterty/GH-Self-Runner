@@ -17,7 +17,7 @@ github_runner_namespace: ci-runners
 #   url：repo 的網址 https://github.com/<owner>/<repo>（repo 層級，不是組織層級）
 # 沒有 Pod 數：同時最多幾個 runner 由 github_runner_max_runners 與 listener 的降載決定。
 # repo 一定要是 private：部署前不帶憑證查 GitHub API，回 404 才部署。
-# 加減 repo 時，roles/observability_fs/files/alerts/ci-runner.yaml 的 ci-runner-probe-failing 要一起改（測試會擋）。
+# 加減 repo 時，roles/github_runner/files/ci-runner-alerts.yaml 的 ci-runner-probe-failing 要一起改（測試會擋）。
 github_runner_repos:
   - name: floci-bedrock-cli-demo-ci
     url: https://github.com/libterty/floci-bedrock-cli-demo-ci
@@ -125,3 +125,29 @@ github_runner_probe_skip_window_minutes: 10
 # 不對時探測會回 dispatch_failed
 github_runner_probe_refs: {}
 github_runner_probe_default_ref: main
+
+# --- CI 的 Grafana dashboard 與告警規則（roles/github_runner/tasks/grafana_*.yml）---
+# 內容是 roles/github_runner/files/ 的 ci-runner-dashboard.json 與 ci-runner-alerts.yaml，放進 monitoring namespace 的
+# ConfigMap，由 Grafana 的 sidecar 收進去（label 與資料夾的 annotation 名稱在 group_vars/all/lgtm.yml）。
+# ConfigMap 的名稱：dashboard 沿用以前 observability 建的那份，升級時不會多出第二份。
+github_runner_grafana_dashboard_configmap: grafana-dashboard-ci-runner
+# CI 的 dashboard 與告警規則放進的 Grafana 資料夾：dashboard 的 ConfigMap 用 lgtm_grafana_folder_annotation 帶這個標題，
+# 告警規則檔（files/ci-runner-alerts.yaml）的 folder 也寫這個（Grafana 依標題找或建，兩邊落在同一個）。
+# 移除共用池時依標題刪掉它（空的才刪）
+github_runner_grafana_folder: CI
+github_runner_grafana_alerts_configmap: grafana-alert-ci-runner
+# ConfigMap 的 key 就是 sidecar 寫進 Grafana 目錄的檔名。移除時換成只有 deleteRules 的那一份，要用同一個 key，
+# sidecar 才是把同一個檔案換掉，不是多放一個檔案（兩個檔案的規則會互相衝突）
+github_runner_grafana_dashboard_key: ci-runner.json
+github_runner_grafana_alerts_key: ci-runner.yaml
+# Grafana 的 Deployment 與 chart 替兩個 sidecar 取的名稱（tests/test_lgtm_charts.py 對照 render 出來的）。
+# 套用前確認它們在，才知道 observability 已經是帶 sidecar 的版本
+github_runner_grafana_deployment: grafana
+github_runner_grafana_dashboard_sidecar: grafana-init-sc-dashboard
+github_runner_grafana_alerts_sidecar: grafana-init-sc-alerts
+# 移除時等 Grafana 刪掉規則與 dashboard：每 delay 秒問一次，最多 retries 次，之後失敗。
+# 規則：sidecar 寫檔、reload、Grafana 套用 deleteRules，幾秒內；dashboard：sidecar 刪檔並 reload，
+# 沒有 reload 時 provider 每 30 秒掃一次。2 分鐘與 1 分鐘是推測值，沒有在部署環境量過
+github_runner_grafana_wait_delay_seconds: 5
+github_runner_grafana_alerts_wait_retries: 24
+github_runner_grafana_dashboard_wait_retries: 12

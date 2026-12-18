@@ -138,7 +138,7 @@ def test_bundle_packs_exactly_the_union_of_image_lists() -> None:
     refs = [image["ref"] for image in packed]
     expected = sorted(image["ref"] for name in IMAGE_LISTS for image in images[name])
     print(f"打包 {len(refs)} 個第三方映像，images.yml 共 {len(expected)} 個")
-    assert len(expected) == 4
+    assert len(expected) == 5
     assert sorted(refs) == expected
     assert len(set(refs)) == len(refs)
     assert not any("gh-self-runner" in ref for ref in refs)

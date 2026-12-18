@@ -1,0 +1,15 @@
+{# Grafana 的 dashboard 與告警 sidecar 讀 ConfigMap 用的 Role。只有 monitoring namespace 的 configmaps，
+   而且只讀（get、list、watch）：沒有 secrets，沒有 cluster 層級的權限。
+   Grafana chart 用 rbac.useExistingRole 只建指到它的 RoleBinding（grafana.yaml.j2），
+   chart 自己建的 ClusterRole 與 Role 都帶 secrets，所以不用。tests/test_lgtm_charts.py 檢查整份 render 沒有 secrets。 #}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ lgtm_grafana_sidecar_role }}
+  namespace: {{ lgtm_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]

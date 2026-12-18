@@ -3,7 +3,9 @@
 # apply 用 kube、helm 用 infra_helm_path、chart 放 infra_deploy_dir/charts、label 用 infra_managed_by。
 # 映像由 deploy_observability.yml 在這個 role 之前匯入（lgtm_images）。
 # 順序：磁碟檢查、namespace、Alloy 的 storage 目錄、Grafana 的密碼、chart、降版檢查、
-# dashboard 的 ConfigMap、告警規則、三個 release、刪多出來的 dashboard ConfigMap、NetworkPolicy。
+# Grafana sidecar 的 Role、三個 release、NetworkPolicy。
+# 這個 role 不帶 CI 的 dashboard 與告警規則：它們由 roles/github_runner 放進帶 label 的 ConfigMap，
+# Grafana 的 sidecar 收進去（docs/spec/observability.md〈CI 的告警與 dashboard〉）。
 # 前提：k3s 在了、deploy_k3s.yml 已經把 infra_helm_path 與 infra_deploy_dir/{manifests,charts} 準備好。
 # 第一步先量磁碟：空間不夠就停，什麼都還沒改。
 - name: Check the free disk space for the observability stack
@@ -15,6 +17,7 @@
   ansible.builtin.set_fact:
     observability_fs_manifest_namespace: "{{ lookup('ansible.builtin.template', 'monitoring-namespace.yaml.j2') }}"
     observability_fs_manifest_networkpolicy: "{{ lookup('ansible.builtin.template', 'monitoring-networkpolicy.yaml.j2') }}"
+    observability_fs_manifest_sidecar_rbac: "{{ lookup('ansible.builtin.template', 'grafana-sidecar-rbac.yaml.j2') }}"
 
 - name: Create the namespace of the observability stack
   ansible.builtin.include_role:
@@ -52,14 +55,15 @@
     loop_var: observability_fs_release
     label: "{{ observability_fs_release }}"
 
-# 要在 release 之前：helm 帶 --wait，Grafana 掛不到 ConfigMap 就起不來。
-# 這一步也列出 observability_fs_dashboards，grafana.yaml.j2 的 dashboardsConfigMaps 會用到
-- name: Apply the Grafana dashboards
-  ansible.builtin.include_tasks: dashboards.yml
-
-# Grafana 的 values 要用到 observability_fs_alerting，release 之前先讀進來
-- name: Load the Grafana alert rules
-  ansible.builtin.include_tasks: alerts.yml
+# 要在 release 之前：chart 的 RoleBinding 指到這個 Role（rbac.useExistingRole）。
+# 沒有 secrets 的權限，所以 Grafana 的 sidecar 只讀得到 ConfigMap
+- name: Create the read-only Role of the Grafana sidecars
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: monitoring-grafana-sidecar-rbac
+    kube_manifest: "{{ observability_fs_manifest_sidecar_rbac }}"
 
 - name: Install each release
   ansible.builtin.include_tasks: release.yml
@@ -67,10 +71,6 @@
   loop_control:
     loop_var: observability_fs_release
     label: "{{ observability_fs_release }}"
-
-# 要在 release 之後：Grafana 的 values 不再指到它，才刪得掉而不讓 Pod 掛不上
-- name: Remove the Grafana dashboards that are no longer in the repo
-  ansible.builtin.include_tasks: dashboards_prune.yml
 
 - name: Restrict who can reach the monitoring namespace
   ansible.builtin.include_role:

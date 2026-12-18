@@ -10,9 +10,9 @@
 # 機器的大小（Phase 0 實測）：8 核、約 8 GiB 記憶體、磁碟剩約 17 GiB。下面的數字都照這台算，
 # 換了機器大小要重算。記憶體的分配（limits，MiB）：
 #   系統與 k3s（server、containerd、CoreDNS、Traefik、local-path、metrics-server，加 Rosetta）預留約 1536
-#   觀測元件 2688（Loki 512、Grafana 1536、Alloy 512、config reloader 128）
+#   觀測元件 2944（Loki 512、Grafana 1536、Alloy 512、config reloader 128、Grafana 的兩個 sidecar 各 128）
 #   2 個 runner 4096、listener 256、探測 256
-#   合計約 8832，比 8 GiB 多約 0.6 GiB：只有兩個 runner 同時用滿 limits 時才會超過，runner 平常用不到
+#   合計約 9088，比 8 GiB 多約 0.9 GiB：只有兩個 runner 同時用滿 limits 時才會超過，runner 平常用不到
 #   limits（實測尖峰 886Mi）。真的不夠時把 OrbStack 的記憶體上限拉高（orb config set memory_mib）
 
 # 主機是 arm64：k3s、k3s 自帶的映像與 helm 用 arm64。runner、工具與觀測元件的映像維持 amd64（image_arch），
@@ -61,6 +61,7 @@ lgtm_resources:
   grafana: {requests: {cpu: 1000m, memory: 1536Mi}, limits: {cpu: 1000m, memory: 1536Mi}}
   alloy: {requests: {cpu: 300m, memory: 512Mi}, limits: {cpu: 300m, memory: 512Mi}}
   alloy_config_reloader: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
+  grafana_sidecar: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
 # PVC 的大小（local-path 不真的限制用量，是分配與磁碟檢查的依據）：預設 Loki 10Gi、Grafana 2Gi 加起來 12Gi，
 # 照預設的算法要剩 21 GB 以上，這台只剩約 17 GiB。本機只有一個 repo 的 log，30 天也遠小於 4Gi
 lgtm_disk:

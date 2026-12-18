@@ -36,10 +36,6 @@ def _variables(**overrides: Any) -> dict[str, Any]:
         **group_vars("versions.yml"),
         **group_vars("images.yml"),
         **group_vars("lgtm.yml"),
-        # 正式環境由 dashboards.yml 用 fileglob 列 files/dashboards/ 得到（檔名就是 uid）
-        "observability_fs_dashboards": ["ci-runner"],
-        # 正式環境由 alerts.yml 讀 files/alerts/*.yaml 得到（檔名對解析後的內容）
-        "observability_fs_alerting": {},
     }
     variables.update(overrides)
     return variables
@@ -70,7 +66,7 @@ def test_the_role_has_the_files_the_design_asks_for() -> None:
     templates = {p.name for p in (ROLES / "observability_fs" / "templates").iterdir()}
     assert templates == {
         "alloy.yaml.j2",
-        "dashboard-configmaps.yaml.j2",
+        "grafana-sidecar-rbac.yaml.j2",
         "grafana.yaml.j2",
         "loki.yaml.j2",
         "monitoring-namespace.yaml.j2",
@@ -78,7 +74,17 @@ def test_the_role_has_the_files_the_design_asks_for() -> None:
     }
     assert (FS / "main.yml").is_file()
     files = {p.name for p in (ROLES / "observability_fs" / "files").iterdir() if p.is_file()}
+    # 沒有 CI 的 dashboard 與告警規則：那些由 github_runner role 放進 ConfigMap
     assert files == {"disk_check.py"}
+    assert {p.name for p in FS.glob("*.yml")} == {
+        "check.yml",
+        "chart.yml",
+        "disk.yml",
+        "grafana_secret.yml",
+        "installed.yml",
+        "main.yml",
+        "release.yml",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +107,7 @@ def test_every_helm_call_uses_the_infra_helm_and_the_secret_driver() -> None:
         assert task["environment"] == {"HELM_DRIVER": "secret"}, task["name"]
         assert "--kubeconfig" in argv, task["name"]
         assert argv[argv.index("--kubeconfig") + 1] == "/etc/rancher/k3s/k3s.yaml"
-    # dashboard 的 ConfigMap 是 kubectl 建與刪的，只看 helm 的 task 有沒有提到 configmap
+    # helm 的 task 只裝 release，不碰 ConfigMap
     text = " ".join(str(t) for t in _helm_tasks()).lower()
     assert "configmap" not in text
     assert "helm_driver=configmap" not in text
@@ -122,12 +128,12 @@ def test_observability_fs_uses_kube_and_infra_helm() -> None:
         if p.is_file() and p.suffix in {".yml", ".j2"}
     }
     print(f"掃了 {len(texts)} 個檔案")
-    assert len(texts) >= 15
+    assert len(texts) >= 12
     tasks = tasks_in(FS / "main.yml")
     applied = [
         t for t in tasks if (t.get("ansible.builtin.include_role") or {}).get("name") == "kube"
     ]
-    assert len(applied) == 2
+    assert len(applied) == 3
     assert {t["ansible.builtin.include_role"]["tasks_from"] for t in applied} == {"apply.yml"}
     helm = _helm_tasks()
     assert len(helm) >= 3
@@ -378,13 +384,9 @@ def test_the_role_runs_in_the_order_the_releases_need() -> None:
         "Settle the Grafana admin password",
         "Copy and verify each chart",
         "Check each release before installing any",
-        # helm 帶 --wait：dashboardsConfigMaps 指到的 ConfigMap 要先在，Grafana 的 Pod 才起得來
-        "Apply the Grafana dashboards",
-        # alerting 的 values 在 release 的 values 裡，要先讀進來
-        "Load the Grafana alert rules",
+        # chart 的 RoleBinding 指到這個 Role（rbac.useExistingRole）：先建好
+        "Create the read-only Role of the Grafana sidecars",
         "Install each release",
-        # 多出來的在 release 裝完（values 已經不指到它）之後才刪
-        "Remove the Grafana dashboards that are no longer in the repo",
         "Restrict who can reach",
     ]
     positions = [next(i for i, n in enumerate(names) if n.startswith(o)) for o in ordered]
@@ -405,27 +407,44 @@ def test_manifests_are_applied_with_kube() -> None:
         for t in main
         if t.get("ansible.builtin.include_role", {}).get("tasks_from") == "apply.yml"
     ]
-    assert len(applied) == 2
+    assert len(applied) == 3
     names = {t["vars"]["kube_manifest_name"] for t in applied}
-    assert names == {"monitoring-namespace", "monitoring-networkpolicy"}
+    assert names == {
+        "monitoring-namespace",
+        "monitoring-grafana-sidecar-rbac",
+        "monitoring-networkpolicy",
+    }
     for task in applied:
         assert task["ansible.builtin.include_role"]["name"] == "kube"
-    # dashboard 的 ConfigMap 在 dashboards.yml 套用，同樣走 kube
-    (dashboards,) = [
-        t
-        for t in tasks_in(FS / "dashboards.yml")
-        if t.get("ansible.builtin.include_role", {}).get("tasks_from") == "apply.yml"
+        assert task["vars"]["kube_manifest"].startswith("{{ observability_fs_manifest_")
+
+
+def test_the_role_no_longer_owns_or_prunes_any_dashboard_or_alert() -> None:
+    """CI 的 dashboard 與告警由 github_runner 放 ConfigMap。這個 role 若還去刪帶 label 的
+    ConfigMap，會把 runner 那邊的 ConfigMap 當成多出來的刪掉。"""
+    text = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (ROLES / "observability_fs").rglob("*")
+        if p.is_file() and p.suffix in {".yml", ".j2", ".json", ".yaml"}
+    )
+    for word in ("dashboards_prune", "observability_fs_dashboards", "observability_fs_alerting"):
+        assert word not in text, word
+    deletes = [
+        t["name"]
+        for t in _all_fs_tasks()
+        if module_of(t) == "ansible.builtin.command" and kubectl_verb(argv_text(t)) == "delete"
     ]
-    assert dashboards["ansible.builtin.include_role"]["name"] == "kube"
-    assert dashboards["vars"]["kube_manifest_name"] == "monitoring-grafana-dashboards"
+    assert deletes == []
 
 
-def test_the_dashboard_steps_are_included_from_main() -> None:
+def test_the_sidecar_role_is_applied_before_the_releases_from_a_rendered_fact() -> None:
     main = tasks_in(FS / "main.yml")
-    apply = _named(main, "Apply the Grafana dashboards")
-    prune = _named(main, "Remove the Grafana dashboards that are no longer in the repo")
-    assert apply["ansible.builtin.include_tasks"] == "dashboards.yml"
-    assert prune["ansible.builtin.include_tasks"] == "dashboards_prune.yml"
+    render = _named(main, "Render the manifests of the observability stack")
+    assert "grafana-sidecar-rbac.yaml.j2" in str(render)
+    apply = _named(main, "Create the read-only Role of the Grafana sidecars")
+    assert apply["ansible.builtin.include_role"] == {"name": "kube", "tasks_from": "apply.yml"}
+    names = [t["name"] for t in main]
+    assert names.index(apply["name"]) < names.index("Install each release")
 
 
 def test_the_role_does_not_import_images_itself() -> None:
@@ -499,7 +518,7 @@ def test_chart_files_are_private_to_root_and_go_to_infra_deploy_dir_charts() -> 
 
 def test_every_lgtm_image_is_a_tag_plus_digest_of_a_single_platform_manifest() -> None:
     images = group_vars("images.yml")["lgtm_images"]
-    assert len(images) == 4
+    assert len(images) == 5
     assert len({i["ref"] for i in images}) == len(images)
     for image in images:
         name, _, tag = image["ref"].rpartition(":")
@@ -551,7 +570,7 @@ def test_manifests_are_rendered_into_variables_in_the_own_role_first() -> None:
     main = tasks_in(FS / "main.yml")
     render = _named(main, "Render the manifests of the observability stack")
     facts = render["ansible.builtin.set_fact"]
-    assert len(facts) == 2
+    assert len(facts) == 3
     assert all("lookup('ansible.builtin.template'" in v for v in facts.values())
     applied = [
         t

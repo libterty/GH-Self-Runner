@@ -1,0 +1,31 @@
+{# 共用池的 Grafana 內容：CI 的 dashboard 與告警規則，各一份 ConfigMap，放在 monitoring namespace。
+   Grafana 的兩個 sidecar（observability_fs 的 grafana.yaml.j2）只收帶下面兩個 label 的 ConfigMap，
+   寫進 Grafana 的 dashboard 與 provisioning/alerting 目錄。資料的 key 就是檔名。
+   dashboard 的名稱與 label 沿用以前 observability 建的那份：升級時 sidecar 認領它，不會多出第二份。
+   內容用 to_json 寫成 YAML 的雙引號字串：引號、反斜線、中文與 Go 模板的兩個左大括號都原樣保留。
+   移除時換成只有 deleteRules 的那一份：ci-grafana-alert-delete.yaml.j2，ConfigMap 名稱、label、key 都要一樣。 #}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ github_runner_grafana_dashboard_configmap }}
+  namespace: {{ lgtm_namespace }}
+  labels:
+    {{ lgtm_grafana_dashboard_label }}: "true"
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+  annotations:
+    # sidecar 把檔案寫進這個名稱的子目錄，Grafana 把子目錄建成同名資料夾
+    {{ lgtm_grafana_folder_annotation }}: {{ github_runner_grafana_folder }}
+data:
+  {{ github_runner_grafana_dashboard_key }}: {{ lookup('ansible.builtin.file', role_path ~ '/files/ci-runner-dashboard.json') | to_json }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ github_runner_grafana_alerts_configmap }}
+  namespace: {{ lgtm_namespace }}
+  labels:
+    {{ lgtm_grafana_alert_label }}: "true"
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+data:
+  {{ github_runner_grafana_alerts_key }}: {{ lookup('ansible.builtin.file', role_path ~ '/files/ci-runner-alerts.yaml') | to_json }}

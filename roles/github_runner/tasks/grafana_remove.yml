@@ -1,0 +1,277 @@
+# 移除 CI 的 dashboard 與告警規則（absent.yml 在共用池都刪掉之後 include；最後才做，Grafana 有狀況不會擋住共用池的移除）。
+# 順序是「刪規則、確認、才刪 ConfigMap」：
+#   0. 先查 Grafana 還有沒有這五條規則：都沒了（重跑移除）就跳過 1、2，第二次跑 changed=0。
+#   1. 告警 ConfigMap 換成只有 deleteRules 的那一份：sidecar 寫檔並 reload，Grafana 刪掉五條規則。
+#      Grafana 在檔案消失時不會刪 provisioning 建的規則，只有 deleteRules 會刪（刪不存在的規則不會失敗，重跑安全）。
+#   2. 進 sidecar 容器打 Grafana 的 API，確認五條規則都查不到（404），有逾時。
+#   3. 確認之後才刪告警 ConfigMap，再刪 dashboard ConfigMap。
+#   4. 等 provider 把 dashboard 刪掉（disableDelete: false），再依標題刪掉空了的 CI 資料夾：
+#      裡面還有任何東西就不刪，只警告（不是錯誤）。
+# API 在 alerts sidecar 容器裡呼叫（files/grafana_api.py 從 stdin 送進去）：monitoring 的 NetworkPolicy 只收同 namespace，
+# Grafana 的映像是 distroless。帳密是容器自己的環境變數，不經過 Ansible，也不會出現在這些 task 的輸出。
+# 叢集讀不到（--check 的乾淨主機）時全部跳過；--check 時 command 預設不執行，不會刪也不會 exec，
+# 兩個等待的 task 明寫 not ansible_check_mode：它們是唯讀（changed_when: false），--check 沒有刪掉東西，等不到結果。
+
+# 規則的 uid 與 dashboard 的 uid 從 repo 的檔案讀，不另外寫一份；
+# 三個 set_fact 放在最前面：kube 的 apply.yml 要先 render 成變數（tests/test_include_role.py）
+- name: Read the alert rule uids from the rule file
+  ansible.builtin.set_fact:
+    github_runner_alert_uids: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/files/ci-runner-alerts.yaml') | from_yaml).groups
+         | map(attribute='rules') | flatten | map(attribute='uid') | list }}
+
+- name: Read the dashboard uid from the dashboard file
+  ansible.builtin.set_fact:
+    github_runner_dashboard_uid: "{{ (lookup('ansible.builtin.file', role_path ~ '/files/ci-runner-dashboard.json') | from_json).uid }}"
+
+- name: Render the alert ConfigMap that only deletes the rules
+  ansible.builtin.set_fact:
+    github_runner_grafana_delete_manifest: "{{ lookup('ansible.builtin.template', 'ci-grafana-alert-delete.yaml.j2') }}"
+
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+- name: Read the sidecars of the Grafana Deployment
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - get
+      - deployment
+      - "{{ github_runner_grafana_deployment }}"
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --ignore-not-found
+      - --output
+      - jsonpath={.metadata.name} {.spec.template.spec.initContainers[*].name}
+  register: github_runner_grafana_read
+  changed_when: false
+  check_mode: false
+  when: kube_cluster_reachable | bool
+
+- name: Warn that Grafana was not looked at in this dry-run
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] --check：叢集還不存在（k3s 沒裝或 API 沒回應），沒有查 Grafana 裡有沒有 CI 的 dashboard 與告警；
+      正式跑時會先刪規則、確認、再刪 ConfigMap 與空的 {{ github_runner_grafana_folder }} 資料夾。
+  when: not (kube_cluster_reachable | bool)
+
+# namespace 或 Deployment 不在：沒有東西在 Grafana 裡，沒有什麼要清。
+# 但 ConfigMap 可能還在（namespace 留著、Grafana 被拆了）：之後再裝 observability 會把它們放回 Grafana，所以照樣刪
+- name: Warn that there is no Grafana to clean
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] {{ lgtm_namespace }} namespace 或 Grafana 的 Deployment（{{ github_runner_grafana_deployment }}）不存在，
+      沒有 Grafana 裡的告警規則、dashboard 與 {{ github_runner_grafana_folder }} 資料夾可以清；只刪還留著的 ConfigMap。
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length == 0
+
+- name: Delete the leftover Grafana ConfigMaps when Grafana is gone
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - delete
+      - configmap
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --ignore-not-found
+      - "{{ github_runner_grafana_dashboard_configmap }}"
+      - "{{ github_runner_grafana_alerts_configmap }}"
+  register: github_runner_grafana_leftover_deleted
+  changed_when: github_runner_grafana_leftover_deleted.stdout | length > 0
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length == 0
+
+# 有 Deployment 但沒有 sidecar：舊版的 release，CI 的內容還在 Grafana 的資料庫裡（舊 values 建的），
+# 這裡沒有 sidecar 可以進去清。共用池已經刪掉了，停在這裡並講清楚怎麼補
+- name: Stop when Grafana has no sidecars to clean through
+  ansible.builtin.assert:
+    that:
+      - github_runner_grafana_dashboard_sidecar in github_runner_grafana_read.stdout.split()
+      - github_runner_grafana_alerts_sidecar in github_runner_grafana_read.stdout.split()
+    fail_msg: >-
+      共用池已經刪掉，但 Grafana 的 Deployment {{ github_runner_grafana_deployment }} 沒有 dashboard 與告警的 sidecar
+      （init container 是「{{ github_runner_grafana_read.stdout }}」），CI 的告警規則與 dashboard 還留在 Grafana 裡。
+      先跑 make deploy-observability ENV=<環境> 升級 Grafana，再重跑 make remove-runner ENV=<環境>。
+    quiet: true
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length > 0
+
+# 規則上一次就刪掉了（重跑移除）時，不再建只有 deleteRules 的那一份再刪掉：第二次跑要 changed=0。
+# 唯讀，--check 也查，dry-run 才看得出會不會改。0 都沒了、1 還有；2 是連不上或帳密不對，直接失敗
+- name: Check whether Grafana still has the CI alert rules
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - exec
+      - --stdin
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - "deployment/{{ github_runner_grafana_deployment }}"
+      - --container
+      - "{{ github_runner_grafana_alerts_sidecar }}"
+      - --
+      - python3
+      - "-"
+      - alert-rules-gone
+      - "{{ github_runner_alert_uids | join(',') }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
+  register: github_runner_grafana_rules_present
+  changed_when: false
+  failed_when: github_runner_grafana_rules_present.rc not in [0, 1]
+  check_mode: false
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length > 0
+
+- name: Replace the alert ConfigMap with one that only deletes the rules
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: ci-grafana-alert-delete
+    kube_manifest: "{{ github_runner_grafana_delete_manifest }}"
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length > 0
+    - github_runner_grafana_rules_present.rc == 1
+
+# rc 1 是規則還在：繼續等；0 成功；2 是真的出錯（連不上、帳密不對）：不重試，直接失敗
+- name: Wait until Grafana has deleted every alert rule
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - exec
+      - --stdin
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - "deployment/{{ github_runner_grafana_deployment }}"
+      - --container
+      - "{{ github_runner_grafana_alerts_sidecar }}"
+      - --
+      - python3
+      - "-"
+      - alert-rules-gone
+      - "{{ github_runner_alert_uids | join(',') }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
+  register: github_runner_grafana_rules_wait
+  until: github_runner_grafana_rules_wait.rc != 1
+  retries: "{{ github_runner_grafana_alerts_wait_retries }}"
+  delay: "{{ github_runner_grafana_wait_delay_seconds }}"
+  changed_when: false
+  failed_when: github_runner_grafana_rules_wait.rc != 0
+  when:
+    - kube_cluster_reachable | bool
+    - not ansible_check_mode
+    - github_runner_grafana_read.stdout.split() | length > 0
+    - github_runner_grafana_rules_present.rc == 1
+
+# 規則確認沒了，才刪 ConfigMap（上面沒通過就到不了這裡）
+- name: Delete the alert ConfigMap
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - delete
+      - configmap
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --ignore-not-found
+      - "{{ github_runner_grafana_alerts_configmap }}"
+  register: github_runner_grafana_alerts_deleted
+  changed_when: github_runner_grafana_alerts_deleted.stdout | length > 0
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length > 0
+
+- name: Delete the dashboard ConfigMap
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - delete
+      - configmap
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --ignore-not-found
+      - "{{ github_runner_grafana_dashboard_configmap }}"
+  register: github_runner_grafana_dashboard_deleted
+  changed_when: github_runner_grafana_dashboard_deleted.stdout | length > 0
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length > 0
+
+- name: Wait until Grafana has deleted the dashboard
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - exec
+      - --stdin
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - "deployment/{{ github_runner_grafana_deployment }}"
+      - --container
+      - "{{ github_runner_grafana_alerts_sidecar }}"
+      - --
+      - python3
+      - "-"
+      - dashboard-gone
+      - "{{ github_runner_dashboard_uid }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
+  register: github_runner_grafana_dashboard_wait
+  until: github_runner_grafana_dashboard_wait.rc != 1
+  retries: "{{ github_runner_grafana_dashboard_wait_retries }}"
+  delay: "{{ github_runner_grafana_wait_delay_seconds }}"
+  changed_when: false
+  failed_when: github_runner_grafana_dashboard_wait.rc != 0
+  when:
+    - kube_cluster_reachable | bool
+    - not ansible_check_mode
+    - github_runner_grafana_read.stdout.split() | length > 0
+
+# 依標題找資料夾，空的才刪，找不到就當作完成。rc 3 是裡面還有別人放的東西：不是錯誤，警告並留著
+- name: Delete the CI folder when it is empty
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - exec
+      - --stdin
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - "deployment/{{ github_runner_grafana_deployment }}"
+      - --container
+      - "{{ github_runner_grafana_alerts_sidecar }}"
+      - --
+      - python3
+      - "-"
+      - delete-empty-folder
+      - "{{ github_runner_grafana_folder }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
+  register: github_runner_grafana_folder_deleted
+  changed_when: "'已刪除' in github_runner_grafana_folder_deleted.stdout"
+  failed_when: github_runner_grafana_folder_deleted.rc not in [0, 3]
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length > 0
+
+- name: Warn that the CI folder was kept
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] Grafana 的 {{ github_runner_grafana_folder }} 資料夾裡還有別的東西，沒有刪：
+      {{ github_runner_grafana_folder_deleted.stdout }}。CI 的 dashboard 與告警已經移除；
+      這些東西不是這個 repo 放的，要留要刪請在 Grafana 上自己處理。
+  when:
+    - kube_cluster_reachable | bool
+    - github_runner_grafana_read.stdout.split() | length > 0
+    - not ansible_check_mode
+    - github_runner_grafana_folder_deleted.rc == 3

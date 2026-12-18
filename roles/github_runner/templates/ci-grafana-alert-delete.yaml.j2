@@ -1,0 +1,18 @@
+{# 移除共用池時換上的告警 ConfigMap：只有 deleteRules，列出 ci-runner-alerts.yaml 的每一個 uid。
+   Grafana 在檔案消失時不會刪 provisioning 建的規則，只有 deleteRules 會刪（刪不存在的規則不會失敗）。
+   所以先換成這一份、等 Grafana 確認規則都沒了，才刪 ConfigMap（grafana_remove.yml）。
+   名稱、label、key 跟 ci-grafana.yaml.j2 的告警那份一樣：sidecar 把同一個檔案換掉，不是多放一個檔案。 #}
+{% set rules = [] %}
+{% for uid in github_runner_alert_uids %}
+{% set _ = rules.append({'orgId': 1, 'uid': uid}) %}
+{% endfor %}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ github_runner_grafana_alerts_configmap }}
+  namespace: {{ lgtm_namespace }}
+  labels:
+    {{ lgtm_grafana_alert_label }}: "true"
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+data:
+  {{ github_runner_grafana_alerts_key }}: {{ {'apiVersion': 1, 'deleteRules': rules} | to_json | to_json }}

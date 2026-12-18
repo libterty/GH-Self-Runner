@@ -1,6 +1,6 @@
 """label gh-self-runner/managed-by：這個 repo 安裝的物件一律用 infra_managed_by，不寫死字串。
 
-觀測元件（monitoring 的 namespace、NetworkPolicy、dashboard 的 ConfigMap、Grafana 的 admin Secret）
+觀測元件（monitoring 的 namespace、NetworkPolicy、sidecar 的 Role、Grafana 的 admin Secret）
 與共用池（ci-runners 的 namespace、quota、ServiceAccount、NetworkPolicy、PriorityClass、admission
 policy、listener 與探測的物件、兩把 PAT 的 Secret）都一樣。
 label 的前綴一律是 gh-self-runner/，跟 ci-scheduler/internal/kube/pod.go 給 runner Pod 的一致。
@@ -46,9 +46,8 @@ def _variables(**overrides: Any) -> dict[str, Any]:
         "github_runner_tools_image": "gh-self-runner-tools:0123456789ab",
         "github_runner_node_ip": "192.0.2.10",
         "github_runner_listener_pat_sha256": "0" * 64,
-        "observability_fs_dashboards": ["ci-runner"],
-        "observability_fs_alerting": {},
-        "role_path": str(ROLES / "observability_fs"),
+        "github_runner_alert_uids": ["ci-runner-job-stuck"],
+        "role_path": str(ROLES / "github_runner"),
     }
     variables.update(overrides)
     return variables
@@ -125,7 +124,7 @@ def test_the_prefix_scan_catches_a_foreign_prefix() -> None:
     [
         ("monitoring-namespace.yaml.j2", 1),
         ("monitoring-networkpolicy.yaml.j2", 1),
-        ("dashboard-configmaps.yaml.j2", 1),
+        ("grafana-sidecar-rbac.yaml.j2", 1),
     ],
 )
 def test_monitoring_objects_follow_infra_managed_by(template: str, count: int) -> None:
@@ -174,6 +173,25 @@ def test_the_grafana_admin_secret_follows_infra_managed_by() -> None:
 def test_runner_pool_objects_follow_infra_managed_by(template: str, count: int) -> None:
     for owner in ("gh-self-runner", SENTINEL):
         docs = render_docs("github_runner", template, **_variables(infra_managed_by=owner))
+        assert len(docs) == count, template
+        for doc in docs:
+            assert doc["metadata"]["labels"][LABEL] == owner, (template, doc["kind"])
+
+
+@pytest.mark.parametrize(
+    ("template", "count"),
+    [("ci-grafana.yaml.j2", 2), ("ci-grafana-alert-delete.yaml.j2", 1)],
+)
+def test_the_grafana_configmaps_of_the_pool_follow_infra_managed_by(
+    template: str, count: int
+) -> None:
+    for owner in ("gh-self-runner", SENTINEL):
+        docs = render_docs(
+            "github_runner",
+            template,
+            **_variables(infra_managed_by=owner),
+            lookup=lambda *_args, **_kwargs: "{}",
+        )
         assert len(docs) == count, template
         for doc in docs:
             assert doc["metadata"]["labels"][LABEL] == owner, (template, doc["kind"])

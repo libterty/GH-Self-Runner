@@ -1,11 +1,14 @@
-# CI runner 的 Grafana 告警規則，由 roles/observability_fs 的 alerts.yml 讀進 Grafana chart 的 alerting values，
-# 放在 CI 資料夾。在 Grafana UI 改了存不回去，要改就改這個檔再跑 deploy_observability.yml。
+# CI runner 的 Grafana 告警規則，由 roles/github_runner 放進 monitoring namespace 帶 label 的 ConfigMap
+# （ci-grafana.yaml.j2），Grafana 的告警 sidecar 收進 provisioning 目錄，放在 CI 資料夾。
+# 在 Grafana UI 改了存不回去，要改就改這個檔再跑 deploy_runner.yml。
+# 移除共用池時 grafana_remove.yml 讀這個檔的 uid，換成只有 deleteRules 的 ConfigMap；Grafana 在檔案消失時
+# 不會刪 provisioning 建的規則，所以新增或改 uid 都不用另外記，但規則不能改成沒有 uid。
 # 規格：docs/spec/observability.md〈CI 的告警與 dashboard〉。
 #
 # - 不設 contact point、不改 notification policy：狀態只在 Grafana 的告警頁與 API 看得到。
 # - noDataState 與 execErrState 一律 Alerting：No Data 設成 Normal 的話，探測停了、log 沒進 Loki，
 #   告警都會顯示正常，而且沒有任何東西報錯。暫停的那條不會評估，這兩個值暫時沒有作用。
-# - 不能出現連續兩個左大括號：chart 對 alerting 的值跑 Helm 的 tpl（tests/test_ci_runner_alerts.py 擋）。
+# - 內容原樣放進 ConfigMap，不經過 Helm 的 tpl，annotation 可以寫 Grafana 的 Go 模板。
 # - 查詢用的事件名稱與欄位見 tests/ci_events.py（stdout 事件合約）。
 # - 「正常時查詢要回 0」的規則用 `or vector(0)` 或 `* 0` 補值，不然正常狀態會是 No Data 而 Firing。
 # - ci-runner-probe-failing 的每個 repo 各用 `or label_replace(vector(0), "repo", "<owner/name>", "", "")` 補一條 0：
