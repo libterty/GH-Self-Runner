@@ -2,7 +2,7 @@
 <rect x="-10" y="-90" width="1440" height="1046" fill="#ffffff"/>
 <text x="20.0" y="-32.7" font-size="28" fill="#1e1e1e" text-anchor="start">名額怎麼分：整池最多 20 個，每個 repo 最多 3 個</text>
 <rect x="20.0" y="0.0" width="560.0" height="840.0" rx="0.0" fill="#fff9db" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="36.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">名額上限：每 30 秒依主機壓力（PSI）調整</text>
+<text x="36.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">名額上限：每 30 秒依節點使用率調整</text>
 <rect x="50.0" y="55.0" width="65.0" height="65.0" rx="16.2" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="82.5" y="94.5" font-size="20" fill="#1e1e1e" text-anchor="middle">1</text>
 <rect x="135.0" y="55.0" width="65.0" height="65.0" rx="16.2" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -15,19 +15,19 @@
 <text x="422.5" y="94.5" font-size="20" fill="#1e1e1e" text-anchor="middle">…</text>
 <rect x="475.0" y="55.0" width="65.0" height="65.0" rx="16.2" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="507.5" y="94.5" font-size="20" fill="#1e1e1e" text-anchor="middle">20</text>
-<text x="50.0" y="143.7" font-size="14" fill="#495057" text-anchor="start">最少 2 個</text><text x="50.0" y="161.2" font-size="14" fill="#495057" text-anchor="start">（psiMin）</text>
-<text x="220.0" y="143.7" font-size="14" fill="#495057" text-anchor="start">依主機壓力開放</text><text x="220.0" y="161.2" font-size="14" fill="#495057" text-anchor="start">最多到硬上限 20（hardMax）</text>
+<text x="50.0" y="143.7" font-size="14" fill="#495057" text-anchor="start">最少 2 個</text><text x="50.0" y="161.2" font-size="14" fill="#495057" text-anchor="start">（capacityMin）</text>
+<text x="220.0" y="143.7" font-size="14" fill="#495057" text-anchor="start">依節點使用率開放</text><text x="220.0" y="161.2" font-size="14" fill="#495057" text-anchor="start">最多到硬上限 20（hardMax）</text>
 <rect x="50.0" y="195.0" width="500.0" height="60.0" rx="15.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="300.0" y="230.2" font-size="15" fill="#1e1e1e" text-anchor="middle">listener 啟動時上限是 psiMin（2）</text>
+<text x="300.0" y="230.2" font-size="15" fill="#1e1e1e" text-anchor="middle">listener 啟動時上限是 capacityMin（2）</text>
 <rect x="50.0" y="275.0" width="500.0" height="70.0" rx="17.5" fill="#ffc9c9" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="300.0" y="305.9" font-size="15" fill="#1e1e1e" text-anchor="middle">記憶體 PSI 最近 10 秒的平均超過 10%</text><text x="300.0" y="324.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 直接降到 psiMin（2）</text>
+<text x="300.0" y="305.9" font-size="15" fill="#1e1e1e" text-anchor="middle">可用記憶體低於 15%（memAvailableMinPercent）</text><text x="300.0" y="324.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 直接降到 capacityMin（2）</text>
 <rect x="50.0" y="365.0" width="500.0" height="70.0" rx="17.5" fill="#ffe8cc" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="300.0" y="395.9" font-size="15" fill="#1e1e1e" text-anchor="middle">否則，CPU PSI 最近 10 秒的平均超過 60%</text><text x="300.0" y="414.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 減 1</text>
+<text x="300.0" y="395.9" font-size="15" fill="#1e1e1e" text-anchor="middle">否則，CPU 使用率高於 80%（cpuMaxPercent）</text><text x="300.0" y="414.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 減 capacityStep（1）</text>
 <rect x="50.0" y="455.0" width="500.0" height="70.0" rx="17.5" fill="#d3f9d8" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="300.0" y="485.9" font-size="15" fill="#1e1e1e" text-anchor="middle">兩者都不超過門檻</text><text x="300.0" y="504.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 加 1，最多到 hardMax（20）</text>
+<text x="300.0" y="485.9" font-size="15" fill="#1e1e1e" text-anchor="middle">兩者都沒超過門檻</text><text x="300.0" y="504.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 加 capacityStep（1），最多到 hardMax（20）</text>
 <rect x="50.0" y="545.0" width="500.0" height="70.0" rx="17.5" fill="#ffc9c9" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="300.0" y="575.9" font-size="15" fill="#1e1e1e" text-anchor="middle">讀不到 PSI，或最後一次成功讀值超過 90 秒</text><text x="300.0" y="594.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 降到 psiMin（2）</text>
-<text x="50.0" y="653.6" font-size="14" fill="#495057" text-anchor="start">降上限只停止分新的名額，不刪正在跑的 runner。</text><text x="50.0" y="671.1" font-size="14" fill="#495057" text-anchor="start">20 是整池的硬上限，所有 repo 合計。</text><text x="50.0" y="688.6" font-size="14" fill="#495057" text-anchor="start">PSI 是最近 10 秒裡有程式在等 CPU 或記憶體的時間比例，</text><text x="50.0" y="706.1" font-size="14" fill="#495057" text-anchor="start">listener 經 kubelet 的 /stats/summary 讀。</text>
+<text x="300.0" y="575.9" font-size="15" fill="#1e1e1e" text-anchor="middle">讀不到使用率，或最後一次成功讀值超過 90 秒</text><text x="300.0" y="594.6" font-size="15" fill="#1e1e1e" text-anchor="middle">→ 降到 capacityMin（2）</text>
+<text x="50.0" y="653.6" font-size="14" fill="#495057" text-anchor="start">降上限只停止分新的名額，不刪正在跑的 runner。</text><text x="50.0" y="671.1" font-size="14" fill="#495057" text-anchor="start">20 是整池的硬上限（github_runner_max_runners），所有 repo 合計。</text><text x="50.0" y="688.6" font-size="14" fill="#495057" text-anchor="start">用量從 kubelet 的 /stats/summary 讀，分母是 Node 的 status.capacity。</text><text x="50.0" y="706.1" font-size="14" fill="#495057" text-anchor="start">local 環境覆寫成：硬上限 2、capacityMin 1、perRepoMax 2。</text>
 <rect x="620.0" y="0.0" width="780.0" height="840.0" rx="0.0" fill="#e7f5ff" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="636.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">每空出一個名額，挑一個排隊中的 job</text>
 <rect x="690.0" y="55.0" width="520.0" height="60.0" rx="15.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -60,5 +60,5 @@
 <polyline points="1302.5,400.0 1302.0,690.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="1296.1,677.3 1302.0,690.0 1307.9,677.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="580.0,85.0 690.0,85.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="677.3,90.9 690.0,85.0 677.3,79.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="592.0" y="71.7" font-size="14" fill="#495057" text-anchor="start">名額上限</text>
-<text x="20.0" y="884.6" font-size="15" fill="#495057" text-anchor="start">push 級：push、workflow_dispatch（含探測）的 job，進 &lt;repo&gt;-push。PR 級：pull_request、schedule 的 job，進 &lt;repo&gt;-pr。</text><text x="20.0" y="903.4" font-size="15" fill="#495057" text-anchor="start">每個 repo 另有自己的上限 perRepoMax（3，repoMax 可逐 repo 覆寫）；目前只服務一個 repo，實際同時最多 3 個 runner。</text><text x="20.0" y="922.1" font-size="15" fill="#495057" text-anchor="start">名額只分空出來的位置，不搶正在跑的 runner。</text>
+<text x="20.0" y="884.6" font-size="15" fill="#495057" text-anchor="start">push 級：push、workflow_dispatch（含探測）的 job，進 &lt;repo&gt;-push。PR 級：pull_request、schedule 的 job，進 &lt;repo&gt;-pr。</text><text x="20.0" y="903.4" font-size="15" fill="#495057" text-anchor="start">每個 repo 另有自己的上限 perRepoMax（3，repoMax 可逐 repo 覆寫）；目前只服務一個 repo，實際同時最多 3 個 runner（local 是 2 個）。</text><text x="20.0" y="922.1" font-size="15" fill="#495057" text-anchor="start">名額只分空出來的位置，不搶正在跑的 runner。</text>
 </svg>

@@ -53,7 +53,7 @@
 <polyline points="1195.0,765.0 1195.0,665.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/><polyline points="1200.9,677.7 1195.0,665.0 1189.1,677.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="1207.0" y="713.6" font-size="14" fill="#495057" text-anchor="start">以檔案掛載</text>
 <polyline points="70.0,640.0 54.0,640.0 54.0,990.0 70.0,990.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="57.3,995.9 70.0,990.0 57.3,984.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="70.0" y="938.6" font-size="14" fill="#495057" text-anchor="start">每 30 秒讀 PSI（主機的 CPU 與記憶體壓力）</text>
+<text x="70.0" y="938.6" font-size="14" fill="#495057" text-anchor="start">每 30 秒讀節點使用率（可用記憶體與 CPU 用量）</text>
 <polyline points="700.0,915.0 700.0,1045.0 330.0,1045.0 330.0,1110.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/><polyline points="324.1,1097.3 330.0,1110.0 335.9,1097.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="712.0" y="948.6" font-size="14" fill="#495057" text-anchor="start">listener 與探測把 JSON 事件印到 stdout</text>
 <polyline points="400.0,1155.0 540.0,1155.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="527.3,1160.9 540.0,1155.0 527.3,1149.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>

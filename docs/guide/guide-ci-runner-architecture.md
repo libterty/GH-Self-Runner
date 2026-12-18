@@ -33,7 +33,7 @@
 
 ![名額怎麼分：整池最多 20 個，每個 repo 最多 3 個](./charts/ci-runner-architecture/ci-runner-slots.svg)
 
-圖：左邊是名額上限每 30 秒怎麼依 PSI 調整，右邊是每空出一個名額時怎麼挑下一個 job。
+圖：左邊是名額上限每 30 秒怎麼依節點使用率調整，右邊是每空出一個名額時怎麼挑下一個 job。數字是預設值，`local` 環境把硬上限、`capacityMin` 與 `perRepoMax` 覆寫成 2、1、2（`inventories/local/group_vars/local.yml`）。
 
 - **20 是整池的硬上限（`github_runner_max_runners`），所有 repo 合計。** 每個 repo 另有自己的上限 `perRepoMax`（預設 3，`repoMax` 可以逐 repo 覆寫）；用滿的 repo 就算池裡還有空名額也不會再拿到。目前只服務一個 repo，所以實際同時最多 3 個 runner。
 - 實際能用的是名額上限，listener 依節點的使用率在 `capacityMin`（2）到 20 之間調；listener 剛啟動時是 2。每 30 秒讀一次：可用記憶體低於 15% 直接降到 2，CPU 使用率高於 80% 減 1，都沒超過就加 1，讀不到就降到 2。用量來自 kubelet 的 `/stats/summary`，分母是 Node 物件的容量。
