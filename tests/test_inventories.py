@@ -320,16 +320,32 @@ def test_the_local_listener_settings_only_change_the_capacity_minimum_and_the_re
     assert local["capacityMin"] < _local_values()["github_runner_max_runners"]
 
 
-def test_the_local_memory_limits_fit_the_machine():
+def test_the_local_memory_requests_fit_and_limits_overcommit_little():
+    """排程看 requests：觀測元件、runner、listener、探測的 requests 加系統預留要放得下。
+    limits 可以小幅超賣（runner 平常用不到 limits），但不超過 1 GiB。"""
     values = _local_values()
-    pool = values["github_runner_quota_memory_mib"]
+    defaults = group_vars("github_runner.yml")
+    runners = values["github_runner_max_runners"]
+    pod = values.get("github_runner_pod_resources", defaults["github_runner_pod_resources"])
+    listener = values.get(
+        "github_runner_listener_resources", defaults["github_runner_listener_resources"]
+    )
+    probe = values.get("github_runner_probe_resources", defaults["github_runner_probe_resources"])
     lgtm = 0
     for resources in values["lgtm_resources"].values():
         assert resources["requests"] == resources["limits"], "觀測元件要是 Guaranteed"
         lgtm += _mib(resources["limits"]["memory"])
-    used = pool + lgtm + LOCAL_SYSTEM_RESERVE_MIB
-    print(f"local 的記憶體 limits：共用池 {pool}Mi、觀測元件 {lgtm}Mi，加預留共 {used}Mi")
-    assert used <= LOCAL_MEMORY_MIB
+    requests = (
+        lgtm
+        + runners * pod["requests"]["memory_mib"]
+        + listener["requests"]["memory_mib"]
+        + probe["requests"]["memory_mib"]
+        + LOCAL_SYSTEM_RESERVE_MIB
+    )
+    limits = lgtm + values["github_runner_quota_memory_mib"] + LOCAL_SYSTEM_RESERVE_MIB
+    print(f"local 的記憶體：requests 加預留 {requests}Mi、limits 加預留 {limits}Mi")
+    assert requests <= LOCAL_MEMORY_MIB
+    assert limits <= LOCAL_MEMORY_MIB + 1024
 
 
 def test_the_local_disk_minimum_covers_the_pvcs_and_fits_the_machine():
