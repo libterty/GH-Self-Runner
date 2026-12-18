@@ -7,7 +7,7 @@ notes: "repo admin 仍能讓自己改過的 workflow 在 runner Pod 裡執行，
 
 # self-hosted runner 改成 k3s 裡的常駐 Pod，不用 ARC，映像自己建進 bundle
 
-> 出處：這份 ADR 搬自 talkbox-infra@3b40341 的 ADR-0009，原始情境是 talkbox-infra（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
 ## Context and Problem Statement
 
