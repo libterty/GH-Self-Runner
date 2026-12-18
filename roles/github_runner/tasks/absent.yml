@@ -2,6 +2,8 @@
 # （listener、探測、runner Pod、Secret、ConfigMap 都在裡面），再刪 cluster 層級的物件。
 # GitHub 上的 scale set 與（舊版留下的）runner 不在這裡處理：移除不要 PAT，沒有權限呼叫 GitHub 的 API，
 # 交給 repo admin 照 runbook〈全部移除〉在網頁上手動刪（這裡只印提示）。
+# 最後清 Grafana 裡 CI 的告警規則、dashboard 與 CI 資料夾（grafana_remove.yml）：放最後，Grafana 有狀況不會擋住共用池的移除，
+# 失敗時共用池已經刪乾淨，修好之後重跑就好（每一步都可以重跑）。
 - name: Find out whether the cluster can be read
   ansible.builtin.include_role:
     name: kube
@@ -93,3 +95,6 @@
       但要刪掉才乾淨：照 docs/runbook/runbook-ci-runner.md〈全部移除〉第 4 步，請 repo admin 在 GitHub 的 Settings → Actions → Runners 刪除。
       各 repo 的 workflow 也要先把 vars.CI_SELF_HOSTED 設成 false，job 才會回到 GitHub-hosted。
   when: not ansible_check_mode
+
+- name: Remove the CI dashboard, alert rules and folder from Grafana
+  ansible.builtin.include_tasks: grafana_remove.yml

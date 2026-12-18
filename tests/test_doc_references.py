@@ -37,7 +37,11 @@ REQUIRED_SECTIONS = {
         "叢集裡的物件",
         "驗證到哪裡",
     ),
-    "docs/spec/observability.md": ("CI 的告警與 dashboard", "Grafana 的 dashboard"),
+    "docs/spec/observability.md": (
+        "CI 的告警與 dashboard",
+        "Grafana 的 dashboard 與告警 sidecar",
+        "CI 內容的部署與移除",
+    ),
     "docs/runbook/runbook-ci-runner.md": (
         "跑隔離的自我檢查",
         "全部移除",

@@ -1,8 +1,9 @@
 """CI runner 的 Grafana 告警規則：檔案格式、provision 進 Grafana 的方式、查詢引用的事件。
 
 規格見 docs/spec/observability.md〈CI 的告警與 dashboard〉。
-規則從 repo 的 roles/observability_fs/files/alerts/*.yaml 讀進來，
-放在 Grafana chart 的 `alerting` values，UI 上改了存不回去。
+規則在 roles/github_runner/files/ci-runner-alerts.yaml，由 github_runner role 放進帶 label 的
+ConfigMap，Grafana 的 alerts sidecar 收進 provisioning 目錄（ConfigMap 的模板、移除流程見
+test_ci_grafana.py）。UI 上改了存不回去。
 不設 contact point、不改 notification policy。
 """
 
@@ -10,17 +11,15 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 from ci_events import EVENT_FIELDS, PROBE_RESULTS, contract_violations, events_in, fields_in
-from helpers import ROLES, group_vars, render_template, tasks_in
+from helpers import ROLES, group_vars, render_template
 
-ROLE = ROLES / "observability_fs"
-ALERTS = ROLE / "files" / "alerts"
-RULES_FILE = ALERTS / "ci-runner.yaml"
+ROLE = ROLES / "github_runner"
+RULES_FILE = ROLE / "files" / "ci-runner-alerts.yaml"
 FOLDER = "CI"
 LOKI_UID = "loki"
 EXPECTED_UIDS = {
@@ -90,14 +89,9 @@ def test_no_rule_routes_to_a_contact_point() -> None:
         assert word not in text, word
 
 
-def test_the_file_has_no_double_braces_that_the_chart_would_template() -> None:
-    """chart 對 alerting 的值跑 tpl，`{{` 會被當成 Helm 的模板。"""
-    assert "{{" not in RULES_FILE.read_text(encoding="utf-8")
-
-
-def test_the_rule_file_is_a_nonempty_set_for_provisioning() -> None:
-    files = sorted(ALERTS.glob("*.yaml"))
-    assert [f.name for f in files] == ["ci-runner.yaml"]
+def test_the_rule_file_is_the_only_one_for_provisioning() -> None:
+    files = sorted((ROLE / "files").glob("*alerts*.yaml"))
+    assert [f.name for f in files] == ["ci-runner-alerts.yaml"]
 
 
 @pytest.mark.parametrize("uid", sorted(EXPECTED_UIDS))
@@ -345,69 +339,36 @@ def test_the_queue_slo_rule_is_paused_and_uses_p95_of_queue_seconds() -> None:
 
 
 # ---------------------------------------------------------------------------
-# provision 進 Grafana
+# provision 進 Grafana：Grafana 這一側只有 alerts sidecar，沒有任何規則在 chart 的 values 裡
 # ---------------------------------------------------------------------------
 
 
-def _variables(**overrides: Any) -> dict[str, Any]:
+def _values() -> dict[str, Any]:
     variables = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
         **group_vars("images.yml"),
         **group_vars("lgtm.yml"),
-        "observability_fs_dashboards": ["ci-runner"],
-        "observability_fs_alerting": {"ci-runner.yaml": _load()},
-        "role_path": str(ROLE),
     }
-    variables.update(overrides)
-    return variables
-
-
-def _values(**overrides: Any) -> dict[str, Any]:
-    rendered = render_template("observability_fs", "grafana.yaml.j2", **_variables(**overrides))
-    loaded = yaml.safe_load(rendered)
+    loaded = yaml.safe_load(render_template("observability_fs", "grafana.yaml.j2", **variables))
     assert isinstance(loaded, dict)
     return loaded
 
 
-def test_the_grafana_values_carry_the_rules_under_alerting() -> None:
-    alerting = _values()["alerting"]
-    assert list(alerting) == ["ci-runner.yaml"]
-    assert alerting["ci-runner.yaml"] == _load()
-    # json 與 yaml 讀回來一樣，查詢裡的引號與反斜線沒有被弄壞
-    assert json.loads(json.dumps(alerting)) == alerting
+def test_the_grafana_values_carry_no_rules_only_the_alerts_sidecar() -> None:
+    values = _values()
+    assert "alerting" not in values
+    sidecar = values["sidecar"]["alerts"]
+    assert sidecar["enabled"] is True
+    assert sidecar["label"] == group_vars("lgtm.yml")["lgtm_grafana_alert_label"]
+    assert sidecar["labelValue"] == "true"
+    assert sidecar["resource"] == "configmap"
+    # 規則的內容不在 values 裡
+    assert "ci-runner" not in json.dumps(values["sidecar"]["alerts"]).replace("gh-self-runner", "")
 
 
-def test_the_values_hold_no_contact_point_or_policy() -> None:
-    alerting = _values()["alerting"]
-    assert not {"policies.yaml", "contactpoints.yaml"} & set(alerting)
-
-
-def test_the_alerting_values_follow_the_list_of_files() -> None:
-    assert _values(observability_fs_alerting={"other.yaml": {"apiVersion": 1, "groups": []}})[
-        "alerting"
-    ] == {"other.yaml": {"apiVersion": 1, "groups": []}}
-
-
-# ---------------------------------------------------------------------------
-# tasks：清單從 fileglob 來，在安裝 release 之前列出
-# ---------------------------------------------------------------------------
-
-
-def test_the_alert_files_are_listed_before_the_releases_are_installed() -> None:
-    main = tasks_in(ROLE / "tasks" / "main.yml")
-    names = [t["name"] for t in main]
-    listing = next(t for t in main if t.get("ansible.builtin.include_tasks") == "alerts.yml")
-    assert names.index(listing["name"]) < names.index("Install each release")
-
-
-def test_the_alerts_tasks_read_every_yaml_under_files_alerts() -> None:
-    tasks = tasks_in(ROLE / "tasks" / "alerts.yml")
-    text = yaml.safe_dump(tasks)
-    assert "files/alerts/*.yaml" in text
-    assert "observability_fs_alerting" in text
-    assert "from_yaml" in text
-    assert Path(ALERTS).is_dir()
+def test_no_contact_point_or_policy_is_provisioned_either() -> None:
+    assert "policies" not in json.dumps(_values()) and "contactpoints" not in json.dumps(_values())
 
 
 def test_the_contract_has_the_events_the_rules_depend_on() -> None:

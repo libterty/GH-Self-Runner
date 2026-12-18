@@ -2,7 +2,8 @@
 
 Kubernetes 要 Pod 是 Guaranteed，Pod 裡每個 container 與 init container 的 cpu 與 memory 都要
 requests == limits。所以光看 values 的 resources 不夠，要 render 出 chart 實際產生的 Pod，連 chart
-自己注入的 sidecar（Alloy 的 config-reloader）與 init container 一起查。
+自己注入的 sidecar（Alloy 的 config-reloader、Grafana 的 dashboard 與告警 sidecar）與
+init container 一起查。
 
 共用池（runner、listener、探測）刻意是 Burstable：requests 比 limits 低，節點吃緊時 kubelet 先拖慢、
 先逐出它們（k3s 的 Memory QoS 只對非 Guaranteed 的 Pod 寫 memory.high）。runner Pod 由 listener 依
@@ -126,8 +127,9 @@ def test_the_render_covers_every_observability_release(observability_pods: list[
     print(f"{len(observability_pods)} 個工作負載、{containers} 個 container（含 init）")
     assert {p.source for p in observability_pods} == set(LGTM_RELEASES)
     assert len(observability_pods) >= 3
-    # Alloy 的 config-reloader 是 chart 注入的 sidecar，也要算進來
-    assert containers >= 4
+    # Alloy 的 config-reloader 與 Grafana 的兩個 sidecar（原生 sidecar，在 initContainers 裡）
+    # 是 chart 注入的，也要算進來：Loki、Grafana、Alloy、reloader、兩個 sidecar 共 6 個
+    assert containers >= 6
 
 
 def test_every_observability_container_has_requests_equal_to_limits(

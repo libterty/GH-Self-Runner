@@ -7,7 +7,7 @@
 # airgap_images 匯入後的檢查會把映像刪掉並停下。查平台 manifest：
 #   docker buildx imagetools inspect --raw <repository>@<index digest>
 
-# deploy_observability.yml 匯入的映像：Loki、Grafana、Alloy 與 Alloy chart 的 config reloader。
+# deploy_observability.yml 匯入的映像：Loki、Grafana、Alloy、Alloy chart 的 config reloader 與 Grafana chart 的 k8s-sidecar。
 # 規則跟上面一樣：tag 加 digest，digest 是 linux/amd64 的 manifest，不是多平台 index。
 #
 # 查法（2026-12-06）：用 registry 的 HTTP API。先取 token（Docker Hub：auth.docker.io/token，
@@ -18,6 +18,7 @@
 # 改了 chart 版本或 values，要重 render、重查。
 #   index: loki 3.6.11 sha256:44148ad2...  grafana 13.3.2-distroless sha256:d9425e70...
 #          alloy v1.22.0 sha256:9acc2529...  prometheus-config-reloader v0.94.2 sha256:a1897c67...
+#          k8s-sidecar 2.14.3 sha256:52d311dc...（這一筆是 2026-12-18 另外查的）
 lgtm_images:
   - ref: docker.io/grafana/loki:3.6.11
     digest: sha256:69fb2ab2ff32db54123cc0587858687e306a877c6aefcf22efb9f72c69e72c81
@@ -27,3 +28,6 @@ lgtm_images:
     digest: sha256:f520f92be9ec37af83df426692d578411f039b0663e0456812c8f39015af8f8f
   - ref: quay.io/prometheus-operator/prometheus-config-reloader:v0.94.2
     digest: sha256:e825978c71333cc8e140400506da8fa4972c7087f62805b378a1b93259924fdb
+  # Grafana chart 的 dashboard 與告警 sidecar（github_runner 的 ConfigMap 由它們收進 Grafana）
+  - ref: quay.io/kiwigrid/k8s-sidecar:2.14.3
+    digest: sha256:84df4f4f53bedc59e72f594f58047a1f98f8aebc4326533f0c7170b2748e6840

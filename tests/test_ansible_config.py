@@ -34,7 +34,7 @@ def test_ansible_lint_excludes_role_files_and_generated_copies():
     assert config["offline"] is True
     excluded = config["exclude_paths"]
     for path in (
-        "roles/observability_fs/files/alerts/ci-runner.yaml",
+        "roles/github_runner/files/ci-runner-alerts.yaml",
         "bundle/images.yml",
         ".claude/skills/x/SKILL.md",
         ".rulesync/rules/overview.md",

@@ -191,12 +191,22 @@ def _version_test(left: str, right: str, operator: str = "==") -> bool:
     return {"<": a < b, "<=": a <= b, "==": a == b, ">=": a >= b, ">": a > b}[operator]
 
 
+def _flatten(value: Any) -> list[Any]:
+    """Ansible 的 flatten：巢狀的 list 攤平成一層。"""
+    return [
+        leaf
+        for item in value
+        for leaf in (_flatten(item) if isinstance(item, list | tuple) else [item])
+    ]
+
+
 def jinja_env() -> jinja2.Environment:
     """加上模板與條件式用到的 Ansible filter 與 test（行為只求跟 Ansible 在這些用法上一致）。"""
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     env.filters["to_json"] = json.dumps
     env.filters["from_json"] = json.loads
     env.filters["from_yaml"] = yaml.safe_load
+    env.filters["flatten"] = _flatten
     env.filters["bool"] = lambda value: str(value).lower() in {"true", "yes", "1"}
     env.filters["quote"] = shlex.quote
     env.filters["combine"] = lambda base, *others: {

@@ -332,9 +332,11 @@ def test_the_local_memory_requests_fit_and_limits_overcommit_little():
     )
     probe = values.get("github_runner_probe_resources", defaults["github_runner_probe_resources"])
     lgtm = 0
-    for resources in values["lgtm_resources"].values():
+    for name, resources in values["lgtm_resources"].items():
         assert resources["requests"] == resources["limits"], "觀測元件要是 Guaranteed"
-        lgtm += _mib(resources["limits"]["memory"])
+        # grafana_sidecar 是每個 sidecar container 的值，Grafana 有 dashboard 與告警兩個
+        copies = 2 if name == "grafana_sidecar" else 1
+        lgtm += copies * _mib(resources["limits"]["memory"])
     requests = (
         lgtm
         + runners * pod["requests"]["memory_mib"]
@@ -353,3 +355,9 @@ def test_the_local_disk_minimum_covers_the_pvcs_and_fits_the_machine():
     pvc_gb = sum(int(v.removesuffix("Gi")) for v in values["lgtm_disk"].values())
     assert values["lgtm_min_free_gb"] >= pvc_gb * 1.75  # 跟預設同一個算法
     assert values["lgtm_min_free_gb"] < LOCAL_DISK_FREE_GB
+
+
+def test_the_local_lgtm_resources_have_every_key_of_the_defaults():
+    """Ansible 不合併 dict：local 整份照抄，少一個鍵（例如 grafana_sidecar）模板就找不到值。"""
+    default = group_vars("lgtm.yml")["lgtm_resources"]
+    assert set(_local_values()["lgtm_resources"]) == set(default)

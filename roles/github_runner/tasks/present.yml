@@ -1,7 +1,9 @@
 # 部署共用池（docs/spec/ci-runner.md）。順序：
-# 檢查設定與 private → listener 的 PAT（沒給就停下，什麼都還沒改）→ 匯入 runner 與工具映像 →
+# 檢查設定與 private → listener 的 PAT（沒給就停下，什麼都還沒改）→ 確認 Grafana 有 dashboard 與告警的 sidecar
+# （唯讀，沒有就停下）→ 匯入 runner 與工具映像 →
 # namespace → quota 與 NetworkPolicy → listener 與探測的 NetworkPolicy →
-# admission 規則 → listener 的 PAT Secret → listener 的設定與 Deployment → 探測。
+# admission 規則 → listener 的 PAT Secret → listener 的設定與 Deployment → 探測 →
+# CI 的 dashboard 與告警規則（ConfigMap，Grafana 的 sidecar 收進去）。
 # 沒有註冊 token：runner 由 listener 用 JIT 設定依需求建立。重跑時設定沒變就是 changed=0
 # （PAT 的 Secret 例外：server-side apply，每次都算 changed）。
 
@@ -69,6 +71,11 @@
       叢集與主機都沒有改。照 docs/runbook/runbook-ci-runner.md 建立 fine-grained PAT
       （只選共用池服務的 repo；Administration 寫入、Actions 讀取），export CI_LISTENER_PAT 後重跑。
     quiet: true
+
+# 套用 dashboard 與告警之前，先確認 Grafana 有收它們的 sidecar（唯讀）：沒有的話放了也不會進 Grafana，
+# 而且沒有任何錯誤。要在匯入映像與建任何東西之前停下
+- name: Check that Grafana has the dashboard and alert sidecars
+  ansible.builtin.include_tasks: grafana_check.yml
 
 # bundle.yml 寫的紀錄檔：runner 映像的名稱與 tag。沒有就是還沒打包
 - name: Read the runner image that bundle.yml built
@@ -256,3 +263,8 @@
 # 探測 CronJob：沒給探測的 PAT 時 probe.yml 印一行說明就跳過，不影響共用池的部署
 - name: Deploy the probe
   ansible.builtin.include_tasks: probe.yml
+
+# CI 的 dashboard 與告警規則：ConfigMap 由 Grafana 的 sidecar 收進去。放在最後：共用池起來之前，
+# 探測沒有樣本，告警會先報「沒有資料」
+- name: Deploy the Grafana dashboard and alert rules
+  ansible.builtin.include_tasks: grafana_apply.yml

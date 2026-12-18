@@ -1,0 +1,61 @@
+# 套用 CI 的 dashboard 與告警規則之前，唯讀確認 Grafana 已經帶著兩個 sidecar（present.yml 在改任何東西之前 include）。
+# 沒有 sidecar 的 Grafana（observability 還沒裝，或還是舊版的 release）不會收 ConfigMap，
+# 套用了也沒有 dashboard、沒有告警，而且不會有任何錯誤。所以先停下，請先跑 make deploy-observability。
+# Deployment 與 sidecar 的名稱在 group_vars/all/github_runner.yml（tests/test_lgtm_charts.py 對照 chart render 的結果）。
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+# 輸出：Deployment 名稱、後面接 init container 的名稱（原生 sidecar 在 initContainers）；Deployment 不在就是空的
+- name: Read the sidecars of the Grafana Deployment
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - get
+      - deployment
+      - "{{ github_runner_grafana_deployment }}"
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --ignore-not-found
+      - --output
+      - jsonpath={.metadata.name} {.spec.template.spec.initContainers[*].name}
+  register: github_runner_grafana_read
+  changed_when: false
+  check_mode: false
+  when: kube_cluster_reachable | bool
+
+- name: Warn that Grafana was not looked at in this dry-run
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] --check：叢集還不存在（k3s 沒裝或 API 沒回應），沒有確認 Grafana 有沒有 dashboard 與告警的 sidecar；
+      正式跑時沒有的話會停下，請先跑 make deploy-observability ENV=<環境>。
+  when: not (kube_cluster_reachable | bool)
+
+- name: Warn that Grafana is not ready in this dry-run
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] --check：{{ lgtm_namespace }} 裡的 Grafana 還沒有 dashboard 與告警的 sidecar
+      （observability 還沒裝，或這次 site.yml 才會裝）；正式跑時沒有的話會停下。
+  when:
+    - kube_cluster_reachable | bool
+    - ansible_check_mode
+    - not (github_runner_grafana_dashboard_sidecar in github_runner_grafana_read.stdout.split()
+           and github_runner_grafana_alerts_sidecar in github_runner_grafana_read.stdout.split())
+
+- name: Stop when Grafana cannot pick up the CI content
+  ansible.builtin.assert:
+    that:
+      - >-
+        (github_runner_grafana_dashboard_sidecar in github_runner_grafana_read.stdout.split()
+         and github_runner_grafana_alerts_sidecar in github_runner_grafana_read.stdout.split())
+        or ansible_check_mode
+    fail_msg: >-
+      {{ lgtm_namespace }} 沒有帶 dashboard 與告警 sidecar（{{ github_runner_grafana_dashboard_sidecar }}、
+      {{ github_runner_grafana_alerts_sidecar }}）的 Grafana（Deployment {{ github_runner_grafana_deployment }}
+      的 init container 是「{{ github_runner_grafana_read.stdout | default('') }}」）。
+      沒有 sidecar，CI 的 dashboard 與告警規則放了也不會進 Grafana。共用池什麼都還沒部署；
+      先跑 make deploy-observability ENV=<環境>，再重跑。
+    quiet: true
+  when: kube_cluster_reachable | bool

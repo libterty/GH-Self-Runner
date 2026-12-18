@@ -112,6 +112,9 @@ def test_the_statefulset_template_is_gone() -> None:
 def test_only_the_tasks_of_the_pool_are_left() -> None:
     assert sorted(p.name for p in TASKS.glob("*.yml")) == [
         "absent.yml",
+        "grafana_apply.yml",
+        "grafana_check.yml",
+        "grafana_remove.yml",
         "main.yml",
         "present.yml",
         "probe.yml",

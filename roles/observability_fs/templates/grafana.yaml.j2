@@ -26,35 +26,73 @@ grafana.ini:
     check_for_plugin_updates: false
   users:
     allow_sign_up: false
-# dashboard：repo 的 files/dashboards/<uid>.json，由 observability_fs 建成 ConfigMap grafana-dashboard-<uid>
-# （dashboard-configmaps.yaml.j2）。chart 14.7.1 把 dashboardsConfigMaps 的每個 key 掛成
-# /var/lib/grafana/dashboards/<key> 這個目錄（_pod.tpl），provider 讀上一層，全部放進同一個資料夾。
-# values 只有 ConfigMap 的名稱：改 JSON 只改 ConfigMap，Grafana 的 release 不會因此重裝。
-# allowUiUpdates: false：在 UI 或用 API 存檔會被拒，要改就改 repo 的 JSON。
-dashboardProviders:
-  dashboardproviders.yaml:
-    apiVersion: 1
-    providers:
-      - name: gh-self-runner
-        type: file
-        folder: CI
-        allowUiUpdates: false
-        options:
-          path: /var/lib/grafana/dashboards
-          foldersFromFilesStructure: false
-dashboardsConfigMaps:
-{% for uid in observability_fs_dashboards %}
-  {{ uid }}: grafana-dashboard-{{ uid }}
-{% endfor %}
-# 告警規則：repo 的 files/alerts/<name>.yaml，由 alerts.yml 讀成 observability_fs_alerting（檔名對解析後的內容）。
-# chart 把 alerting 的每個 key 放進 config 的 ConfigMap，掛到 /etc/grafana/provisioning/alerting/<key>，
-# 所以規則在 values 裡，改規則會讓 Grafana 的 release 升級（dashboard 不會，它是獨立的 ConfigMap）。
-# file provisioning 建的規則在 UI 不能改，要改就改 repo 的檔案。不放 policies 與 contact point。
-# 檔案裡不能有連續兩個左大括號：chart 對 alerting 的值跑 tpl。
-alerting:
-{% for name, document in observability_fs_alerting.items() %}
-  {{ name }}: {{ document | to_json }}
-{% endfor %}
+# RBAC：不讓 chart 建它自己的 ClusterRole 與 Role（兩者都帶 configmaps 加 secrets 的 get、list、watch）。
+# namespaced: true 不建 ClusterRole 與 ClusterRoleBinding；useExistingRole 讓 chart 只建 RoleBinding，
+# 指到 observability_fs 自己建的 Role（grafana-sidecar-rbac.yaml.j2：只有 configmaps，沒有 secrets）。
+rbac:
+  create: true
+  namespaced: true
+  useExistingRole: {{ lgtm_grafana_sidecar_role }}
+# CI 的 dashboard 與告警規則不在這個 role：roles/github_runner 把它們放進 {{ lgtm_namespace }} 的帶 label 的
+# ConfigMap，下面兩個 sidecar 收進 Grafana。這裡沒有任何 CI 的內容，改規則也不會升級 Grafana 的 release。
+#
+# 兩個 sidecar 都是原生 sidecar（initXxx: true 加 restartPolicy: Always 加 startupProbe）：
+# 先同步完、startupProbe 通過，Grafana 才啟動，所以 Grafana 一起來就帶著 dashboard 與規則。
+# chart 在 init 模式下不再 render 一般的 sidecar container，所以每個 sidecar 只出現一次
+# （tests/test_lgtm_charts.py 檢查）。startupProbe 的埠同時決定 sidecar 的 HEALTH_PORT（chart 的 healthPort 範本）。
+# 只收 {{ lgtm_namespace }} namespace、帶 label 的 ConfigMap（resource: configmap，不看 Secret）。
+sidecar:
+  image:
+    tag: "{{ (lgtm_images | selectattr('ref', 'search', '/k8s-sidecar:') | first).ref.rpartition(':')[2] }}"
+    sha: "{{ (lgtm_images | selectattr('ref', 'search', '/k8s-sidecar:') | first).digest | regex_replace('^sha256:', '') }}"
+  imagePullPolicy: Never
+  resources: {{ lgtm_resources.grafana_sidecar | to_json }}
+  dashboards:
+    enabled: true
+    initDashboards: true
+    restartPolicy: Always
+    startupProbe:
+      httpGet: {path: /healthz, port: 8084}
+      periodSeconds: 2
+      failureThreshold: 60
+    label: {{ lgtm_grafana_dashboard_label }}
+    labelValue: "true"
+    resource: configmap
+    searchNamespace: [{{ lgtm_namespace }}]
+    # provider 的名稱沿用以前 values 裡的（gh-self-runner）：升級時 Grafana 認得同一個 provider。
+    # allowUiUpdates: false：在 UI 或用 API 存檔會被拒，要改就改 repo 的 JSON。
+    # disableDelete: false：ConfigMap 刪掉、檔案消失時 Grafana 跟著刪 dashboard（移除共用池靠這個）。
+    provider:
+      name: gh-self-runner
+      folder: {{ lgtm_grafana_dashboard_folder }}
+      type: file
+      allowUiUpdates: false
+      disableDelete: false
+      foldersFromFilesStructure: false
+  alerts:
+    enabled: true
+    initAlerts: true
+    restartPolicy: Always
+    startupProbe:
+      httpGet: {path: /healthz, port: 8081}
+      periodSeconds: 2
+      failureThreshold: 60
+    label: {{ lgtm_grafana_alert_label }}
+    labelValue: "true"
+    resource: configmap
+    searchNamespace: [{{ lgtm_namespace }}]
+    # chart 的 init 版 alerts sidecar 沒有 reload 的 URL 與帳密（一般版才有）：不補的話規則改了、
+    # 移除時的 deleteRules 都要等 Grafana 重啟才生效。這裡補成跟一般版一樣：POST reload，帳密從 admin 的 Secret 讀
+    # （跟 chart 給 dashboard sidecar 的 REQ_USERNAME 與 REQ_PASSWORD 同一個來源，不寫進 values）。
+    # github_runner 移除告警時也用同一組帳密，kubectl exec 進這個 container 打 Grafana 的 API。
+    env:
+      REQ_URL: http://localhost:3000/api/admin/provisioning/alerting/reload
+      REQ_METHOD: POST
+    envValueFrom:
+      REQ_USERNAME:
+        secretKeyRef: {name: {{ lgtm_grafana_secret }}, key: admin-user}
+      REQ_PASSWORD:
+        secretKeyRef: {name: {{ lgtm_grafana_secret }}, key: admin-password}
 datasources:
   datasources.yaml:
     apiVersion: 1

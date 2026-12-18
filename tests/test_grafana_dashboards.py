@@ -1,6 +1,8 @@
-"""Grafana 的 dashboard：repo 裡的 JSON、Ansible 建的 ConfigMap、grafana chart 的 values。
+"""Grafana 的 dashboard：repo 裡的 JSON、grafana chart 的 dashboard sidecar 與 provider 的 values。
 
-規格見 docs/spec/observability.md〈Grafana 的 dashboard〉。
+JSON 在 roles/github_runner/files/，由 github_runner role 放進 ConfigMap（模板與移除流程的測試在
+test_ci_grafana.py）；Grafana 這一側的 sidecar 設定在 roles/observability_fs。
+規格見 docs/spec/observability.md〈Grafana 的 dashboard 與告警 sidecar〉。
 模板與條件式用 jinja2 實際求值，不跑 Ansible、不連叢集。
 """
 
@@ -10,30 +12,14 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
-from helpers import (
-    ROLES,
-    argv_text,
-    group_vars,
-    jinja_env,
-    kubectl_verb,
-    module_of,
-    render_docs,
-    render_string,
-    render_template,
-    tasks_in,
-    when_holds,
-)
+from helpers import ROLES, group_vars, render_template
 
-ROLE = ROLES / "observability_fs"
-DASHBOARDS = ROLE / "files" / "dashboards"
-TASKS = ROLE / "tasks"
+DASHBOARDS = ROLES / "github_runner" / "files"
 # dashboard 的 uid：只有共用池的那一份
 UIDS = {"ci-runner"}
 # Grafana 只有 Loki 一個 datasource（沒有 Mimir、Tempo）
 DATASOURCE_UIDS = {"loki"}
-DASHBOARD_LABEL = "gh-self-runner/grafana-dashboard"
 # 不查資料的面板：沒有 target，也就沒有 datasource
 NO_QUERY_PANELS = {"text", "row", "alertlist"}
 # client-side apply 把整個物件存進 last-applied 的 annotation，annotation 總和上限 256 KiB
@@ -41,11 +27,11 @@ MAX_DASHBOARD_BYTES = 200_000
 
 
 def _files() -> list[Path]:
-    return sorted(DASHBOARDS.glob("*.json"))
+    return sorted(DASHBOARDS.glob("*-dashboard.json"))
 
 
 def _uids() -> list[str]:
-    return [p.stem for p in _files()]
+    return [_load(p)["uid"] for p in _files()]
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -60,9 +46,6 @@ def _variables(**overrides: Any) -> dict[str, Any]:
         **group_vars("versions.yml"),
         **group_vars("images.yml"),
         **group_vars("lgtm.yml"),
-        "observability_fs_dashboards": _uids(),
-        "observability_fs_alerting": {},
-        "role_path": str(ROLE),
     }
     variables.update(overrides)
     return variables
@@ -77,26 +60,16 @@ def _panels(dashboard: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def _named(tasks: list[dict[str, Any]], prefix: str) -> dict[str, Any]:
-    matches = [t for t in tasks if t["name"].startswith(prefix)]
-    assert len(matches) == 1, f"{prefix!r} 找到 {len(matches)} 個：{[t['name'] for t in matches]}"
-    return matches[0]
-
-
 # ---------------------------------------------------------------------------
 # 每份 JSON 的寫法
 # ---------------------------------------------------------------------------
 
 
-def test_every_dashboard_parses_and_its_uid_is_its_file_name() -> None:
+def test_every_dashboard_parses_and_its_uid_is_the_expected_one() -> None:
     files = _files()
     print(f"dashboard 檔案：{len(files)} 份")
-    assert len(files) == 1
+    assert [p.name for p in files] == ["ci-runner-dashboard.json"]
     assert set(_uids()) == UIDS
-    for path in files:
-        dashboard = _load(path)
-        assert dashboard["uid"] == path.stem, path.name
-        assert path.stem in UIDS, path.name
 
 
 def test_every_dashboard_is_read_only_and_has_no_fixed_id() -> None:
@@ -167,7 +140,7 @@ def test_every_dashboard_fits_in_a_client_side_apply() -> None:
 
 
 # ---------------------------------------------------------------------------
-# grafana 的 values：一個 file provider，dashboardsConfigMaps 跟檔案一一對應
+# grafana 的 values：dashboard sidecar 與它的 provider（內容由 github_runner 放進 ConfigMap）
 # ---------------------------------------------------------------------------
 
 
@@ -178,246 +151,38 @@ def _values(**overrides: Any) -> dict[str, Any]:
     return loaded
 
 
-def test_there_is_exactly_one_file_provider_and_ui_saves_are_refused() -> None:
-    providers = _values()["dashboardProviders"]
-    assert list(providers) == ["dashboardproviders.yaml"]
-    config = providers["dashboardproviders.yaml"]
-    assert config["apiVersion"] == 1
-    (provider,) = config["providers"]
+def test_the_dashboard_sidecar_has_one_provider_and_ui_saves_are_refused() -> None:
+    sidecar = _values()["sidecar"]["dashboards"]
+    provider = sidecar["provider"]
+    # 沿用以前 values 裡 provider 的名稱：升級時 Grafana 認得同一個 provider，不會留下孤兒 dashboard
     assert provider["name"] == "gh-self-runner"
     assert provider["type"] == "file"
-    assert provider["folder"] == "CI"
+    assert provider["folder"] == group_vars("lgtm.yml")["lgtm_grafana_dashboard_folder"] == "CI"
     assert provider["allowUiUpdates"] is False
-    # chart 把 dashboardsConfigMaps 的每個 key 掛在 /var/lib/grafana/dashboards/<key>，
-    # provider 讀上一層
-    assert provider["options"] == {
-        "path": "/var/lib/grafana/dashboards",
-        "foldersFromFilesStructure": False,
-    }
+    # 檔案消失 Grafana 就刪掉 dashboard：移除共用池靠這個（設成 true 會留下刪不掉的 dashboard）
+    assert provider["disableDelete"] is False
+    assert provider["foldersFromFilesStructure"] is False
+    assert sidecar["enabled"] is True
+    assert sidecar["label"] == group_vars("lgtm.yml")["lgtm_grafana_dashboard_label"]
+    assert sidecar["labelValue"] == "true"
+    assert sidecar["resource"] == "configmap"
 
 
-def test_each_dashboard_file_has_exactly_one_configmap_in_the_values() -> None:
-    mapped = _values()["dashboardsConfigMaps"]
-    assert mapped == {uid: f"grafana-dashboard-{uid}" for uid in _uids()}
-    # 清單換了，values 跟著換（不是寫死的）
-    assert _values(observability_fs_dashboards=["other-board"])["dashboardsConfigMaps"] == {
-        "other-board": "grafana-dashboard-other-board"
-    }
-
-
-def test_the_values_hold_names_only_not_the_dashboard_json() -> None:
+def test_the_values_hold_no_dashboard_json_and_no_names_of_configmaps() -> None:
     rendered = render_template("observability_fs", "grafana.yaml.j2", **_variables())
     for path in _files():
-        dashboard = _load(path)
-        assert dashboard["title"] not in rendered, path.name
-    for word in ('"panels"', "panels:", '"templating"', "schemaVersion"):
+        assert _load(path)["title"] not in rendered, path.name
+    for word in ('"panels"', "panels:", '"templating"', "schemaVersion", "grafana-dashboard-"):
         assert word not in rendered, word
     print(f"values 長度：{len(rendered)} 字元")
-    assert len(rendered) < 5000
-
-
-# ---------------------------------------------------------------------------
-# ConfigMap：一份 JSON 一個，帶兩個 label，內容就是檔案
-# ---------------------------------------------------------------------------
-
-
-def _read_file(kind: str, path: str) -> str:
-    """Ansible 的 lookup('ansible.builtin.file')：讀控制端的檔案，去掉結尾換行。"""
-    assert kind == "ansible.builtin.file", kind
-    return Path(path).read_text(encoding="utf-8").rstrip("\n")
-
-
-def _configmaps(**overrides: Any) -> list[dict[str, Any]]:
-    return render_docs(
-        "observability_fs",
-        "dashboard-configmaps.yaml.j2",
-        **_variables(**overrides),
-        lookup=_read_file,
-    )
-
-
-def test_each_dashboard_becomes_one_labelled_configmap_in_monitoring() -> None:
-    docs = _configmaps()
-    assert len(docs) == len(_files())
-    for doc, uid in zip(docs, _uids(), strict=True):
-        assert doc["kind"] == "ConfigMap"
-        assert doc["metadata"]["name"] == f"grafana-dashboard-{uid}"
-        assert doc["metadata"]["namespace"] == "monitoring"
-        assert doc["metadata"]["labels"] == {
-            DASHBOARD_LABEL: "true",
-            "gh-self-runner/managed-by": "gh-self-runner",
-        }
-        assert list(doc["data"]) == [f"{uid}.json"]
-
-
-def test_the_configmap_holds_the_file_unchanged() -> None:
-    for doc, path in zip(_configmaps(), _files(), strict=True):
-        (content,) = doc["data"].values()
-        assert json.loads(content) == _load(path), path.name
-
-
-def test_the_configmap_label_follows_infra_managed_by() -> None:
-    for doc in _configmaps(infra_managed_by="sentinel-owner"):
-        assert doc["metadata"]["labels"]["gh-self-runner/managed-by"] == "sentinel-owner"
-
-
-def test_the_configmap_keeps_quotes_backslashes_and_chinese_intact() -> None:
-    """`|~ "(?i)$search"` 這類內容有引號與反斜線，YAML 不能把它弄壞。"""
-    tricky = {"title": '引號 " 反斜線 \\ 與 $search', "uid": "x"}
-
-    def lookup(kind: str, path: str) -> str:
-        assert kind == "ansible.builtin.file"
-        return json.dumps(tricky, ensure_ascii=False, indent=2)
-
-    (doc,) = render_docs(
-        "observability_fs",
-        "dashboard-configmaps.yaml.j2",
-        **_variables(observability_fs_dashboards=["x"]),
-        lookup=lookup,
-    )
-    assert json.loads(doc["data"]["x.json"]) == tricky
-
-
-# ---------------------------------------------------------------------------
-# tasks：清單從 fileglob 來、ConfigMap 先套用、多出來的在 release 之後刪
-# ---------------------------------------------------------------------------
-
-
-def test_the_dashboard_list_comes_from_the_json_files() -> None:
-    tasks = tasks_in(TASKS / "dashboards.yml")
-    listing = _named(tasks, "List the dashboards")
-    expression = listing["ansible.builtin.set_fact"]["observability_fs_dashboards"]
-    assert "fileglob" in expression
-    assert "files/dashboards/*.json" in expression
-    # 把 query 換成 Python 的 glob，實際求值（basename 是 Ansible 的 filter）
-    env = jinja_env()
-    env.filters["basename"] = lambda path: Path(path).name
-
-    def query(kind: str, pattern: str) -> list[str]:
-        assert kind == "ansible.builtin.fileglob", kind
-        return [str(p) for p in Path("/").glob(pattern.lstrip("/"))]
-
-    found = env.from_string(expression).render(role_path=str(ROLE), query=query)
-    assert yaml.safe_load(found) == _uids()
-
-
-def test_an_empty_dashboard_directory_stops_the_run() -> None:
-    check = _named(tasks_in(TASKS / "dashboards.yml"), "Check that there is at least one")
-    (condition,) = check["ansible.builtin.assert"]["that"]
-    env_ok = render_string("{{ " + condition + " }}", observability_fs_dashboards=["a"])
-    env_empty = render_string("{{ " + condition + " }}", observability_fs_dashboards=[])
-    assert env_ok == "True" and env_empty == "False"
-
-
-def test_the_configmaps_are_applied_with_kube_from_a_rendered_fact() -> None:
-    tasks = tasks_in(TASKS / "dashboards.yml")
-    render = _named(tasks, "Render the dashboard ConfigMaps")
-    fact = render["ansible.builtin.set_fact"]["observability_fs_manifest_dashboards"]
-    assert "dashboard-configmaps.yaml.j2" in fact
-    apply = _named(tasks, "Apply the dashboard ConfigMaps")
-    args = apply["ansible.builtin.include_role"]
-    assert args == {"name": "kube", "tasks_from": "apply.yml"}
-    assert apply["vars"] == {
-        "kube_manifest_name": "monitoring-grafana-dashboards",
-        "kube_manifest": "{{ observability_fs_manifest_dashboards }}",
-    }
-    names = [t["name"] for t in tasks]
-    assert names.index(render["name"]) < names.index(apply["name"])
-
-
-def _prune_tasks() -> list[dict[str, Any]]:
-    return tasks_in(TASKS / "dashboards_prune.yml")
-
-
-def test_the_leftover_lookup_is_read_only_and_survives_a_missing_cluster() -> None:
-    tasks = _prune_tasks()
-    look = _named(tasks, "List the dashboard ConfigMaps")
-    text = argv_text(look)
-    assert kubectl_verb(text) == "get"
-    argv = look[module_of(look)]["argv"]
-    assert argv[argv.index("--selector") + 1] == f"{DASHBOARD_LABEL}=true"
-    assert argv[argv.index("--namespace") + 1] == "{{ lgtm_namespace }}"
-    assert look["changed_when"] is False
-    assert look["check_mode"] is False
-    assert when_holds(look, kube_cluster_reachable=True)
-    assert not when_holds(look, kube_cluster_reachable=False)
-    # detect.yml 在用到 kube_cluster_reachable 之前
-    names = [t["name"] for t in tasks]
-    assert names.index("Find out whether the cluster can be read") < names.index(look["name"])
-    warn = _named(tasks, "Warn that leftover dashboards")
-    assert "[WARNING] --check" in warn["ansible.builtin.debug"]["msg"]
-    assert when_holds(warn, kube_cluster_reachable=False)
-    assert not when_holds(warn, kube_cluster_reachable=True)
-
-
-def _leftover(in_cluster: list[str], wanted: list[str]) -> list[str]:
-    task = _named(_prune_tasks(), "Work out which dashboard ConfigMaps are left over")
-    expression = task["ansible.builtin.set_fact"]["observability_fs_dashboards_leftover"]
-    out = render_string(
-        expression,
-        observability_fs_dashboard_configmaps={"stdout": " ".join(in_cluster)},
-        observability_fs_dashboards=wanted,
-    )
-    loaded = yaml.safe_load(out)
-    assert isinstance(loaded, list), out
-    return loaded
-
-
-@pytest.mark.parametrize(
-    ("in_cluster", "wanted", "leftover"),
-    [
-        ([], ["ci-runner-queue"], []),
-        (["grafana-dashboard-ci-runner-queue"], ["ci-runner-queue"], []),
-        (
-            ["grafana-dashboard-ci-runner-queue", "grafana-dashboard-ci-old"],
-            ["ci-runner-queue"],
-            ["grafana-dashboard-ci-old"],
-        ),
-        # 有 label 但名字不照規則的也算多出來（label 是 infra 打的，清單外的都不該在）
-        (["something-else"], ["ci-runner-queue"], ["something-else"]),
-        # 清單裡的 uid 是別的 uid 的前綴，不能被誤判成在清單裡
-        (
-            ["grafana-dashboard-ci-runner"],
-            ["ci-runner-queue"],
-            ["grafana-dashboard-ci-runner"],
-        ),
-    ],
-)
-def test_only_labelled_configmaps_outside_the_list_are_deleted(
-    in_cluster: list[str], wanted: list[str], leftover: list[str]
-) -> None:
-    assert _leftover(in_cluster, wanted) == leftover
-
-
-def test_the_delete_only_touches_the_leftovers_and_only_with_a_cluster() -> None:
-    delete = _named(_prune_tasks(), "Delete the leftover dashboard ConfigMaps")
-    argv = delete[module_of(delete)]["argv"]
-    assert kubectl_verb(argv_text(delete)) == "delete"
-    assert argv[argv.index("delete") + 1] == "configmap"
-    assert argv[-1] == "{{ item }}"
-    assert "--ignore-not-found" in argv
-    assert argv[argv.index("--namespace") + 1] == "{{ lgtm_namespace }}"
-    for flag in ("--all", "--selector", "-l"):
-        assert flag not in argv, flag
-    assert delete["loop"] == "{{ observability_fs_dashboards_leftover }}"
-    assert delete["changed_when"] is True
-    assert when_holds(delete, kube_cluster_reachable=True)
-    assert not when_holds(delete, kube_cluster_reachable=False)
-
-
-def test_the_label_in_the_lookup_is_the_label_on_the_configmaps() -> None:
-    look = _named(_prune_tasks(), "List the dashboard ConfigMaps")
-    argv = look[module_of(look)]["argv"]
-    key, _, value = argv[argv.index("--selector") + 1].partition("=")
-    for doc in _configmaps():
-        assert doc["metadata"]["labels"][key] == value
+    assert len(rendered) < 6000
 
 
 # ---------------------------------------------------------------------------
 # 〈CI 的告警與 dashboard〉ci-runner
 # ---------------------------------------------------------------------------
 
-CI_RUNNER = DASHBOARDS / "ci-runner.json"
+CI_RUNNER = DASHBOARDS / "ci-runner-dashboard.json"
 
 
 def _ci_runner() -> dict[str, Any]:

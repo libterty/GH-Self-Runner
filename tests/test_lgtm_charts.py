@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 import yaml
-from helpers import GROUP_VARS, ROLES, group_vars, render_template
+from helpers import GROUP_VARS, ROLES, group_vars, render_docs, render_template
 
 if shutil.which("helm") is None:
     if os.environ.get("CI"):
@@ -43,13 +43,6 @@ def _variables() -> dict[str, Any]:
         **group_vars("versions.yml"),
         **group_vars("images.yml"),
         **group_vars("lgtm.yml"),
-        # 正式環境由 roles/observability_fs 用 fileglob 列 files/dashboards/ 得到（檔名就是 uid）
-        "observability_fs_dashboards": ["ci-runner"],
-        # 正式環境由 roles/observability_fs 的 alerts.yml 讀 files/alerts/*.yaml 得到
-        "observability_fs_alerting": {
-            path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
-            for path in sorted((ROLES / "observability_fs" / "files" / "alerts").glob("*.yaml"))
-        },
     }
 
 
@@ -643,24 +636,203 @@ def test_alloy_still_runs_in_its_own_network_and_pid_namespaces(
         assert not spec.get(field), field
 
 
-def test_grafana_mounts_the_alert_rules_into_the_file_provisioning_directory(
+# ---------------------------------------------------------------------------
+# Grafana 的 sidecar：CI 的 dashboard 與告警規則由 github_runner role 放進 ConfigMap，
+# observability 不帶任何 CI 內容
+# ---------------------------------------------------------------------------
+
+SIDECARS = {"grafana-init-sc-dashboard": 8084, "grafana-init-sc-alerts": 8081}
+
+
+def _grafana_pod(rendered: dict[str, Rendered]) -> dict[str, Any]:
+    (deployment,) = rendered["grafana"].kind("Deployment")
+    return dict(deployment["spec"]["template"]["spec"])
+
+
+def _env(container: dict[str, Any]) -> dict[str, Any]:
+    return {e["name"]: e for e in container.get("env", [])}
+
+
+def test_the_grafana_values_carry_no_ci_content(rendered: dict[str, Rendered]) -> None:
+    """CI 的內容不在 values 裡：沒有 alerting、dashboardsConfigMaps、dashboardProviders。"""
+    values = rendered["grafana"].values
+    for key in ("alerting", "dashboardsConfigMaps", "dashboardProviders"):
+        assert key not in values, key
+    for config in rendered["grafana"].kind("ConfigMap"):
+        assert "ci-runner" not in " ".join(config.get("data", {})), config["metadata"]["name"]
+
+
+def test_both_sidecars_are_native_sidecars_and_there_is_no_second_copy(
     rendered: dict[str, Rendered],
 ) -> None:
-    """chart 把 alerting 的每個 key 放進 config 的 ConfigMap，掛到 provisioning/alerting/<key>。"""
-    (config,) = [
-        d for d in rendered["grafana"].kind("ConfigMap") if "ci-runner.yaml" in d.get("data", {})
-    ]
-    document = yaml.safe_load(config["data"]["ci-runner.yaml"])
-    assert document["apiVersion"] == 1
-    assert {g["folder"] for g in document["groups"]} == {"CI"}
-    rules = [r for g in document["groups"] for r in g["rules"]]
-    assert len(rules) == 5
+    """initDashboards、initAlerts 加 restartPolicy: Always：先同步完 Grafana 才啟動。
+
+    chart 在 init 模式下不再 render 一般的 sidecar container，所以每個 sidecar 只出現一次。
+    """
+    spec = _grafana_pod(rendered)
+    init = {c["name"]: c for c in spec["initContainers"]}
+    assert set(init) == set(SIDECARS)
+    for name in SIDECARS:
+        assert init[name]["restartPolicy"] == "Always", name
+    assert [c["name"] for c in spec["containers"]] == ["grafana"]
+    all_names = [c["name"] for c in [*spec["initContainers"], *spec["containers"]]]
+    assert len(all_names) == len(set(all_names))
+    assert not [n for n in all_names if "-sc-" in n and "-init-sc-" not in n]
+
+
+@pytest.mark.parametrize(("name", "port"), sorted(SIDECARS.items()))
+def test_each_native_sidecar_has_a_startup_probe_on_its_own_health_port(
+    rendered: dict[str, Rendered], name: str, port: int
+) -> None:
+    init = {c["name"]: c for c in _grafana_pod(rendered)["initContainers"]}[name]
+    probe = init["startupProbe"]["httpGet"]
+    assert probe["path"] == "/healthz"
+    assert int(probe["port"]) == port
+    # 探測的埠跟 sidecar 自己開的健康埠是同一個（chart 從 startupProbe 取值設 HEALTH_PORT）
+    assert int(_env(init)["HEALTH_PORT"]["value"]) == port
+
+
+def test_the_sidecars_have_the_names_github_runner_checks_for(
+    rendered: dict[str, Rendered],
+) -> None:
+    runner = group_vars("github_runner.yml")
     (deployment,) = rendered["grafana"].kind("Deployment")
-    mounts = {
-        m["mountPath"]
-        for c in deployment["spec"]["template"]["spec"]["containers"]
-        for m in c.get("volumeMounts", [])
+    assert deployment["metadata"]["name"] == runner["github_runner_grafana_deployment"]
+    assert {c["name"] for c in _grafana_pod(rendered)["initContainers"]} == {
+        runner["github_runner_grafana_dashboard_sidecar"],
+        runner["github_runner_grafana_alerts_sidecar"],
     }
-    assert "/etc/grafana/provisioning/alerting/ci-runner.yaml" in mounts
-    # 沒有 contact point 與 notification policy 的檔案
-    assert not [m for m in mounts if "provisioning/alerting" in m and "ci-runner" not in m]
+
+
+def test_the_sidecars_only_collect_the_labelled_configmaps_of_the_monitoring_namespace(
+    rendered: dict[str, Rendered],
+) -> None:
+    lgtm = group_vars("lgtm.yml")
+    labels = {
+        "grafana-init-sc-dashboard": lgtm["lgtm_grafana_dashboard_label"],
+        "grafana-init-sc-alerts": lgtm["lgtm_grafana_alert_label"],
+    }
+    assert labels["grafana-init-sc-dashboard"] != labels["grafana-init-sc-alerts"]
+    for container in _grafana_pod(rendered)["initContainers"]:
+        env = _env(container)
+        assert env["RESOURCE"]["value"] == "configmap", container["name"]
+        assert env["LABEL"]["value"] == labels[container["name"]], container["name"]
+        assert env["LABEL_VALUE"]["value"] == "true", container["name"]
+        assert env["NAMESPACE"]["value"] == NAMESPACE, container["name"]
+
+
+def test_the_alerts_sidecar_can_reload_grafana_with_the_admin_secret(
+    rendered: dict[str, Rendered],
+) -> None:
+    """chart 的 init 版 alerts sidecar 沒有 REQ_URL 與帳密（只有一般版有），不補的話新規則與
+    deleteRules 要等 Grafana 重啟才生效。補的帳密一樣從 admin 的 Secret 讀，不寫進 values。"""
+    secret = group_vars("lgtm.yml")["lgtm_grafana_secret"]
+    init = {c["name"]: c for c in _grafana_pod(rendered)["initContainers"]}
+    for name in SIDECARS:
+        env = _env(init[name])
+        assert env["REQ_URL"]["value"].startswith("http://localhost:3000/api/admin/provisioning/")
+        assert env["REQ_METHOD"]["value"] == "POST"
+        refs = {
+            key: env[key]["valueFrom"]["secretKeyRef"] for key in ("REQ_USERNAME", "REQ_PASSWORD")
+        }
+        assert refs == {
+            "REQ_USERNAME": {"name": secret, "key": "admin-user"},
+            "REQ_PASSWORD": {"name": secret, "key": "admin-password"},
+        }, name
+        assert "value" not in env["REQ_PASSWORD"], name
+    assert "dashboards/reload" in _env(init["grafana-init-sc-dashboard"])["REQ_URL"]["value"]
+    assert "alerting/reload" in _env(init["grafana-init-sc-alerts"])["REQ_URL"]["value"]
+
+
+def test_the_sidecars_run_as_guaranteed_containers_that_never_pull(
+    rendered: dict[str, Rendered],
+) -> None:
+    expected = group_vars("lgtm.yml")["lgtm_resources"]["grafana_sidecar"]
+    for container in _grafana_pod(rendered)["initContainers"]:
+        assert container["resources"] == expected, container["name"]
+        assert container["imagePullPolicy"] == "Never", container["name"]
+        context = container["securityContext"]
+        assert context["allowPrivilegeEscalation"] is False
+        assert context["readOnlyRootFilesystem"] is True
+
+
+def _grants(rules: list[dict[str, Any]]) -> set[tuple[str, str, str]]:
+    return {
+        (group, resource, verb)
+        for rule in rules
+        for group in rule.get("apiGroups", [""])
+        for resource in rule.get("resources", [])
+        for verb in rule.get("verbs", [])
+    }
+
+
+def _sidecar_role() -> dict[str, Any]:
+    (role,) = render_docs("observability_fs", "grafana-sidecar-rbac.yaml.j2", **_variables())
+    return role
+
+
+def test_the_sidecar_role_only_reads_configmaps_in_the_monitoring_namespace() -> None:
+    role = _sidecar_role()
+    assert role["kind"] == "Role"
+    assert role["metadata"]["namespace"] == NAMESPACE
+    assert role["metadata"]["name"] == group_vars("lgtm.yml")["lgtm_grafana_sidecar_role"]
+    assert _grants(role["rules"]) == {("", "configmaps", verb) for verb in ("get", "list", "watch")}
+
+
+def test_grafana_service_account_is_granted_no_access_to_secrets_anywhere(
+    rendered: dict[str, Rendered],
+) -> None:
+    """chart 自己建的 ClusterRole 與 Role 都帶 configmaps 加 secrets：改用我們自己的 Role。
+
+    要擋的是整份 render 出來的 RBAC：沒有 ClusterRole、ClusterRoleBinding，唯一的綁定指到只讀
+    configmaps 的那個 Role，任何一條規則都沒有 secrets（含萬用字元）。
+    """
+    docs = rendered["grafana"].docs
+    role = _sidecar_role()
+    service_account = rendered["grafana"].named("ServiceAccount", "grafana")["metadata"]["name"]
+
+    assert rendered["grafana"].kind("ClusterRole") == []
+    assert rendered["grafana"].kind("ClusterRoleBinding") == []
+    assert rendered["grafana"].kind("Role") == []
+    (binding,) = rendered["grafana"].kind("RoleBinding")
+    assert [(s["kind"], s["name"]) for s in binding["subjects"]] == [
+        ("ServiceAccount", service_account)
+    ]
+    assert binding["roleRef"]["kind"] == "Role"
+    assert binding["roleRef"]["name"] == role["metadata"]["name"]
+    assert binding["metadata"]["namespace"] == NAMESPACE
+
+    # 綁定與角色合起來：Grafana 的 ServiceAccount 拿到的權限就是這幾條
+    granted = _grants(role["rules"])
+    print(f"Grafana 的 ServiceAccount 拿到 {len(granted)} 條權限：{sorted(granted)}")
+    assert granted
+    assert not [g for g in granted if g[1] in {"secrets", "*"} or g[2] == "*"]
+    # 掃一遍整份 render：任何 RBAC 物件都不能出現 secrets
+    rbac = [d for d in docs if d["kind"] in {"Role", "ClusterRole"}]
+    assert "secrets" not in str(rbac)
+
+
+def test_the_secret_rbac_check_catches_a_chart_that_creates_its_own_roles(
+    charts: dict[str, Path], tmp_path: Path
+) -> None:
+    """負面對照：不設 namespaced 與 useExistingRole 時，chart 的 ClusterRole 帶 secrets。"""
+    text = render_template("observability_fs", "grafana.yaml.j2", **_variables())
+    values = yaml.safe_load(text)
+    values["rbac"] = {"create": True}
+    path = tmp_path / "grafana-default-rbac.yaml"
+    path.write_text(yaml.safe_dump(values), encoding="utf-8")
+    run = subprocess.run(
+        [
+            *("helm", "template", "grafana", str(charts["grafana"])),
+            *("--namespace", NAMESPACE, "--values", str(path)),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert run.returncode == 0, run.stderr
+    roles = [
+        d for d in yaml.safe_load_all(run.stdout) if d and d["kind"] in {"Role", "ClusterRole"}
+    ]
+    assert "secrets" in str(roles)
