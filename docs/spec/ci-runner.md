@@ -546,11 +546,11 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 - 探測：有真實 job 時是 `covered`；沒有時 `probe_sample` 是 `success`、接著出現 `probe_run_deleted`，GitHub 上查那個 run 回 404。
 - `runner-selftest.yml` 16 項全部通過（非 root、NoNewPrivs、沒有 ServiceAccount token、連不上 docker.sock、kill 得了子程序、連不上叢集與主機、DNS 只用公網 nameserver）。
 - Grafana 的 `CI` 資料夾有 dashboard「CI runner」與 5 條告警規則，規則的 health 都是 `ok`；dashboard 的 12 個查詢都不報錯，排隊時間、探測、名額這幾類有資料，失敗、取消、被 repo 上限擋下這三類的計數在當時沒有事件，是 0 筆。
-- `make remove-runner ENV=local` 刪掉 `ci-runners`、PriorityClass `ci-runner-low`、兩條 admission 規則與 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。當時 Grafana 的 CI dashboard 與告警規則還在 observability 的 helm values 裡，移除時沒有被清掉（現在由 `github_runner` 清，見下面「還沒驗的」）。
+- `make remove-runner ENV=local` 刪掉 `ci-runners`、PriorityClass `ci-runner-low`、兩條 admission 規則與 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`，也清掉 Grafana 裡 CI 的五條告警規則、dashboard 與兩份 ConfigMap（Grafana 這段在 `local` 驗到哪裡見 [`observability.md`](./observability.md)〈驗證到哪裡〉）。
 
 `local` 驗不到、或還沒驗的：
 
-- **Grafana 的 CI 內容改由 sidecar 收進去、移除時由 `make remove-runner` 清掉，這一整條還沒有在 `local` 部署過。** 單元測試只驗到模板、task 的順序與條件、API 腳本對假 Grafana 的行為。沒驗：兩個原生 sidecar 在 k3s 實際先同步完 Grafana 才啟動；既有安裝升級後不留下重複的 dashboard 與規則；`deleteRules` 真的刪掉五條規則；dashboard 在 ConfigMap 刪除後消失；空的 `CI` 資料夾能用 API 刪掉；`kubectl exec` 進原生 sidecar 跑腳本；Grafana 不存在、或還是舊版（沒有 sidecar）時的行為。
+- Grafana 的 CI 內容：`CI` 資料夾改成由 ConfigMap 的 annotation 決定之後，移除後資料夾不再出現、重跑移除是 `changed=0`，都還沒在 `local` 驗；Grafana 不存在、或還是舊版（沒有 sidecar）時的移除也沒驗。
 - seccomp 的實際阻擋：`local` 的 Rosetta 自己模擬的系統呼叫（例如 `uname`）不進核心，seccomp 擋不到，只能驗設定檔有套上。要在原生 amd64 的主機上驗。
 - 有 AppArmor 的核心（例如 Ubuntu 26.04）：containerd 預設的 AppArmor 設定檔可能讓 job kill 不了子程序，而 PSS restricted 不准 `Unconfined`。`local` 的核心沒有 AppArmor，這條碰不到。
 - 失敗、取消、被 repo 上限擋下這三類事件發生時，dashboard 的計數畫得對不對。
