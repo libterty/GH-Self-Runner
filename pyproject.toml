@@ -1,0 +1,38 @@
+[project]
+# 改了名稱要跑 `uv lock` 並把 uv.lock 一起 commit；沒重鎖的話 `--locked` 會讓 make check 全部失敗。
+name = "gh-self-runner"
+version = "0.0.0"
+description = "用 Ansible 在 k3s 上部署 GitHub Actions self-hosted runner 共用池；這裡的 Python 只有測試與工具。"
+# Python 版本寫在三個地方，換版本要一起改：.python-version、這裡、[tool.ruff] target-version。
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1",
+    "ruff>=0.17",
+    # tests/ 用它讀 workflow 與 Ansible 的 YAML。
+    "pyyaml>=6.0.4",
+    # tests/ 用它直接 render Ansible 的模板與求值 when 條件式，不跑 Ansible。
+    "jinja2>=3.1",
+]
+
+[tool.uv]
+# 這個 repo 不是 Python 套件，只用 uv 管測試與工具的環境。
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# .claude/ 與 .cursor/ 是 rulesync 產生的副本，來源在 .rulesync/。
+extend-exclude = [".rulesync", ".claude", ".cursor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+# 註解、docstring 與介面文字都寫中文，全形標點是正常寫法，不是混淆字元。
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = [".git", ".venv", "node_modules"]
+addopts = "-ra --strict-markers"
