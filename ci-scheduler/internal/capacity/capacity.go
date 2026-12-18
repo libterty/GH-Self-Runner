@@ -1,60 +1,66 @@
-// Package capacity decides how many runners may be started, based on the
-// host's PSI (Pressure Stall Information) readings. It does no I/O.
+// Package capacity 依節點使用率決定可以同時開幾個 runner，本身不做 I/O。
 package capacity
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
-// Sample is one PSI reading. The values are the "some avg10" percentages.
+// Sample 是一次節點使用率的讀值，單位是百分比。
 type Sample struct {
-	MemorySomeAvg10 float64
-	CPUSomeAvg10    float64
-	// Err is set when the reading failed; the other fields are then ignored.
+	// MemoryAvailablePercent 是可用記憶體佔節點記憶體容量的比例。
+	MemoryAvailablePercent float64
+	// CPUUsedPercent 是 CPU 用量佔節點 CPU 容量的比例。
+	CPUUsedPercent float64
+	// Err 不是 nil 代表讀不到，其他欄位不看。
 	Err error
 	At  time.Time
 }
 
-// Config holds the tunables. Defaults are provisional until the queue
-// baseline exists (docs/spec/ci-runner.md, "容量跟著主機壓力伸縮").
+// Config 是可調的值。預設值是暫定的，依實測再調
+// （docs/spec/ci-runner.md〈容量跟著主機壓力伸縮〉）。
 type Config struct {
 	Min int
-	// Max is the hard max: the most runners that ever run at once. It comes
-	// from the listener config (github_runner_max_runners); the ci-runners
-	// ResourceQuota is sized for it, and validate.yml checks that it fits.
-	Max          int
-	MemThreshold float64
-	CPUThreshold float64
-	Step         int
-	// MaxAge is how old a sample may be before it counts as unreadable.
+	// Max 是硬上限：任何時候最多同時跑幾個 runner。來自 listener 的設定
+	// （github_runner_max_runners）；ci-runners 的 ResourceQuota 依它計算，validate.yml 檢查放得下。
+	Max int
+	// MemAvailableMinPercent：可用記憶體低於這個比例就直接降到 Min。
+	MemAvailableMinPercent float64
+	// CPUMaxPercent：CPU 使用率高於這個比例就減一個 Step。
+	CPUMaxPercent float64
+	Step          int
+	// MaxAge 是讀值多舊就當成讀不到。
 	MaxAge time.Duration
 }
 
-// DefaultConfig returns the provisional defaults.
+// DefaultConfig 回傳暫定的預設值。
 func DefaultConfig() Config {
 	return Config{
-		Min:          2,
-		MemThreshold: 10,
-		CPUThreshold: 60,
-		Step:         1,
-		MaxAge:       90 * time.Second, // three missed 30s polls
+		Min:                    2,
+		MemAvailableMinPercent: 15,
+		CPUMaxPercent:          80,
+		Step:                   1,
+		MaxAge:                 90 * time.Second, // 三次 30 秒的輪詢
 	}
 }
 
-// Next returns the new slot limit given the current one, the latest sample and
-// the current time. The result is always within [min(Min, Max), Max].
+// Next 依目前的上限、最新的讀值與現在時間算出新的上限，結果一定在 [min(Min, Max), Max] 之間。
 func Next(current int, s Sample, cfg Config, now time.Time) int {
 	hi := cfg.Max
 	lo := min(cfg.Min, hi)
 	clamp := func(n int) int { return max(lo, min(n, hi)) }
 
-	if s.Err != nil || now.Sub(s.At) > cfg.MaxAge {
+	if s.Err != nil || now.Sub(s.At) > cfg.MaxAge || !finite(s.MemoryAvailablePercent) || !finite(s.CPUUsedPercent) {
 		return lo
 	}
 	switch {
-	case s.MemorySomeAvg10 > cfg.MemThreshold:
+	case s.MemoryAvailablePercent < cfg.MemAvailableMinPercent:
 		return lo
-	case s.CPUSomeAvg10 > cfg.CPUThreshold:
+	case s.CPUUsedPercent > cfg.CPUMaxPercent:
 		return clamp(current - cfg.Step)
 	default:
 		return clamp(current + cfg.Step)
 	}
 }
+
+func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }

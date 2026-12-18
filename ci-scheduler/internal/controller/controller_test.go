@@ -20,7 +20,7 @@ import (
 
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/capacity"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/kube"
-	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/psi"
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/nodeusage"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/source"
 )
 
@@ -28,21 +28,37 @@ const ns = "ci-runners"
 
 var t0 = time.Date(2026, 12, 14, 1, 0, 0, 0, time.UTC)
 
-type fakePSI struct {
-	mu sync.Mutex
-	s  psi.Sample
+// fakeUsage 是節點使用率的假讀值。零值是沒有壓力的節點（可用記憶體 100%、CPU 0%）。
+type fakeUsage struct {
+	mu   sync.Mutex
+	s    nodeusage.Sample
+	busy bool // set 被呼叫過：之後照 s 回傳
+	err  error
 }
 
-func (f *fakePSI) set(mem, cpu float64) {
+// set 設定可用記憶體與 CPU 使用率（百分比）。
+func (f *fakeUsage) set(memAvailable, cpuUsed float64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.s = psi.Sample{MemorySomeAvg10: mem, CPUSomeAvg10: cpu}
+	f.s = nodeusage.Sample{MemoryAvailablePercent: memAvailable, CPUUsedPercent: cpuUsed}
+	f.busy = true
 }
 
-func (f *fakePSI) Read(context.Context) psi.Sample {
+// fail 讓之後的讀取都失敗（nil 恢復）。
+func (f *fakeUsage) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
+func (f *fakeUsage) Read(context.Context) nodeusage.Sample {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := f.s
+	if !f.busy {
+		s = nodeusage.Sample{MemoryAvailablePercent: 100}
+	}
+	s.Err = f.err
 	s.At = t0 // the test clock never moves unless a test says so
 	return s
 }
@@ -52,7 +68,7 @@ type env struct {
 	c     *Controller
 	src   *source.Fake
 	cs    *fake.Clientset
-	psi   *fakePSI
+	usage *fakeUsage
 	logs  *bytes.Buffer
 	now   time.Time
 	nameN int
@@ -68,13 +84,13 @@ func newEnv(t *testing.T, repos []string, lo, hi int) *env {
 // newEnvCaps is newEnv with per-repo slot caps (nil: no cap).
 func newEnvCaps(t *testing.T, repos []string, lo, hi int, caps map[string]int) *env {
 	t.Helper()
-	e := &env{t: t, src: source.NewFake(), cs: fake.NewSimpleClientset(), psi: &fakePSI{}, logs: &bytes.Buffer{}, now: t0}
+	e := &env{t: t, src: source.NewFake(), cs: fake.NewSimpleClientset(), usage: &fakeUsage{}, logs: &bytes.Buffer{}, now: t0}
 	cc := capacity.DefaultConfig()
 	cc.Min, cc.Max = lo, hi
 	c, err := New(Config{Repos: repos, Image: "runner:test", Owner: "listener-0", Capacity: cc, RepoMax: caps}, Deps{
 		Source: e.src,
 		Pods:   kube.NewPodClient(e.cs, ns),
-		PSI:    e.psi,
+		Usage:  e.usage,
 		Log:    NewLogger(e.logs),
 		Now:    func() time.Time { return e.now },
 		Sleep: func(_ context.Context, d time.Duration) error {
@@ -97,7 +113,7 @@ func (e *env) setup() {
 	}
 }
 
-// settle runs one full round: PSI, demand, settle.
+// settle runs one full round: node usage, demand, settle.
 func (e *env) settle() {
 	ctx := context.Background()
 	e.c.RefreshLimit(ctx)
@@ -218,7 +234,7 @@ func TestJobsOfOtherLabelsAreIgnored(t *testing.T) {
 	}
 }
 
-func TestPSIPressureLowersTheLimitWithoutDeletingPodsOrGranting(t *testing.T) {
+func TestLowMemoryLowersTheLimitWithoutDeletingPodsOrGranting(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 5)
 	e.setup()
 	for i := 0; i < 5; i++ { // calm host: limit climbs to 5
@@ -232,7 +248,7 @@ func TestPSIPressureLowersTheLimitWithoutDeletingPodsOrGranting(t *testing.T) {
 		t.Fatalf("pods = %d, want 3", n)
 	}
 
-	e.psi.set(50, 0) // memory pressure: limit drops to Min = 2
+	e.usage.set(5, 0) // 可用記憶體 5%：上限直接降到 Min = 2
 	e.src.SetQueued("o/a", []source.QueuedJob{queued("o/a", 9, "a-pr", t0)})
 	e.settle()
 	if e.c.Limit() != 2 {
@@ -246,13 +262,57 @@ func TestPSIPressureLowersTheLimitWithoutDeletingPodsOrGranting(t *testing.T) {
 	}
 }
 
-func TestUnreadablePSIFallsBackToMin(t *testing.T) {
+func TestStaleUsageFallsBackToMin(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 5)
 	e.setup()
 	e.now = t0.Add(time.Hour) // the sample is now far older than MaxAge
 	e.c.RefreshLimit(context.Background())
 	if e.c.Limit() != 2 {
 		t.Fatalf("limit = %d, want Min", e.c.Limit())
+	}
+}
+
+func TestBusyCPUStepsTheLimitDownOneAtATime(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 2, 5)
+	e.setup()
+	for i := 0; i < 5; i++ {
+		e.settle()
+	}
+	e.usage.set(50, 95) // 記憶體夠、CPU 95%：每讀一次減 1
+	e.c.RefreshLimit(context.Background())
+	if e.c.Limit() != 4 {
+		t.Fatalf("limit = %d, want 4", e.c.Limit())
+	}
+	e.c.RefreshLimit(context.Background())
+	if e.c.Limit() != 3 {
+		t.Fatalf("limit = %d, want 3", e.c.Limit())
+	}
+	e.usage.set(50, 10) // 恢復：每讀一次加 1
+	e.c.RefreshLimit(context.Background())
+	if e.c.Limit() != 4 {
+		t.Fatalf("limit = %d, want 4", e.c.Limit())
+	}
+}
+
+func TestUnreadableUsageFallsBackToMinAndIsLogged(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 2, 5)
+	e.setup()
+	for i := 0; i < 5; i++ {
+		e.settle()
+	}
+	if !strings.Contains(e.logs.String(), `"event":"capacity_limit","from":4,"to":5,"usage_ok":true`) {
+		t.Fatalf("the climb must log capacity_limit with usage_ok\n%s", e.logs)
+	}
+	e.usage.fail(errors.New("kubelet returned status 403 Forbidden"))
+	e.c.RefreshLimit(context.Background())
+	if e.c.Limit() != 2 {
+		t.Fatalf("limit = %d, want Min", e.c.Limit())
+	}
+	if !strings.Contains(e.logs.String(), `"event":"capacity_limit","from":5,"to":2,"usage_ok":false`) {
+		t.Fatalf("the drop must log usage_ok false\n%s", e.logs)
+	}
+	if strings.Contains(e.logs.String(), "psi") {
+		t.Fatalf("no event may still say psi\n%s", e.logs)
 	}
 }
 

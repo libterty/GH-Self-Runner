@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -133,9 +134,18 @@ func TestGlobalCapNeverExceededUnderRandomEvents(t *testing.T) {
 					deliver(j.set, pod)
 					break
 				}
-			default: // host pressure changes
-				e.psi.set(float64(rng.IntN(30)), float64(rng.IntN(100)))
+			default: // 節點使用率變了，偶爾讀不到
+				unreadable := rng.IntN(5) == 0
+				if unreadable {
+					e.usage.fail(errors.New("kubelet unreachable"))
+				} else {
+					e.usage.fail(nil)
+				}
+				e.usage.set(float64(rng.IntN(101)), float64(rng.IntN(101)))
 				e.c.RefreshLimit(ctx)
+				if unreadable && e.c.Limit() != 2 {
+					t.Fatalf("seed %d step %d: unreadable usage left the limit at %d, want the min 2", seed, step, e.c.Limit())
+				}
 				e.c.Settle(ctx)
 			}
 

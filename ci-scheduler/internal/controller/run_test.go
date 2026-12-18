@@ -30,7 +30,7 @@ func TestRunGrantsRestartsThePollCreatesPodAndClosesSessions(t *testing.T) {
 	e.src.SetQueued("o/a", []source.QueuedJob{queued("o/a", 1, "a-push", t0)})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- e.c.Run(ctx, Intervals{Demand: 10 * time.Millisecond, PSI: 10 * time.Millisecond}) }()
+	go func() { done <- e.c.Run(ctx, Intervals{Demand: 10 * time.Millisecond, Usage: 10 * time.Millisecond}) }()
 
 	// The grant must reach a running long poll without waiting out its timeout.
 	eventually(t, "a poll with capacity 1", func() bool {

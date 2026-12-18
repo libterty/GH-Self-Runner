@@ -4,10 +4,9 @@
 
 這份文件說明怎麼在 Mac 上打包、把 k3s、觀測元件（Loki、Grafana、Alloy）與 CI runner 共用池部署到一台 Linux 主機，怎麼確認生效，以及怎麼移除。共用池本身的日常操作（PAT、並行數、回退、故障）見 [`runbook-ci-runner.md`](./runbook-ci-runner.md)；系統怎麼運作見 [`../spec/k3s-host.md`](../spec/k3s-host.md)、[`../spec/observability.md`](../spec/observability.md)、[`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
-**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 下面兩件事做完之前，`make deploy-site ENV=local` 預期會停下來：
+**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 下面這件事做完之前，`make deploy-site ENV=local` 預期會停下來：
 
 - 主機架構與映像架構還是同一個變數 `target_arch`（預設 `amd64`），`local` 的機器是 arm64。計畫拆成兩個變數。
-- listener 仍用 PSI 決定名額，OrbStack 的核心沒有 PSI，名額會照「讀到全是 0」加到硬上限。計畫改成節點使用率。
 
 跑通之後把實測的輸出與時間補進這份手冊。正式主機還沒到，到了再補它的環境。
 

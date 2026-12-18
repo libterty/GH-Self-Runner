@@ -15,7 +15,7 @@ import (
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/config"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/controller"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/kube"
-	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/psi"
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/nodeusage"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/source"
 )
 
@@ -58,7 +58,7 @@ func run() error {
 	}, controller.Deps{
 		Source: source.NewGitHub(token, cfg.GitHubURL, cfg.GitHubAPIURL),
 		Pods:   kube.NewPodClient(cs, cfg.Namespace),
-		PSI:    psi.New(psi.Config{BaseURL: cfg.KubeletURL}),
+		Usage:  nodeusage.New(nodeusage.Config{BaseURL: cfg.KubeletURL, Nodes: nodeusage.KubeNodes{Client: cs}}),
 		Log:    log,
 	})
 	if err != nil {
@@ -69,5 +69,5 @@ func run() error {
 	defer stop()
 	log.Info("listener_start", "repos", cfg.Repos, "namespace", cfg.Namespace)
 	defer log.Info("listener_stop")
-	return c.Run(ctx, controller.Intervals{Demand: cfg.DemandInterval.D(), PSI: cfg.PSIInterval.D()})
+	return c.Run(ctx, controller.Intervals{Demand: cfg.DemandInterval.D(), Usage: cfg.UsageInterval.D()})
 }

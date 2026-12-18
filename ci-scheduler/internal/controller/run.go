@@ -13,7 +13,7 @@ import (
 // Intervals are how often the loop re-reads the outside world.
 type Intervals struct {
 	Demand time.Duration // GitHub job queue
-	PSI    time.Duration // host pressure
+	Usage  time.Duration // 節點使用率
 }
 
 type pollEvent struct {
@@ -159,9 +159,9 @@ func (c *Controller) Run(ctx context.Context, iv Intervals) error {
 		go func() { defer wg.Done(); p.run(pollCtx, events, c.deps.Sleep, c.deps.Jitter) }()
 	}
 
-	demand, psiTick := time.NewTicker(iv.Demand), time.NewTicker(iv.PSI)
+	demand, usageTick := time.NewTicker(iv.Demand), time.NewTicker(iv.Usage)
 	defer demand.Stop()
-	defer psiTick.Stop()
+	defer usageTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -177,7 +177,7 @@ func (c *Controller) Run(ctx context.Context, iv Intervals) error {
 			}
 			c.HandleMessage(ctx, ev.set, ev.msg)
 			close(ev.done)
-		case <-psiTick.C:
+		case <-usageTick.C:
 			c.RefreshLimit(ctx)
 			c.Settle(ctx)
 		case <-demand.C:

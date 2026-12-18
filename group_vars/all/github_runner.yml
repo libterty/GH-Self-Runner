@@ -89,16 +89,16 @@ github_runner_listener_uid: 65532
 # 算加總）。節點的 requests 放不下的 runner Pod 停在 Pending 等，不算失敗
 github_runner_max_runners: 20
 # listener 的 JSON 設定（ConfigMap ci-listener-config，ci-scheduler/internal/config/config.go）。暫定值，
-# 依部署環境的實測再調：PSI 最小值 2、memory some avg10 > 10%、cpu some avg10 > 60%、步距 1，
-# 需求輪詢 15 秒、PSI 輪詢 30 秒、PR 排隊超過 15 分鐘就不再讓路
+# 依部署環境的實測再調：名額上限最小 2；節點可用記憶體低於 15% 直接降到最小值、CPU 使用率高於 80% 減一個步距，
+# 都沒超過就加一個步距（步距 1）；需求輪詢 15 秒、節點使用率輪詢 30 秒、PR 排隊超過 15 分鐘就不再讓路
 github_runner_listener_settings:
   scaleSetPrefix: ""
-  psiMin: 2
-  psiMemory: 10
-  psiCpu: 60
-  psiStep: 1
+  capacityMin: 2
+  memAvailableMinPercent: 15
+  cpuMaxPercent: 80
+  capacityStep: 1
   demandInterval: 15s
-  psiInterval: 30s
+  usageInterval: 30s
   maxWait: 15m
   # 每個 repo 同時最多幾個名額（push 與 PR 兩個 scale set 合計），repoMax 逐 repo 覆寫，鍵是 owner/name。
   # 上限是嚴格的：用滿時就算池裡有空名額也不分給它

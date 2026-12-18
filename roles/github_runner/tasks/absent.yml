@@ -32,7 +32,7 @@
   changed_when: github_runner_priority_deleted.stdout | length > 0
   when: kube_cluster_reachable | bool
 
-# 同樣不在 namespace 裡：兩組 admission 規則與它們的 binding、listener 讀 kubelet PSI 的 ClusterRole 與 binding
+# 同樣不在 namespace 裡：兩組 admission 規則與它們的 binding、listener 讀節點使用率的 ClusterRole 與 binding
 - name: Delete the cluster-scoped objects of the pool
   ansible.builtin.command:
     argv:

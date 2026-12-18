@@ -216,7 +216,7 @@ func TestRunExitsWhenPollingKeepsFailing(t *testing.T) {
 	e.c.deps.Jitter = func(d time.Duration) time.Duration { return d }
 	e.src.SetGetErr(1, errors.New("session expired")) // scale set 1 = a-push
 
-	err := e.c.Run(context.Background(), Intervals{Demand: time.Hour, PSI: time.Hour})
+	err := e.c.Run(context.Background(), Intervals{Demand: time.Hour, Usage: time.Hour})
 	if err == nil || !strings.Contains(err.Error(), "session expired") {
 		t.Fatalf("Run err = %v, want the poll error so Kubernetes restarts the listener", err)
 	}

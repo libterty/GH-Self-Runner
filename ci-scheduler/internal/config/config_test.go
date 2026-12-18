@@ -25,7 +25,7 @@ func TestLoadFromEnvAppliesDefaults(t *testing.T) {
 	if len(c.Repos) != 2 || c.Repos[1] != "libterty/floci-bedrock-cli-demo-ci" {
 		t.Errorf("repos = %v", c.Repos)
 	}
-	if c.HardMax != 20 || c.PerRepoMax != 3 || len(c.RepoMax) != 0 || c.PSIMin != 2 || c.MaxWait.D() != 15*time.Minute || c.DemandInterval.D() != 15*time.Second || c.TokenFile != "/run/ci-listener-pat/token" {
+	if c.HardMax != 20 || c.PerRepoMax != 3 || len(c.RepoMax) != 0 || c.CapacityMin != 2 || c.CapacityStep != 1 || c.MemAvailableMinPercent != 15 || c.CPUMaxPercent != 80 || c.UsageInterval.D() != 30*time.Second || c.MaxWait.D() != 15*time.Minute || c.DemandInterval.D() != 15*time.Second || c.TokenFile != "/run/ci-listener-pat/token" {
 		t.Errorf("defaults wrong: %+v", c)
 	}
 }
@@ -57,6 +57,16 @@ func TestLoadRejectsBadInput(t *testing.T) {
 		"no image":       {"CI_LISTENER_RUNNER_IMAGE": ""},
 		"missing file":   {EnvConfigFile: filepath.Join(dir, "nope.json")},
 		"unknown field":  {EnvConfigFile: unknown},
+		"negative min":   {"CI_LISTENER_CAPACITY_MIN": "-1"},
+		"zero step":      {"CI_LISTENER_CAPACITY_STEP": "0"},
+		"mem above 100":  {"CI_LISTENER_MEM_AVAILABLE_MIN_PERCENT": "100.5"},
+		"mem negative":   {"CI_LISTENER_MEM_AVAILABLE_MIN_PERCENT": "-1"},
+		"mem NaN":        {"CI_LISTENER_MEM_AVAILABLE_MIN_PERCENT": "NaN"},
+		"cpu above 100":  {"CI_LISTENER_CPU_MAX_PERCENT": "101"},
+		"cpu negative":   {"CI_LISTENER_CPU_MAX_PERCENT": "-0.1"},
+		"cpu NaN":        {"CI_LISTENER_CPU_MAX_PERCENT": "NaN"},
+		"bad percent":    {"CI_LISTENER_CPU_MAX_PERCENT": "high"},
+		"zero interval":  {"CI_LISTENER_USAGE_INTERVAL": "0s"},
 	}
 	for name, over := range cases {
 		m := map[string]string{}
@@ -78,8 +88,42 @@ func TestLoadRejectsBadInput(t *testing.T) {
 func TestCapacityMapsSettings(t *testing.T) {
 	c, _ := Load(env(minimal))
 	cc := c.Capacity()
-	if cc.Min != 2 || cc.Max != 20 || cc.MemThreshold != 10 || cc.CPUThreshold != 60 || cc.MaxAge != 90*time.Second {
+	if cc.Min != 2 || cc.Max != 20 || cc.MemAvailableMinPercent != 15 || cc.CPUMaxPercent != 80 || cc.Step != 1 || cc.MaxAge != 90*time.Second {
 		t.Errorf("capacity = %+v", cc)
+	}
+}
+
+func TestUsageSettingsComeFromTheFileAndTheEnv(t *testing.T) {
+	path := writeConfig(t, `{"repos":["o/a"],"runnerImage":"i","kubeletUrl":"https://k","hardMax":4,
+		"capacityMin":1,"capacityStep":2,"memAvailableMinPercent":20,"cpuMaxPercent":70,"usageInterval":"10s"}`)
+	c, err := Load(env(map[string]string{EnvConfigFile: path, "CI_LISTENER_CPU_MAX_PERCENT": "65.5"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := c.Capacity()
+	if cc.Min != 1 || cc.Step != 2 || cc.MemAvailableMinPercent != 20 || cc.CPUMaxPercent != 65.5 || cc.MaxAge != 30*time.Second {
+		t.Errorf("capacity = %+v", cc)
+	}
+}
+
+func TestTheOldPSIKeysAreRejected(t *testing.T) {
+	for _, key := range []string{"psiMin", "psiMemory", "psiCpu", "psiStep", "psiInterval"} {
+		path := writeConfig(t, `{"repos":["o/a"],"runnerImage":"i","kubeletUrl":"https://k","hardMax":4,"`+key+`":1}`)
+		if _, err := Load(env(map[string]string{EnvConfigFile: path})); err == nil {
+			t.Errorf("%s: accepted", key)
+		}
+	}
+}
+
+func TestThresholdBoundsAreAccepted(t *testing.T) {
+	for _, body := range []string{
+		`"memAvailableMinPercent":0,"cpuMaxPercent":0`,
+		`"memAvailableMinPercent":100,"cpuMaxPercent":100`,
+	} {
+		path := writeConfig(t, `{"repos":["o/a"],"runnerImage":"i","kubeletUrl":"https://k","hardMax":4,`+body+`}`)
+		if _, err := Load(env(map[string]string{EnvConfigFile: path})); err != nil {
+			t.Errorf("%s: %v", body, err)
+		}
 	}
 }
 

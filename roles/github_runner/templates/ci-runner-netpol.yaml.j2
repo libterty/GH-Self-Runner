@@ -3,7 +3,7 @@
    runner Pod 的 NetworkPolicy（ci-runner-public-egress-only）已經在 ci-runner-namespace.yaml.j2，這裡不重複；
    它只選 component: runner，所以不會選中這裡的兩種 Pod。
    - k3s 的 apiserver 是主機程序，不是 Pod：Pod 連 kube API 時目的地是節點 IP 的 6443，所以放行 <節點 IP>/32:6443。
-   - listener 讀 kubelet 的 PSI 要連 <節點 IP>/32:10250。
+   - listener 讀 kubelet 的節點使用率要連 <節點 IP>/32:10250。
    - DNS：兩種 Pod 都用 github_runner_nameservers（dnsPolicy: None），只放行這些位址的 53。
    - 公網 443：0.0.0.0/0 扣掉 github_runner_denied_networks。
    - 不寫 ingress：policyTypes 有 Ingress 又沒有規則就是全擋（理由見 ci-runner-namespace.yaml.j2）。 #}

@@ -33,6 +33,9 @@ _Avoid_：「排程器」單獨使用（容易跟 kube-scheduler 混淆；Pod �
 **名額**：共用池裡的一個 runner 位置。整池有硬上限，每個 repo 另有自己的上限，由 listener 計算；數值是設定值，依環境在 inventory 覆寫。
 _Avoid_：「runner 數」（容易被讀成某一刻實際存在的 Pod 數）
 
+**節點使用率**：listener 調整名額上限用的訊號：可用記憶體佔節點記憶體容量的比例，與 CPU 用量佔節點 CPU 容量的比例。用量來自 kubelet 的 `/stats/summary`，容量來自 Node 物件的 `status.capacity`。
+_Avoid_：「PSI」「主機壓力」指這個訊號（listener 不讀 PSI；使用率看的是用了多少，不是有沒有程式在等資源）
+
 **優先級**：listener 分名額用的兩級：push 優先於 PR。job 屬於哪一級由 workflow 的 `runs-on` 選哪個 scale set 決定；同一個 scale set 裡的先後由 GitHub 決定。
 _Avoid_：「PriorityClass」（那是 Kubernetes 決定逐出順序的設定，跟 job 的先後無關）
 

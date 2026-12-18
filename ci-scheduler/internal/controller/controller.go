@@ -31,7 +31,7 @@ import (
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/capacity"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/job"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/kube"
-	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/psi"
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/nodeusage"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/sched"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/source"
 )
@@ -79,9 +79,9 @@ type Config struct {
 	RepoMax map[string]int
 }
 
-// PSIReader reads the host pressure.
-type PSIReader interface {
-	Read(ctx context.Context) psi.Sample
+// UsageReader 讀節點的記憶體與 CPU 使用率。
+type UsageReader interface {
+	Read(ctx context.Context) nodeusage.Sample
 }
 
 // Deps are the controller's collaborators. Now, Sleep and NewName have
@@ -89,7 +89,7 @@ type PSIReader interface {
 type Deps struct {
 	Source  source.Source
 	Pods    kube.PodClient
-	PSI     PSIReader
+	Usage   UsageReader
 	Log     *slog.Logger
 	Now     func() time.Time
 	Sleep   func(ctx context.Context, d time.Duration) error
@@ -330,15 +330,14 @@ func (c *Controller) refreshPods(ctx context.Context) error {
 	return nil
 }
 
-// RefreshLimit reads PSI and moves the global limit. Lowering it never
-// removes Pods; it only stops new grants.
+// RefreshLimit 讀節點使用率並調整整池的名額上限。降上限不刪 Pod，只停止分新的名額。
 func (c *Controller) RefreshLimit(ctx context.Context) {
-	s := c.deps.PSI.Read(ctx)
+	s := c.deps.Usage.Read(ctx)
 	next := capacity.Next(c.limit, capacity.Sample{
-		MemorySomeAvg10: s.MemorySomeAvg10, CPUSomeAvg10: s.CPUSomeAvg10, Err: s.Err, At: s.At,
+		MemoryAvailablePercent: s.MemoryAvailablePercent, CPUUsedPercent: s.CPUUsedPercent, Err: s.Err, At: s.At,
 	}, c.cfg.Capacity, c.deps.Now())
 	if next != c.limit {
-		c.log("capacity_limit", "from", c.limit, "to", next, "psi_ok", s.Err == nil)
+		c.log("capacity_limit", "from", c.limit, "to", next, "usage_ok", s.Err == nil)
 	}
 	c.limit = next
 }
