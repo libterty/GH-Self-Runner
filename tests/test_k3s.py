@@ -466,3 +466,15 @@ def test_bad_memory_qos_settings_stop_before_the_drop_in_is_written(
         for c in check["ansible.builtin.assert"]["that"]
     )
     assert held is allowed
+
+
+def test_waiting_for_the_node_retries_until_it_registers() -> None:
+    """全新安裝時 node 還沒註冊，kubectl wait 會立刻失敗（no matching resources found），要重試。"""
+    wait = next(
+        t
+        for t in tasks_in(ROLES / "k3s" / "tasks" / "main.yml")
+        if t.get("name") == "Wait until the node is Ready"
+    )
+    assert wait["until"] == "k3s_node_ready.rc == 0"
+    assert wait["register"] == "k3s_node_ready"
+    assert int(wait["retries"]) * int(wait["delay"]) >= 300
