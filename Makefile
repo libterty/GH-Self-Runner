@@ -11,7 +11,7 @@ RULESYNC_VERSION := 16.21.0
 # CI 傳 PR 的 base（例如 origin/main），讓文件的檔名鎖比對整個 PR；本機留空。
 DOCS_BASE ?=
 
-.PHONY: help doctor install format format-check test hygiene-check shellcheck \
+.PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
 	rulesync rulesync-check docs docs-check check
 
 help:
@@ -26,10 +26,11 @@ help:
 	@echo "  make docs            重產 PRD、spec、ADR 三個看板（會拔掉已實作 PRD 的施工標籤）"
 	@echo ""
 	@echo "提交前"
-	@echo "  make check           format-check test hygiene-check shellcheck rulesync-check docs-check"
+	@echo "  make check           format-check test hygiene-check shellcheck go-check rulesync-check docs-check"
 	@echo "  make format-check    ruff lint 與排版檢查，不改檔"
 	@echo "  make hygiene-check   掃 git 追蹤的檔案有沒有金鑰與憑證"
-	@echo "  make shellcheck      檢查 scripts/ 與 .githooks/ 的 shell"
+	@echo "  make shellcheck      檢查 scripts/、.githooks/ 與 images/ 的 shell"
+	@echo "  make go-check        ci-scheduler 的 gofmt、go vet、go test（有 cgo 時帶 -race）"
 	@echo "  make rulesync-check  重產 AI 設定並確認跟暫存區一致"
 	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查"
 
@@ -57,7 +58,19 @@ hygiene-check:
 
 shellcheck:
 	@command -v shellcheck >/dev/null || { echo "shellcheck：沒有安裝。macOS 用 brew install shellcheck。"; exit 1; }
-	git ls-files -z 'scripts/*.sh' '.githooks/*' | xargs -0 shellcheck
+	git ls-files -z 'scripts/*.sh' '.githooks/*' 'images/*.sh' | xargs -0 shellcheck
+
+# CI runner 的 listener 與探測（ci-scheduler/）。gofmt -l 有輸出代表沒排版，直接失敗。
+go-check:
+	@command -v go >/dev/null || { echo "go：沒有安裝。macOS 用 brew install go。"; exit 1; }
+	@cd ci-scheduler && unformatted="$$(gofmt -l .)" && if [ -n "$$unformatted" ]; then echo "沒排版：$$unformatted（跑 gofmt -w ci-scheduler）"; exit 1; fi
+	cd ci-scheduler && go vet ./...
+	@# -race 需要 cgo：self-hosted runner 的映像沒有 C 編譯器（CGO_ENABLED=0），那裡改跑不帶 -race 的測試
+	@cd ci-scheduler && if [ "$$(go env CGO_ENABLED)" = 1 ]; then \
+		echo 'go test -race ./...'; go test -race ./...; \
+	else \
+		echo 'go-check：沒有 C 編譯器（CGO_ENABLED=0），不帶 -race 跑 go test ./...'; go test ./...; \
+	fi
 
 rulesync:
 	npx -y rulesync@$(RULESYNC_VERSION) generate
@@ -84,4 +97,4 @@ docs-check:
 	bash scripts/docs-governance-spec.sh check
 	bash scripts/docs-governance-adr.sh check $(DOCS_BASE)
 
-check: format-check test hygiene-check shellcheck rulesync-check docs-check
+check: format-check test hygiene-check shellcheck go-check rulesync-check docs-check

@@ -1,0 +1,170 @@
+{
+  "pod": {
+    "kind": "Pod",
+    "apiVersion": "v1",
+    "metadata": {
+      "name": "runner-abc12",
+      "labels": {
+        "app.kubernetes.io/component": "runner",
+        "app.kubernetes.io/name": "ci-runner",
+        "gh-self-runner/job-event": "push",
+        "gh-self-runner/job-ref": "refs-heads-main",
+        "gh-self-runner/job-repo": "example-repo",
+        "gh-self-runner/managed-by": "gh-self-runner",
+        "gh-self-runner/scale-set": "example-ci"
+      },
+      "annotations": {
+        "gh-self-runner/job-event": "push",
+        "gh-self-runner/job-ref": "refs/heads/main",
+        "gh-self-runner/job-repo": "example/repo"
+      }
+    },
+    "spec": {
+      "volumes": [
+        {
+          "name": "work",
+          "emptyDir": {
+            "sizeLimit": "20Gi"
+          }
+        },
+        {
+          "name": "cache",
+          "emptyDir": {
+            "sizeLimit": "5Gi"
+          }
+        },
+        {
+          "name": "tmp",
+          "emptyDir": {
+            "sizeLimit": "1Gi"
+          }
+        }
+      ],
+      "containers": [
+        {
+          "name": "runner",
+          "image": "gh-self-runner-runner:2.330.0-0123456789ab",
+          "args": [
+            "jit"
+          ],
+          "env": [
+            {
+              "name": "LANG",
+              "value": "C.UTF-8"
+            },
+            {
+              "name": "LC_ALL",
+              "value": "C.UTF-8"
+            },
+            {
+              "name": "ACTIONS_RUNNER_INPUT_JITCONFIG",
+              "valueFrom": {
+                "secretKeyRef": {
+                  "name": "jit-runner-abc12",
+                  "key": "jitconfig"
+                }
+              }
+            },
+            {
+              "name": "GH_SELF_RUNNER_JOB_REPO",
+              "value": "example/repo"
+            },
+            {
+              "name": "GH_SELF_RUNNER_JOB_REF",
+              "value": "refs/heads/main"
+            },
+            {
+              "name": "GH_SELF_RUNNER_JOB_EVENT",
+              "value": "push"
+            },
+            {
+              "name": "GH_SELF_RUNNER_IMAGE",
+              "value": "gh-self-runner-runner:2.330.0-0123456789ab"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "2",
+              "ephemeral-storage": "25Gi",
+              "memory": "2Gi"
+            },
+            "requests": {
+              "cpu": "500m",
+              "ephemeral-storage": "2Gi",
+              "memory": "1Gi"
+            }
+          },
+          "volumeMounts": [
+            {
+              "name": "work",
+              "mountPath": "/home/runner/_work"
+            },
+            {
+              "name": "cache",
+              "mountPath": "/home/runner/.cache"
+            },
+            {
+              "name": "tmp",
+              "mountPath": "/tmp"
+            }
+          ],
+          "imagePullPolicy": "Never",
+          "securityContext": {
+            "capabilities": {
+              "drop": [
+                "ALL"
+              ]
+            },
+            "runAsNonRoot": true,
+            "allowPrivilegeEscalation": false,
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          }
+        }
+      ],
+      "restartPolicy": "Never",
+      "terminationGracePeriodSeconds": 30,
+      "dnsPolicy": "None",
+      "serviceAccountName": "ci-runner",
+      "automountServiceAccountToken": false,
+      "securityContext": {
+        "runAsUser": 1001,
+        "runAsGroup": 1001,
+        "runAsNonRoot": true,
+        "fsGroup": 1001,
+        "seccompProfile": {
+          "type": "RuntimeDefault"
+        },
+        "appArmorProfile": {
+          "type": "Localhost",
+          "localhostProfile": "ci-runner"
+        }
+      },
+      "priorityClassName": "ci-runner-low",
+      "dnsConfig": {
+        "nameservers": [
+          "1.1.1.1",
+          "8.8.8.8"
+        ]
+      },
+      "enableServiceLinks": false
+    },
+    "status": {}
+  },
+  "secret": {
+    "kind": "Secret",
+    "apiVersion": "v1",
+    "metadata": {
+      "name": "jit-runner-abc12",
+      "labels": {
+        "app.kubernetes.io/name": "ci-runner",
+        "gh-self-runner/managed-by": "gh-self-runner"
+      }
+    },
+    "data": {
+      "jitconfig": "SklULVNFQ1JFVC1leUpoYkdjaU9pSklVekkxTmlKOS5BQUFB"
+    },
+    "type": "Opaque"
+  }
+}
