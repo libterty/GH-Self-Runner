@@ -40,6 +40,9 @@
   check_mode: false
   when: not ansible_check_mode
 
+# 明寫映像的平台：ctr 預設只匯入跟主機同架構的映像。主機是 arm64、映像是 amd64（靠 Rosetta 執行）時，
+# buildx 以 type=docker 存的單一平台 tarball（runner 與工具映像）會整份被濾掉，
+# 只回 "image might be filtered out"。主機與映像同架構時加這個參數不影響結果
 - name: Import the image {{ airgap_image.ref }}
   ansible.builtin.command:
     argv:
@@ -49,6 +52,8 @@
       - k8s.io
       - images
       - import
+      - --platform
+      - linux/{{ image_arch }}
       - "{{ infra_deploy_dir }}/airgap/{{ airgap_images_file }}"
   changed_when: true
 
