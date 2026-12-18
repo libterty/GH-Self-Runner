@@ -29,7 +29,7 @@ help:
 	@echo "  make check           format-check test hygiene-check shellcheck go-check rulesync-check docs-check"
 	@echo "  make format-check    ruff lint 與排版檢查，不改檔"
 	@echo "  make hygiene-check   掃 git 追蹤的檔案有沒有金鑰與憑證"
-	@echo "  make shellcheck      檢查 scripts/ 與 .githooks/ 的 shell"
+	@echo "  make shellcheck      檢查 scripts/、.githooks/ 與 images/ 的 shell"
 	@echo "  make go-check        ci-scheduler 的 gofmt、go vet、go test（有 cgo 時帶 -race）"
 	@echo "  make rulesync-check  重產 AI 設定並確認跟暫存區一致"
 	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查"
@@ -58,7 +58,7 @@ hygiene-check:
 
 shellcheck:
 	@command -v shellcheck >/dev/null || { echo "shellcheck：沒有安裝。macOS 用 brew install shellcheck。"; exit 1; }
-	git ls-files -z 'scripts/*.sh' '.githooks/*' | xargs -0 shellcheck
+	git ls-files -z 'scripts/*.sh' '.githooks/*' 'images/*.sh' | xargs -0 shellcheck
 
 # CI runner 的 listener 與探測（ci-scheduler/）。gofmt -l 有輸出代表沒排版，直接失敗。
 go-check:
