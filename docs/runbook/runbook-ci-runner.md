@@ -254,7 +254,7 @@ make deploy-runner ENV=local
 - listener 依節點使用率調的名額上限（在 `capacityMin` 與硬上限之間）。
 - 每個 repo 的上限（`perRepoMax` 預設 3，`repoMax` 逐 repo 覆寫，目前沒有覆寫）。一個 repo 實際能用的是它的上限與名額上限取小的；用滿時就算池裡有空名額也不分給它。
 
-| 要改什麼 | 改哪裡（`group_vars/all/github_runner.yml`，或 inventory 的 `host_vars` 覆寫） | 能改到多少 |
+| 要改什麼 | 改哪裡（`group_vars/all/github_runner.yml`，或 `inventories/<環境>/group_vars/<環境>.yml` 覆寫；`local` 的覆寫已經有一份） | 能改到多少 |
 | --- | --- | --- |
 | 同時最多幾個 runner | `github_runner_max_runners` | 至少 1，程式不另設上限。改了要一起改 ResourceQuota（`github_runner_quota_*`），`make check` 與部署前的檢查會算放不放得下 |
 | 每個 repo 最多幾個 | `github_runner_listener_settings.perRepoMax`（預設）與 `repoMax`（鍵是 `owner/name`） | 1 到硬上限；`repoMax` 只能寫 listener 管的 repo，寫錯時部署停在 `Check the per-repo slot caps` |

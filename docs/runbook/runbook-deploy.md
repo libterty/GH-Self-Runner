@@ -4,7 +4,12 @@
 
 這份文件說明怎麼在 Mac 上打包、把 k3s、觀測元件（Loki、Grafana、Alloy）與 CI runner 共用池部署到一台 Linux 主機，怎麼確認生效，以及怎麼移除。共用池本身的日常操作（PAT、並行數、回退、故障）見 [`runbook-ci-runner.md`](./runbook-ci-runner.md)；系統怎麼運作見 [`../spec/k3s-host.md`](../spec/k3s-host.md)、[`../spec/observability.md`](../spec/observability.md)、[`../spec/ci-runner.md`](../spec/ci-runner.md)。
 
-**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 程式與設定已經照 OrbStack 的機器改過（arm64 的 k3s 與 helm、amd64 的映像、不用 AppArmor 與 PSI），但還沒有真的部署過，下面寫的輸出是預期值。
+**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 程式與設定已經照 OrbStack 的機器改過（arm64 的 k3s 與 helm、amd64 的映像、不用 AppArmor 與 PSI、2 個 runner 的資源與 quota），但還沒有真的部署過，下面寫的輸出是預期值。下面這些只有部署才驗得到：
+
+- amd64 的 runner、工具與觀測元件映像在 arm64 的 k3s 上經 Rosetta 跑得起來（Phase 0 只驗過一般的 amd64 映像）。
+- listener 用自己的身分讀得到 kubelet 的 summary 與 Node 物件，`capacity_limit` 從 1 加到 2。
+- 觀測元件的記憶體縮到 Loki 512Mi、Alloy 512Mi 之後不會被 OOM kill；2 個 runner 同時跑時 8 GiB 放得下。
+- Memory QoS 讓 runner Pod 的 cgroup 有 `memory.high`；第二次部署除了兩個 PAT 的 Secret 之外 `changed=0`。
 
 跑通之後把實測的輸出與時間補進這份手冊。正式主機還沒到，到了再補它的環境。
 
@@ -309,7 +314,7 @@ orb delete gh-self-runner-arm64
 | inventory | `inventories/local/hosts.yml`，`ansible_host: orb` | 新目錄，從 `local` 的範例複製，`ansible_host` 換成主機名稱或 IP |
 | 允許部署的環境 | `group_vars/all/github_runner.yml` 的 `github_runner_environments` 有 `local` | 把新環境加進去，不然 preflight 與 `deploy_runner.yml` 都會停 |
 | 主機架構 | `inventories/local/group_vars/local.yml` 的 `host_arch: arm64`（Rosetta 跑 amd64 映像） | 預期 amd64，就是預設值；不是的話在新環境的 `group_vars/<環境>.yml` 覆寫 |
-| 資源與 quota | 機器小，計畫在 `host_vars` 覆寫成 2 個 runner 並重算 quota（還沒做） | 依主機的 CPU 與記憶體重算 `github_runner_max_runners` 與 `github_runner_quota_*` |
+| 資源與 quota | `inventories/local/group_vars/local.yml`：2 個 runner、quota 照 2 個重算、觀測元件的記憶體與 PVC 縮小、`lgtm_min_free_gb: 10` | 依主機的 CPU 與記憶體重算 `github_runner_max_runners` 與 `github_runner_quota_*`，寫在新環境的 `group_vars/<環境>.yml` |
 | PAT 加密檔 | `inventories/local/ci-runner.vault` | `make ci-pat-store FOR=both ENV=<環境>` 另存一份 |
 | 部署前同意 | 不用 | 規則等主機到了再定 |
 
@@ -327,7 +332,7 @@ orb delete gh-self-runner-arm64
 | 停在 `Check that the host is in the group named after its environment` | `hosts.yml` 的主機直接放在 `all.hosts`，或放在別的 group。這時 `group_vars/<環境>.yml` 不會載入 | 照 `hosts.example.yml` 把主機移到 `all.children.<環境>.hosts` 底下 |
 | 停在 `Check the values every host must set` | `host_arch` 不是 `bundle_host_archs` 裡的值、`image_arch` 不是 `amd64` 或 `arm64`，或 `lgtm_min_free_gb` 不是數字 | 看 `group_vars/<環境>.yml`、`host_vars` 與 `-e` 傳的值 |
 | 停在 `Check that the host has the CPU architecture host_arch says` | 主機實際的架構跟 `host_arch` 不符：`group_vars/<環境>.yml` 寫錯，或連到了別台主機 | 在主機上 `uname -m`（`aarch64` 是 arm64、`x86_64` 是 amd64），跟訊息裡的 `host_arch` 比 |
-| 停在 `Stop when there is not enough free disk space for the observability stack` | local-path 目錄 `/var/lib/rancher/k3s/storage` 所在的檔案系統剩不到 `lgtm_min_free_gb`（預設 25 GB）。這時什麼都還沒改 | 在主機上 `df -h /var/lib/rancher/k3s`。清出空間，或確認空間夠之後在 `host_vars` 調低 `lgtm_min_free_gb` |
+| 停在 `Stop when there is not enough free disk space for the observability stack` | local-path 目錄 `/var/lib/rancher/k3s/storage` 所在的檔案系統剩不到 `lgtm_min_free_gb`（預設 25 GB）。這時什麼都還沒改 | 在主機上 `df -h /var/lib/rancher/k3s`。清出空間，或確認空間夠之後在 `group_vars/<環境>.yml` 調低 `lgtm_min_free_gb`（`local` 是 10） |
 
 ### 打包與匯入映像
 

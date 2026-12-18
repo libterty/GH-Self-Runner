@@ -6,7 +6,64 @@
 # 只對 hosts.yml 裡放在 local 這個 group 的主機生效，site.yml 的 preflight 會檢查。
 #
 # 每台主機自己的值（例如之後真的要依主機調的東西）寫在 host_vars/<主機>.yml（不進版控）。
+#
+# 機器的大小（Phase 0 實測）：8 核、約 8 GiB 記憶體、磁碟剩約 17 GiB。下面的數字都照這台算，
+# 換了機器大小要重算。記憶體的分配（limits，MiB）：
+#   系統與 k3s（server、containerd、CoreDNS、Traefik、local-path、metrics-server，加 Rosetta）預留約 1536
+#   觀測元件 1920（Loki 512、Grafana 768、Alloy 512、config reloader 128）
+#   2 個 runner 4096、listener 256、探測 256
+#   合計約 8064，剛好放得下；runner 平常用不到 limits（實測尖峰 886Mi），留下的空間就是 runner 的緩衝
 
 # 主機是 arm64：k3s、k3s 自帶的映像與 helm 用 arm64。runner、工具與觀測元件的映像維持 amd64（image_arch），
 # 靠 Rosetta 執行
 host_arch: arm64
+
+# --- 共用池 ---
+# 2 個 runner：每個 limits 2 核、2048Mi，兩個就佔掉 4 GiB，再多記憶體就放不下
+github_runner_max_runners: 2
+# quota 依 2 個 runner 加 listener 與探測重算（validate.yml 用同一個算法，tests/test_inventories.py 確認放得下）：
+#   cpu 2 x 2000 + 200 + 300 = 4500m；記憶體 2 x 2048 + 256 + 256 = 4608Mi；Pod 2 + 2 = 4
+#   ephemeral-storage requests 2 x 2048 + 64 + 16 = 4176Mi；limits 2 x 25600 + 128 + 64 = 51392Mi
+# ephemeral-storage 的 limits 合計比磁碟大：每個 runner 的 25Gi 上限寫在 pod.go，不能只改 local。
+# quota 不擋這個超賣，一個 job 寫滿磁碟時由 kubelet 的驅逐處理
+github_runner_quota_cpu_millicores: 4500
+github_runner_quota_memory_mib: 4608
+github_runner_quota_pods: 4
+github_runner_quota_ephemeral_storage_requests_mib: 4176
+github_runner_quota_ephemeral_storage_limits_mib: 51392
+# Ansible 不會合併 dict，所以整份照抄 group_vars/all/github_runner.yml，只改兩個值
+# （tests/test_inventories.py 確認其他鍵與預設一樣）：
+#   capacityMin 1：硬上限只有 2，最小值也是 2 的話名額永遠是 2，看不到節點使用率在動。
+#     改成 1，listener 啟動時是 1、沒有壓力時加到 2，本機驗得到 capacity_limit 往上加
+#   perRepoMax 2：只有 2 個名額，一個 repo 最多就是 2（預設 3 會超過硬上限，validate.yml 會停）
+github_runner_listener_settings:
+  scaleSetPrefix: ""
+  capacityMin: 1
+  memAvailableMinPercent: 15
+  cpuMaxPercent: 80
+  capacityStep: 1
+  demandInterval: 15s
+  usageInterval: 30s
+  maxWait: 15m
+  perRepoMax: 2
+  repoMax: {}
+# 探測的逾時維持預設的 15 分鐘：Rosetta 讓 runner 啟動與跑 job 變慢，但慢的是幾十秒到幾分鐘，
+# 15 分鐘已經夠寬。拉長反而會讓一輪探測超過 20 分鐘，「探測程式沒有出現」的告警（20 分鐘沒有 probe_cycle）會誤報
+
+# --- 觀測元件 ---
+# Guaranteed（requests 等於 limits）。預設值（Loki 640Mi、Alloy 640Mi）是 Alloy 還收 metric 與 trace 時量的，
+# 現在只收共用池的 log。各減到 512Mi，觀測元件合計從 2176Mi 降到 1920Mi，才放得進 8 GiB（見上面的分配）。
+# Grafana 維持 768Mi（它原本就貼著 512Mi）。CPU 不改：8 核夠用。都是推測值，部署後看實際用量再調
+lgtm_resources:
+  loki: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: 500m, memory: 512Mi}}
+  grafana: {requests: {cpu: 500m, memory: 768Mi}, limits: {cpu: 500m, memory: 768Mi}}
+  alloy: {requests: {cpu: 300m, memory: 512Mi}, limits: {cpu: 300m, memory: 512Mi}}
+  alloy_config_reloader: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
+# PVC 的大小（local-path 不真的限制用量，是分配與磁碟檢查的依據）：預設 Loki 10Gi、Grafana 2Gi 加起來 12Gi，
+# 照預設的算法要剩 21 GB 以上，這台只剩約 17 GiB。本機只有一個 repo 的 log，30 天也遠小於 4Gi
+lgtm_disk:
+  loki: 4Gi
+  grafana: 1Gi
+# 安裝前的磁碟檢查：PVC 合計 5Gi 乘 1.75（留給 containerd 的映像與 kubelet 的驅逐門檻），約 9，取整到 10。
+# 機器剩約 17 GiB，扣掉 k3s 與映像之後仍過得了；改小機器的磁碟時要重算
+lgtm_min_free_gb: 10

@@ -312,7 +312,18 @@ Pod Security `restricted` 只強制執行身分、提權、系統呼叫三列與
 | listener | 100m／200m | 128Mi／256Mi | 64Mi／128Mi |
 | 探測 | 50m／300m | 64Mi／256Mi | 16Mi／64Mi |
 
-20 個 runner、listener 與探測的 limits 合計剛好是 40500m、41472Mi，Pod 數 22。這是 `group_vars/all/` 的預設值；各環境的硬上限與 quota 在 inventory 的主機層覆寫，`local` 目前沒有覆寫。**記憶體 limits 合計通常超過節點的實體記憶體，quota 不擋超賣**：節點上其他 Pod 靠 Guaranteed、PriorityClass、Memory QoS 與 PSI 降載保護，放不下的 runner Pod 停在 Pending 等（〈job 的狀態與名額〉）。runner 的 requests 與 limits 寫在 `pod.go` 的常數，也寫在 `group_vars/all/github_runner.yml` 的 `github_runner_pod_resources` 供總額計算，兩邊要一起改。runner 的記憶體 requests 貼近實測的尖峰 886Mi：kubelet 記憶體吃緊時先趕「用量超過 requests 最多」的 Pod。
+20 個 runner、listener 與探測的 limits 合計剛好是 40500m、41472Mi，Pod 數 22。這是 `group_vars/all/` 的預設值；各環境的硬上限與 quota 在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫。**記憶體 limits 合計通常超過節點的實體記憶體，quota 不擋超賣**：節點上其他 Pod 靠 Guaranteed、PriorityClass、Memory QoS 與節點使用率的降載保護，放不下的 runner Pod 停在 Pending 等（〈job 的狀態與名額〉）。runner 的 requests 與 limits 寫在 `pod.go` 的常數，也寫在 `group_vars/all/github_runner.yml` 的 `github_runner_pod_resources` 供總額計算，兩邊要一起改。runner 的記憶體 requests 貼近實測的尖峰 886Mi：kubelet 記憶體吃緊時先趕「用量超過 requests 最多」的 Pod。
+
+`local`（8 核、約 8 GiB 記憶體、磁碟剩約 17 GiB 的 OrbStack 機器）在 `inventories/local/group_vars/local.yml` 覆寫：
+
+| 值 | `local` | 理由 |
+|---|---|---|
+| 硬上限 `github_runner_max_runners` | 2 | 每個 runner 的記憶體 limits 2048Mi，兩個就佔掉 4 GiB |
+| quota | cpu 4500m、記憶體 4608Mi、ephemeral-storage requests 4176Mi、limits 51392Mi、Pod 4 | 2 個 runner 加 listener 與探測剛好的合計 |
+| `perRepoMax` | 2 | 不能超過硬上限 |
+| `capacityMin` | 1 | 最小值等於硬上限時名額永遠不動，本機就看不到節點使用率的降載 |
+
+ephemeral-storage 的 limits 合計比磁碟大：每個 runner 的 25Gi 寫在 `pod.go`，不能只改 `local`。一個 job 寫滿磁碟時由 kubelet 的驅逐處理。
 
 - playbook 在套用前把「硬上限個 runner 加 listener 加探測」的 CPU、記憶體、ephemeral-storage 合計與 Pod 數算一遍，超過總額就停下。**ResourceQuota 擋的是新 Pod：超過總額時，多出來的 runner Pod 只是建不起來，listener 記 `pod_create_failed`，不會停下來。**
 - listener 的 Deployment 用 `Recreate`：20 個 runner、listener、探測都在時 Pod 數已滿，RollingUpdate 多出來的那一個 Pod 會被 quota 擋住。

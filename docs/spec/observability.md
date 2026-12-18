@@ -57,7 +57,7 @@
 
 `site.yml` 的 preflight 在動主機之前以 root 跑同一份 `disk.yml`、同一個門檻，所以整套部署時磁碟不夠會在裝 k3s 之前就停下。
 
-25 GB 是推測值：PVC 合計 12Gi（Loki 10Gi、Grafana 2Gi），乘 1.75 留給 containerd 的映像與 kubelet 的驅逐門檻，約 21，取整到 25。實際空間不同時在 host_vars 覆蓋。
+25 GB 是推測值：PVC 合計 12Gi（Loki 10Gi、Grafana 2Gi），乘 1.75 留給 containerd 的映像與 kubelet 的驅逐門檻，約 21，取整到 25。實際空間不同時在 inventory 覆蓋：`local` 在 `inventories/local/group_vars/local.yml` 把 PVC 縮成 Loki 4Gi、Grafana 1Gi，門檻是 5 乘 1.75 約 9，取整到 10。
 
 這道檢查存在的原因：資料跟 containerd 的映像在同一顆磁碟上。**磁碟滿了 kubelet 會驅逐 Pod，映像也可能被回收；映像是 `imagePullPolicy: Never`，被清掉就起不來，而且不會自己恢復。**
 
@@ -208,4 +208,4 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 ### 驗證到哪裡
 
 - 單元測試鎖住：dashboard JSON 的格式、uid 與資料來源（`tests/test_grafana_dashboards.py`）；Grafana、Loki、Alloy 的 values 在三個 chart 下 render 出來的物件，含一個 file provider、`allowUiUpdates: false`、`dashboardsConfigMaps` 跟檔案一一對應、values 裡沒有 dashboard 內容、Alloy 的 ClusterRole 與唯讀掛載、`alloy validate` 驗設定檔語法（`tests/test_lgtm_charts.py`，需要 helm、docker 與外網）；告警規則的查詢、container 限定與 repo 清單（`tests/test_ci_runner_alerts.py`）；觀測元件是 Guaranteed（`tests/test_guaranteed_qos.py`）；磁碟檢查的判斷（`tests/test_observability_fs.py`）；叢集讀不到時 dry-run 跑得完（`tests/test_check_mode.py`）。
-- **這個 repo 還沒在任何主機上部署過觀測元件。** 還沒驗：三個 release 都是 `deployed`、重跑 `changed=0`；dashboard 在 `CI` 資料夾、是 provisioned；告警規則已載入；Alloy 實際收到 `ci-runners` 的事件；Pod 重建後 positions 從上次的位置接著讀；`lgtm_resources` 是 Alloy 還收 metric 與 trace 時量的，只收 log 之後的用量要重量；`lgtm_limits` 與 `lgtm_min_free_gb` 沒有量測依據。
+- **這個 repo 還沒在任何主機上部署過觀測元件。** 還沒驗：三個 release 都是 `deployed`、重跑 `changed=0`；dashboard 在 `CI` 資料夾、是 provisioned；告警規則已載入；Alloy 實際收到 `ci-runners` 的事件；Pod 重建後 positions 從上次的位置接著讀；`lgtm_resources` 是 Alloy 還收 metric 與 trace 時量的，只收 log 之後的用量要重量（`local` 已先把 Loki 與 Alloy 縮到 512Mi，也還沒驗）；`lgtm_limits` 與 `lgtm_min_free_gb` 沒有量測依據。

@@ -240,3 +240,100 @@ def test_real_inventory_is_ignored_and_examples_are_tracked():
     # 加密檔也不進版控（repo 會公開）：追蹤的只能是範例與環境共用的 group_vars/<環境>.yml
     shared = {f"inventories/{env}/group_vars/{env}.yml" for env in environments()}
     assert all(t.endswith(".example.yml") or t in shared for t in tracked), tracked
+
+
+# ---------------------------------------------------------------------------
+# local 的資源：8 核、約 8 GiB 記憶體、磁碟剩約 17 GiB 的 OrbStack 機器
+# ---------------------------------------------------------------------------
+
+LOCAL_MEMORY_MIB = 8 * 1024
+# 系統與 k3s 的預留（group_vars/local.yml 的分配）
+LOCAL_SYSTEM_RESERVE_MIB = 1536
+LOCAL_DISK_FREE_GB = 17
+
+
+def _local_values() -> dict[str, Any]:
+    """group_vars/all/ 的預設加上 local 的覆寫（跟 Ansible 一樣整個值取代，不合併 dict）。"""
+    values: dict[str, Any] = {}
+    for path in sorted((ROOT / "group_vars" / "all").glob("*.yml")):
+        values.update(load_yaml(path))
+    values.update(load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml"))
+    return values
+
+
+def _mib(quantity: str) -> int:
+    assert quantity.endswith("Mi"), quantity
+    return int(quantity.removesuffix("Mi"))
+
+
+def test_the_local_pool_passes_the_quota_checks_of_validate_yml():
+    """用 local 的值實際求值 validate.yml 的每一條 assert（repo、每個 repo 的上限、quota）。"""
+    from helpers import jinja_env, tasks_in
+
+    values = _local_values()
+    env = jinja_env()
+    checks = 0
+    for task in tasks_in(ROOT / "roles" / "github_runner" / "tasks" / "validate.yml"):
+        # 只有逐 repo 的那一條有 loop，loop 的是 github_runner_repos
+        repos = values["github_runner_repos"] if "loop" in task else [None]
+        contexts = [{**values, "item": repo} for repo in repos]
+        for context in contexts:
+            for expression in task["ansible.builtin.assert"]["that"]:
+                assert env.compile_expression(expression)(**context), (task["name"], expression)
+                checks += 1
+    print(f"validate.yml 對 local 求值了 {checks} 條")
+    assert checks >= 10
+    assert values["github_runner_max_runners"] == 2
+    assert values["github_runner_listener_settings"]["perRepoMax"] == 2
+
+
+def test_the_local_quota_is_exactly_two_runners_plus_listener_and_probe():
+    values = _local_values()
+    runner = values["github_runner_pod_resources"]
+    others = [values["github_runner_listener_resources"], values["github_runner_probe_resources"]]
+    n = values["github_runner_max_runners"]
+
+    def total(kind: str, key: str) -> int:
+        return n * runner[kind][key] + sum(o[kind][key] for o in others)
+
+    assert values["github_runner_quota_cpu_millicores"] == total("limits", "cpu_millicores")
+    assert values["github_runner_quota_memory_mib"] == total("limits", "memory_mib")
+    assert values["github_runner_quota_ephemeral_storage_requests_mib"] == total(
+        "requests", "ephemeral_storage_mib"
+    )
+    assert values["github_runner_quota_ephemeral_storage_limits_mib"] == total(
+        "limits", "ephemeral_storage_mib"
+    )
+    assert values["github_runner_quota_pods"] == n + 2
+
+
+def test_the_local_listener_settings_only_change_the_capacity_minimum_and_the_repo_cap():
+    """Ansible 不合併 dict：local 整份照抄，只改 capacityMin 與 perRepoMax，其他鍵跟預設一樣。"""
+    default = group_vars("github_runner.yml")["github_runner_listener_settings"]
+    local = load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml")[
+        "github_runner_listener_settings"
+    ]
+    assert set(local) == set(default)
+    changed = {k for k in default if local[k] != default[k]}
+    assert changed == {"capacityMin", "perRepoMax"}
+    # 最小值低於硬上限，本機看得到名額隨節點使用率往上加
+    assert local["capacityMin"] < _local_values()["github_runner_max_runners"]
+
+
+def test_the_local_memory_limits_fit_the_machine():
+    values = _local_values()
+    pool = values["github_runner_quota_memory_mib"]
+    lgtm = 0
+    for resources in values["lgtm_resources"].values():
+        assert resources["requests"] == resources["limits"], "觀測元件要是 Guaranteed"
+        lgtm += _mib(resources["limits"]["memory"])
+    used = pool + lgtm + LOCAL_SYSTEM_RESERVE_MIB
+    print(f"local 的記憶體 limits：共用池 {pool}Mi、觀測元件 {lgtm}Mi，加預留共 {used}Mi")
+    assert used <= LOCAL_MEMORY_MIB
+
+
+def test_the_local_disk_minimum_covers_the_pvcs_and_fits_the_machine():
+    values = _local_values()
+    pvc_gb = sum(int(v.removesuffix("Gi")) for v in values["lgtm_disk"].values())
+    assert values["lgtm_min_free_gb"] >= pvc_gb * 1.75  # 跟預設同一個算法
+    assert values["lgtm_min_free_gb"] < LOCAL_DISK_FREE_GB
