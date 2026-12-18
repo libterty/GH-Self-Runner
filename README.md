@@ -6,37 +6,9 @@ listener 是自己寫的（`ci-scheduler/`），用 GitHub 官方的 `actions/sc
 
 ## 架構
 
-```mermaid
-flowchart LR
-  subgraph Mac ["管理者的 Mac"]
-    Bundle["make deploy-bundle<br>打包 k3s、helm、chart 與映像"]
-    Vault["inventories/&lt;環境&gt;/ci-runner.vault<br>兩把 PAT (不進 repo)"]
-    Ansible["make deploy-site ENV=local<br>Ansible 經 SSH"]
-  end
-  subgraph Host ["主機上的 k3s"]
-    subgraph Mon ["namespace monitoring"]
-      Alloy[Alloy]
-      Loki[Loki]
-      Grafana["Grafana<br>CI 的 dashboard 與告警"]
-    end
-    subgraph Pool ["namespace ci-runners"]
-      Listener["listener<br>分名額、建立與刪除 runner Pod"]
-      Runner["runner Pod<br>一個 job 一個 Pod"]
-      Probe["探測<br>CronJob，每 5 分鐘"]
-    end
-  end
-  GitHub["GitHub<br>被服務的 private repo<br>scale set &lt;repo&gt;-push、&lt;repo&gt;-pr"]
-  Bundle --> Ansible
-  Vault --> Ansible
-  Ansible -->|"airgap 匯入映像、安裝"| Host
-  Listener -->|建立、刪除| Runner
-  Listener -->|往外連| GitHub
-  Runner -->|"往外連：接 job"| GitHub
-  Probe -->|"往外連：觸發 ci-probe.yml"| GitHub
-  Pool -->|Pod 的 log| Alloy
-  Alloy --> Loki
-  Grafana -->|查詢| Loki
-```
+![架構：在 Mac 打包、經 SSH 部署到主機上的 k3s；listener、runner Pod、探測都往外連 GitHub，Pod 的 log 經 Alloy 進 Loki，Grafana 查 Loki](docs/images/architecture.svg)
+
+原始檔是 [`docs/images/architecture.excalidraw`](docs/images/architecture.excalidraw)。
 
 叢集裡的連線都是往外發起，GitHub 不會連進叢集。runner Pod 只能連公網，連不到叢集內的服務、主機與區網。架構的圖解見 [`docs/guide/guide-ci-runner-architecture.md`](docs/guide/guide-ci-runner-architecture.md)，現況規格見 [`docs/spec/ci-runner.md`](docs/spec/ci-runner.md)。
 
