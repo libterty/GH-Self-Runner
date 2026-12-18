@@ -1,0 +1,25 @@
+bundle_k3s_url: https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}
+bundle_helm_file: helm-{{ helm_version }}-linux-{{ target_arch }}.tar.gz
+
+# 要用 skopeo 存成 OCI archive 的第三方映像：images.yml 每份清單的聯集（目前只有 lgtm_images）。
+# runner 與工具映像不在這裡：它們從這個 repo 的 Dockerfile 建，沒有 digest，另外處理
+bundle_third_party_images: "{{ lgtm_images }}"
+
+# runner 映像（images/ci-runner/，見 group_vars/all/github_runner.yml）。tag 是 runner 版本加上
+# Dockerfile 與進入點腳本內容的 sha256 前 12 碼：改了任何一個就是新的 tag，listener 建的 Pod 跟著換新。
+# lookup 讀檔會去掉結尾的換行，只影響雜湊，不影響內容
+bundle_ci_runner_tag: >-
+  {{ github_runner_version }}-{{ (lookup('ansible.builtin.file', github_runner_image_dir ~ '/Dockerfile')
+  ~ lookup('ansible.builtin.file', github_runner_image_dir ~ '/entrypoint.sh')) | hash('sha256') | truncate(12, true, '', 0) }}
+# Pod 寫的 gh-self-runner-runner:<tag> 會被補成 docker.io/library/gh-self-runner-runner:<tag>，tarball 的名稱照這個寫
+bundle_ci_runner_tarball: images/docker.io_library_{{ github_runner_image_name }}_{{ bundle_ci_runner_tag }}.tar
+
+# 共用池的工具映像（images/ci-tools/；原始碼在 ci-scheduler/，build context 就是那個目錄）。tag 是 Dockerfile 加上
+# ci-scheduler/ 所有檔案（不含 *_test.go）內容的 sha256 前 12 碼，改了任何一個就是新的 tag，Deployment 與 CronJob 跟著換新。
+# 後者的雜湊由 tasks 的「Hash the sources of the CI tools image」算出（bundle_ci_tools_source_hash）
+bundle_ci_tools_image_dir: "{{ playbook_dir }}/images/ci-tools"
+bundle_ci_tools_src_dir: "{{ playbook_dir }}/ci-scheduler"
+bundle_ci_tools_tag: >-
+  {{ (lookup('ansible.builtin.file', bundle_ci_tools_image_dir ~ '/Dockerfile')
+  ~ bundle_ci_tools_source_hash) | hash('sha256') | truncate(12, true, '', 0) }}
+bundle_ci_tools_tarball: images/docker.io_library_{{ github_runner_tools_image_name }}_{{ bundle_ci_tools_tag }}.tar

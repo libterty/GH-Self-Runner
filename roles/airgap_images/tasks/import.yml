@@ -1,0 +1,58 @@
+# 匯入一個映像。參數：airgap_image（ref，第三方映像另有 digest）。
+# 順序：tarball 複製過來 -> sha256sum -c -> 匯入 -> 刪 tarball。digest 的確認在 main.yml（每個映像都查）。
+- name: Find the checksum line of {{ airgap_image.ref }}
+  ansible.builtin.set_fact:
+    airgap_images_file: "images/{{ airgap_image.ref | regex_replace('[/:@]', '_') }}.tar"
+    airgap_images_line: >-
+      {{ airgap_images_sums.splitlines()
+         | select('search', ' \*?images/' ~ (airgap_image.ref | regex_replace('[/:@]', '_')) ~ '\.tar$')
+         | list }}
+
+- name: Stop when SHA256SUMS has no single line for the tarball
+  ansible.builtin.assert:
+    that: airgap_images_line | length == 1
+    fail_msg: "SHA256SUMS 裡找不到 {{ airgap_images_file }} 的 checksum（或有重複）。重跑 bundle.yml。"
+    quiet: true
+
+- name: Copy the checksums of the bundle
+  ansible.builtin.copy:
+    content: "{{ airgap_images_sums }}"
+    dest: "{{ infra_deploy_dir }}/airgap/SHA256SUMS"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Copy the image tarball {{ airgap_image.ref }}
+  ansible.builtin.copy:
+    src: "{{ bundle_dir }}/{{ airgap_images_file }}"
+    dest: "{{ infra_deploy_dir }}/airgap/{{ airgap_images_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+# 不對就失敗，不匯入
+- name: Verify the sha256 of {{ airgap_image.ref }}
+  ansible.builtin.command:
+    argv: [sha256sum, --check, "-"]
+    stdin: "{{ airgap_images_line | first }}"
+    chdir: "{{ infra_deploy_dir }}/airgap"
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Import the image {{ airgap_image.ref }}
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - ctr
+      - --namespace
+      - k8s.io
+      - images
+      - import
+      - "{{ infra_deploy_dir }}/airgap/{{ airgap_images_file }}"
+  changed_when: true
+
+- name: Remove the tarball {{ airgap_image.ref }}
+  ansible.builtin.file:
+    path: "{{ infra_deploy_dir }}/airgap/{{ airgap_images_file }}"
+    state: absent

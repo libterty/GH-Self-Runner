@@ -1,0 +1,46 @@
+# 現有的 k3s 比目標版本新就停，不降版（升版與同版都放行）。在 install.sh 與 binary 複製之前跑。
+# 讀版本的兩個 task 都是 check_mode: false：dry-run 也要真的讀，不然 --check 會放行一個會降版的部署。
+# 版本字串從 `k3s --version` 的第一行取，例如「k3s version v1.37.3+k3s1 (a1b2c3d4)」。
+- name: Look for the k3s binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/k3s
+  register: k3s_binary
+  changed_when: false
+  check_mode: false
+
+- name: Read the installed k3s version
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, --version]
+  register: k3s_version_out
+  changed_when: false
+  check_mode: false
+  when: k3s_binary.stat.exists
+
+# 沒裝時 installed 是空字串
+- name: Record the installed and the target k3s version
+  ansible.builtin.set_fact:
+    k3s_installed_version: >-
+      {{ (k3s_version_out.stdout | regex_search('[0-9]+[.][0-9]+[.][0-9]+'))
+         if k3s_binary.stat.exists else '' }}
+    k3s_target_version: "{{ k3s_version | regex_search('[0-9]+[.][0-9]+[.][0-9]+') }}"
+  changed_when: false
+
+# 裝了卻讀不到版本，不能當成沒裝：下面的降版檢查會悄悄放行
+- name: Stop when the installed k3s version cannot be read
+  ansible.builtin.assert:
+    that:
+      - not k3s_binary.stat.exists or k3s_installed_version | length > 0
+    fail_msg: >-
+      /usr/local/bin/k3s 存在，但讀不到版本（k3s --version 的輸出不含 x.y.z）。
+      先確認這個檔案是 k3s，再重跑。
+    quiet: true
+
+- name: Stop when the installed k3s is newer than the target
+  ansible.builtin.assert:
+    that:
+      # 沒裝時是空字串，不能丟給 version test
+      - k3s_installed_version | length == 0 or k3s_installed_version is version(k3s_target_version, '<=')
+    fail_msg: >-
+      現有 k3s 是 {{ k3s_installed_version }}，比目標 {{ k3s_target_version }} 新，不降版。
+      要先調整 group_vars/all/versions.yml 的 k3s_version。
+    quiet: true

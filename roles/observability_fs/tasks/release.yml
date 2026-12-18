@@ -1,0 +1,88 @@
+# 安裝或升級一個 release。參數：observability_fs_release。
+#
+# helm 用預設的 Secret driver（HELM_DRIVER=secret）與 infra_helm_path：理由見 installed.yml。
+# 降版的檢查在 check.yml（main.yml 先對三個 release 全部檢查完才進來這裡）。
+#
+# helm upgrade --install 每次都會多一個 revision（即使沒有任何變化），所以先比對再決定要不要跑：
+# release 在、chart 版本一樣、狀態是 deployed、使用者給的 values 完全相同，就不動，也不回報 changed。
+- name: Render the values of {{ observability_fs_release }}
+  ansible.builtin.set_fact:
+    observability_fs_chart: "{{ lgtm_charts[observability_fs_release] }}"
+    observability_fs_chart_file: "{{ lgtm_charts[observability_fs_release].name }}-{{ lgtm_charts[observability_fs_release].version }}.tgz"
+    observability_fs_values: "{{ lookup('ansible.builtin.template', observability_fs_release ~ '.yaml.j2') | from_yaml }}"
+
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+- name: Read the installed release {{ observability_fs_release }}
+  ansible.builtin.include_tasks: installed.yml
+
+- name: Read the values of the installed release {{ observability_fs_release }}
+  ansible.builtin.command:
+    argv:
+      - "{{ infra_helm_path }}"
+      - get
+      - values
+      - "{{ observability_fs_release }}"
+      - --kubeconfig
+      - /etc/rancher/k3s/k3s.yaml
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --output
+      - json
+  environment:
+    HELM_DRIVER: secret
+  register: observability_fs_current_values
+  changed_when: false
+  check_mode: false
+  # 叢集讀不到時 installed 一定是空的；明寫出來，不靠上一個 task 的結果推論
+  when:
+    - kube_cluster_reachable | bool
+    - observability_fs_installed | length > 0
+
+# 沒有使用者給的 values 時 helm get values 印 null，from_json 得到 none，不會等於 values
+- name: Work out whether an install or upgrade is needed for {{ observability_fs_release }}
+  ansible.builtin.set_fact:
+    observability_fs_needs_install: >-
+      {{ observability_fs_installed | length == 0
+         or observability_fs_installed.chart != observability_fs_chart.name ~ '-' ~ observability_fs_chart.version
+         or observability_fs_installed.status != 'deployed'
+         or (observability_fs_current_values.stdout | from_json) != observability_fs_values }}
+  changed_when: false
+
+# --check 時下面的 command 不跑，也就不會顯示 changed：要安裝或升級時在這裡報出來。
+# 叢集讀不到時上面已經警告「當成還沒安裝」，不再多報。只印 release 名稱，不印 values（可能有機密）
+- name: Report that a dry-run would install or upgrade {{ observability_fs_release }}
+  ansible.builtin.debug:
+    msg: "--check：helm release {{ observability_fs_release }} 會{{ '升級' if observability_fs_installed | length > 0 else '安裝' }}。"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - kube_cluster_reachable | bool
+    - observability_fs_needs_install | bool
+
+# values 經 stdin 給 helm（--values -）：不進 argv。Grafana 的密碼不在 values，在 Secret
+- name: Install or upgrade {{ observability_fs_release }}
+  ansible.builtin.command:
+    argv:
+      - "{{ infra_helm_path }}"
+      - upgrade
+      - --install
+      - "{{ observability_fs_release }}"
+      - "{{ infra_deploy_dir }}/charts/{{ observability_fs_chart_file }}"
+      - --kubeconfig
+      - /etc/rancher/k3s/k3s.yaml
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --values
+      - "-"
+      - --wait
+      - --timeout
+      - 15m
+    stdin: "{{ observability_fs_values | to_json }}"
+  environment:
+    HELM_DRIVER: secret
+  changed_when: true
+  when: observability_fs_needs_install | bool

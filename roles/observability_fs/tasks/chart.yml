@@ -1,0 +1,39 @@
+# 把一個 chart 從 bundle 複製到主機、核對 sha256。參數：observability_fs_release。
+# 錨是 versions.yml 釘的 sha256（bundle 的 SHA256SUMS 是同一份 bundle 自己產的，只防複製損壞）：
+# SHA256SUMS 裡的那一行必須跟釘的一樣，複製過去的檔案也要跟釘的一樣，之後 helm 才讀它。
+# airgap_images_sums 是 deploy_observability.yml 在這個 role 之前匯入 lgtm_images 時讀進來的（整個 bundle 的雜湊，
+# 含 charts/），所以那次匯入一定要緊接在這個 role 前面。
+# charts/ 目錄由 deploy_k3s.yml 建（0700，只有 root），這裡不再建。
+- name: Name the chart file of {{ observability_fs_release }}
+  ansible.builtin.set_fact:
+    observability_fs_chart: "{{ lgtm_charts[observability_fs_release] }}"
+    observability_fs_chart_file: "{{ lgtm_charts[observability_fs_release].name }}-{{ lgtm_charts[observability_fs_release].version }}.tgz"
+
+- name: Check the pin is in SHA256SUMS with the same hash for {{ observability_fs_release }}
+  ansible.builtin.assert:
+    that:
+      - >-
+        (observability_fs_chart.sha256 ~ '  charts/' ~ observability_fs_chart_file)
+        in airgap_images_sums.splitlines()
+    fail_msg: >-
+      SHA256SUMS 裡沒有 charts/{{ observability_fs_chart_file }}，或雜湊跟 versions.yml 釘的
+      {{ observability_fs_chart.sha256 }} 不一樣。重跑 bundle.yml；還是不符就是 versions.yml 的 sha256 要重算。
+    quiet: true
+
+- name: Copy the chart {{ observability_fs_chart_file }}
+  ansible.builtin.copy:
+    src: "{{ bundle_dir }}/charts/{{ observability_fs_chart_file }}"
+    dest: "{{ infra_deploy_dir }}/charts/{{ observability_fs_chart_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+# 不對就失敗，後面的 helm 不會跑
+- name: Verify the sha256 of the chart {{ observability_fs_chart_file }}
+  ansible.builtin.command:
+    argv: [sha256sum, --check, "-"]
+    stdin: "{{ observability_fs_chart.sha256 }}  {{ observability_fs_chart_file }}"
+    chdir: "{{ infra_deploy_dir }}/charts"
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode

@@ -42,7 +42,7 @@ _Avoid_：「health check」（它量的是整條「GitHub 指派 → runner 接
 **PAT**：GitHub 的 fine-grained personal access token。共用池用兩把：listener 的（Administration 寫入、Actions 讀取）與探測的（Actions 寫入、Metadata 讀取），各自只涵蓋被服務的 repo，在叢集裡各放一個 Secret，只掛給各自的 Pod。
 _Avoid_：「token」單獨使用（GitHub 還有 registration token、JIT config，分不清是哪一個）
 
-**PAT 加密檔**：`inventories/<環境>/ci-runner.vault`，兩把 PAT 用 ansible-vault 整檔加密後存在 repo，鍵是 `listener` 與 `probe`。部署時 Ansible 在 Mac 上解密，經 SSH 的連線送到主機。
+**PAT 加密檔**：`inventories/<環境>/ci-runner.vault`，兩把 PAT 用 ansible-vault 整檔加密，鍵是 `listener` 與 `probe`。不進版控（`.gitignore` 擋住），只放在管理者的 Mac，要另外備份。部署時 Ansible 在 Mac 上解密，經 SSH 的連線送到主機。
 _Avoid_：「token 檔」；「vault」單獨使用（vault 也是密碼的名字）
 
 **vault 密碼**：解開 PAT 加密檔的密碼。只在管理者的 Mac 上、每次執行時從終端機提示輸入；主機、CI、`make check` 都沒有它。換密碼用 `ansible-vault rekey`。

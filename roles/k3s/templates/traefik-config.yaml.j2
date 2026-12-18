@@ -1,0 +1,28 @@
+# k3s 內建 Traefik 的設定（HelmChartConfig 會合併進 k3s 帶的 Traefik chart values）。
+# 共用池沒有對外的 HTTP 服務，這裡只把 Traefik 收緊：80 不對外、access log 不記 URL 與 header。
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    # 只開 HTTPS：80 不對外
+    ports:
+      web:
+        expose:
+          default: false
+    logs:
+      access:
+        enabled: true
+        # 不記 URL 與 header：RequestPath 連 query 一起記，query 可能帶簽章或 token；header 裡有 Authorization
+        fields:
+          general:
+            defaultmode: keep
+            names:
+              RequestPath: drop
+          headers:
+            defaultmode: drop
+    globalArguments:
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false

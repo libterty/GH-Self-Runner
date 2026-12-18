@@ -1,0 +1,22 @@
+# k3s 的 kubelet 設定（roles/k3s）。k3s_version 與 CIDR 在 versions.yml、main.yml。
+#
+# Memory QoS：CI 的記憶體逼近上限時，先被 cgroup v2 的 memory.high 拖慢（回收壓力），而不是直接撞 memory.max 被 OOM kill。
+# 超過 memory.max 仍會被 OOM kill，這不是「CI 不會被殺」的保證。前提是主機用 cgroup v2。
+#
+# 出處（2026-12-14 對 kubernetes v1.37.3 與 k3s v1.37.3+k3s1 的原始碼查證，未在主機上實測）：
+# - staging/src/k8s.io/kubelet/config/v1beta1/types.go：`memoryThrottlingFactor`（*float64，預設 nil，
+#   nil 時不寫 memory.high，所以一定要明寫）、`memoryReservationPolicy`（字串，預設 None；
+#   1.37.3 只有 None 與 TieredReservation，Soft、Hard 是更新版本才有的，這裡不用）。
+# - pkg/features/kube_features.go：feature gate MemoryQoS 在 1.37 是 Beta、預設 true，不用另外開。
+# - k3s pkg/daemons/agent：kubelet 以 --config-dir=<資料目錄>/agent/etc/kubelet.conf.d 啟動，目錄裡的
+#   *.conf 依檔名排序合併（k3s 自己寫 00-k3s-defaults.conf 與 10-cli-config.conf）。選 drop-in 而不是
+#   kubelet-arg config=<path>：後者會跟 k3s 自己產生的設定檔搶，drop-in 只加兩個欄位。
+k3s_memory_qos_enabled: true
+
+# memory.high = request + 這個倍數 * (limit - request)；沒有設 limit 時 limit 以節點可配置記憶體代入。越小越早被拖慢。
+# Guaranteed 的 Pod（request 等於 limit）不寫 memory.high。2026-12-16 算過：runner Pod（1Gi、2Gi）約 1.9Gi。
+k3s_memory_throttling_factor: 0.9
+
+# None：不寫 memory.min／memory.low，不鎖住記憶體。TieredReservation 會替 Guaranteed Pod 鎖 memory.min，
+# 這裡只要拖慢 CI，不需要鎖任何 Pod 的記憶體，所以用 None。
+k3s_memory_reservation_policy: "None"

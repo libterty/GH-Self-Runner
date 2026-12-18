@@ -1,0 +1,197 @@
+{# 共用池的 listener（docs/spec/ci-runner.md〈權限分開〉〈共用一池與 listener〉〈叢集裡的物件〉）。
+   參數：github_runner_tools_image（bundle/ci-tools-image 的內容，名稱加 tag）、github_runner_image（runner 映像）、
+   github_runner_node_ip（kubelet 的位址）、github_runner_listener_pat_sha256（PAT 的雜湊值）。
+   - ConfigMap ci-listener-config：listener 的 JSON 設定（CI_LISTENER_CONFIG 指到它）。鍵一定要是
+     ci-scheduler/internal/config/config.go 的欄位（載入時不接受多的鍵）。沒有 token：PAT 只放在 Secret ci-listener-pat。
+     設定的 sha256 放進 Pod 範本的 annotation，設定一改 Deployment 就重建 Pod。PAT 也一樣：present.yml 在 no_log 的 task
+     裡算好 github_runner_listener_pat_sha256 傳進來，這個模板只拿雜湊值，不碰 PAT 本身。
+   - ServiceAccount ci-listener 只給 listener 的 Deployment 用；Pod 掛 token（要連 kube API）。
+   - Role 只在 ci-runners：pods 建立與刪除（建出來的 Pod 由 admission 鎖範本）、secrets 只能 create 與 delete
+     （JIT 設定的 Secret，不給 get、list、watch，所以讀不到 namespace 裡的任何 Secret）、events create。
+     不給任何子資源：沒有 pods/exec、pods/attach、pods/log，也沒有 pods/ephemeralcontainers。
+   - ClusterRole 只讀 kubelet 的 PSI：nodes get 與 nodes/stats get。不給 nodes/proxy（能通往 kubelet 執行容器命令）。
+   - Deployment：1 個副本，策略 Recreate（quota 的 22 個 Pod 在 20 個 runner、listener、探測都在時是滿的，
+     RollingUpdate 多出來的那一個 Pod 會被 quota 擋住）。PAT 只從 Secret ci-listener-pat 以檔案掛載，不用環境變數。
+   - DNS 跟 runner 一樣用公網 nameserver（dnsPolicy: None），不依賴 CoreDNS；NetworkPolicy 放行那些位址的 53。 #}
+{% set res = github_runner_listener_resources %}
+{% set config = {
+  'repos': github_runner_repos | map(attribute='url') | map('regex_replace', '^https://github[.]com/', '') | list,
+  'hardMax': github_runner_max_runners,
+  'runnerImage': github_runner_image,
+  'namespace': github_runner_namespace,
+  'kubeletUrl': 'https://' ~ github_runner_node_ip ~ ':10250',
+} | combine(github_runner_listener_settings) | to_json %}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-listener
+  namespace: {{ github_runner_namespace }}
+  labels:
+    app.kubernetes.io/name: ci-runner
+    app.kubernetes.io/component: listener
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-listener
+  namespace: {{ github_runner_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-listener
+  namespace: {{ github_runner_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-listener
+subjects:
+  - kind: ServiceAccount
+    name: ci-listener
+    namespace: {{ github_runner_namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ci-listener-node-stats
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes, nodes/stats]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ci-listener-node-stats
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ci-listener-node-stats
+subjects:
+  - kind: ServiceAccount
+    name: ci-listener
+    namespace: {{ github_runner_namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ci-listener-config
+  namespace: {{ github_runner_namespace }}
+  labels:
+    app.kubernetes.io/name: ci-runner
+    app.kubernetes.io/component: listener
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+data:
+  config.json: {{ config | to_json }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ci-listener
+  namespace: {{ github_runner_namespace }}
+  labels:
+    app.kubernetes.io/name: ci-runner
+    app.kubernetes.io/component: listener
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ci-runner
+      app.kubernetes.io/component: listener
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ci-runner
+        app.kubernetes.io/component: listener
+        gh-self-runner/managed-by: {{ infra_managed_by }}
+      annotations:
+        gh-self-runner/config-sha256: {{ config | hash('sha256') }}
+        gh-self-runner/pat-sha256: "{{ github_runner_listener_pat_sha256 }}"
+    spec:
+      serviceAccountName: ci-listener
+      automountServiceAccountToken: true
+      priorityClassName: {{ github_runner_priority_class }}
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers:
+{% for address in github_runner_nameservers %}
+          - {{ address }}
+{% endfor %}
+        searches: []
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ github_runner_listener_uid }}
+        runAsGroup: {{ github_runner_listener_uid }}
+        fsGroup: {{ github_runner_listener_uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: listener
+          image: {{ github_runner_tools_image }}
+          imagePullPolicy: Never
+          command: [/listener]
+          env:
+            - name: CI_LISTENER_CONFIG
+              value: /etc/ci-listener/config.json
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: {{ res.requests.cpu_millicores }}m
+              memory: {{ res.requests.memory_mib }}Mi
+              ephemeral-storage: {{ res.requests.ephemeral_storage_mib }}Mi
+            limits:
+              cpu: {{ res.limits.cpu_millicores }}m
+              memory: {{ res.limits.memory_mib }}Mi
+              ephemeral-storage: {{ res.limits.ephemeral_storage_mib }}Mi
+          volumeMounts:
+            - name: pat
+              mountPath: /run/ci-listener-pat
+              readOnly: true
+            - name: config
+              mountPath: /etc/ci-listener
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: pat
+          secret:
+            secretName: ci-listener-pat
+            # fsGroup 讓非 root 的 listener 讀得到；其他人讀不到
+            defaultMode: 0440
+        - name: config
+          configMap:
+            name: ci-listener-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi

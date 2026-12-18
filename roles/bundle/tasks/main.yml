@@ -1,0 +1,266 @@
+# 在 Mac（執行 Ansible 的那台）本機打包 airgap 要用的東西到 bundle_dir，deploy_*.yml 從那裡複製到主機。
+# 已經下載過的不重抓。需要：skopeo、docker（含 buildx）、helm。
+# 第三方映像用 skopeo 照 digest 存 OCI archive（不用 docker 拉取），runner 與工具映像用 docker buildx 建，
+# 打包完寫 SHA256SUMS。
+
+- name: Check that the tools the bundle needs are installed
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [skopeo, --version]
+    - [docker, buildx, version]
+    - [helm, version]
+  loop_control:
+    label: "{{ item[0] }}"
+  changed_when: false
+  check_mode: false
+
+- name: Create the bundle directories
+  ansible.builtin.file:
+    path: "{{ bundle_dir }}/{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: [k3s, helm, charts, images]
+
+# ---------------------------------------------------------------------------
+# k3s 與 helm：下載後驗 sha256（官方發布的 checksum 檔；install.sh 用固定的雜湊）
+# ---------------------------------------------------------------------------
+
+- name: Download the k3s release files
+  ansible.builtin.get_url:
+    url: "{{ bundle_k3s_url }}/{{ item }}"
+    dest: "{{ bundle_dir }}/k3s/{{ item }}"
+    checksum: "sha256:{{ bundle_k3s_url }}/sha256sum-{{ target_arch }}.txt"
+    mode: "0600"
+  loop:
+    - "{{ k3s_binary_name }}"
+    - k3s-airgap-images-{{ target_arch }}.tar.zst
+
+- name: Download the k3s install script of the same tag
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version | urlencode }}/install.sh
+    dest: "{{ bundle_dir }}/k3s/install.sh"
+    checksum: "sha256:{{ k3s_install_script_sha256 }}"
+    mode: "0600"
+
+- name: Download helm
+  ansible.builtin.get_url:
+    url: https://get.helm.sh/{{ bundle_helm_file }}
+    dest: "{{ bundle_dir }}/helm/{{ bundle_helm_file }}"
+    checksum: sha256:https://get.helm.sh/{{ bundle_helm_file }}.sha256sum
+    mode: "0600"
+
+# 解壓縮到帶版本的目錄：creates 的路徑不含版本的話，改了 helm_version 後舊的 helm 還在，就不會重新解壓縮，
+# helm role 會繼續裝舊版
+- name: Create the directory for this helm version
+  ansible.builtin.file:
+    path: "{{ bundle_dir }}/helm/{{ helm_version }}"
+    state: directory
+    mode: "0700"
+
+- name: Unpack helm
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -xzf
+      - "{{ bundle_dir }}/helm/{{ bundle_helm_file }}"
+      - -C
+      - "{{ bundle_dir }}/helm/{{ helm_version }}"
+    creates: "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ target_arch }}/helm"
+
+# ---------------------------------------------------------------------------
+# 觀測元件（Loki、Grafana、Alloy）的 helm chart：helm pull 固定版本，下載後核對 versions.yml 的 sha256
+# ---------------------------------------------------------------------------
+
+# 已經下載過的不重抓。下載的檔案不對（sha256 不符）時下面的核對會一直失敗，要手動刪掉那個檔案再重跑
+- name: Download each LGTM chart
+  ansible.builtin.command:
+    argv:
+      - helm
+      - pull
+      - "{{ lgtm_charts[item].name }}"
+      - --repo
+      - "{{ lgtm_charts[item].repo }}"
+      - --version
+      - "{{ lgtm_charts[item].version }}"
+      - --destination
+      - "{{ bundle_dir }}/charts"
+    creates: "{{ bundle_dir }}/charts/{{ lgtm_charts[item].name }}-{{ lgtm_charts[item].version }}.tgz"
+  loop: "{{ lgtm_releases }}"
+
+# 每次都核對，不論這次有沒有下載：不符就停（helm pull 回來的東西不能直接信）
+- name: Verify the sha256 of each LGTM chart
+  ansible.builtin.command:
+    argv: [sha256sum, --check, "-"]
+    stdin: "{{ lgtm_charts[item].sha256 }}  {{ lgtm_charts[item].name }}-{{ lgtm_charts[item].version }}.tgz"
+    chdir: "{{ bundle_dir }}/charts"
+  loop: "{{ lgtm_releases }}"
+  changed_when: false
+  check_mode: false
+
+# ---------------------------------------------------------------------------
+# 映像
+# ---------------------------------------------------------------------------
+
+# 第三方映像照 digest 存成 OCI archive，不經過 docker daemon，也不留在本機的映像庫。
+# 清單是 images.yml 每一份的聯集（bundle_third_party_images）：每支 deploy playbook 只匯入自己的那份。
+# 先寫到 .tar.tmp，成功才改成正式檔名：中途失敗不會留下一個看起來完整的 tarball
+- name: Remove a half-written OCI archive
+  ansible.builtin.file:
+    path: "{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar.tmp"
+    state: absent
+  loop: "{{ bundle_third_party_images }}"
+  loop_control:
+    label: "{{ item.ref }}"
+
+- name: Save each third-party image as an OCI archive by digest
+  ansible.builtin.command:
+    argv:
+      - skopeo
+      - copy
+      # 不轉格式：registry 上是 Docker v2 manifest 的映像，轉成 OCI manifest 後 digest 會變，
+      # 跟 images.yml 釘的對不上。OCI archive 可以原樣裝 Docker v2 manifest，containerd 也認得
+      - --preserve-digests
+      - "docker://{{ item.ref.rpartition(':')[0] }}@{{ item.digest }}"
+      - "oci-archive:{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar.tmp:{{ item.ref }}"
+    creates: "{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar"
+  loop: "{{ bundle_third_party_images }}"
+  loop_control:
+    label: "{{ item.ref }}"
+
+- name: Move each finished OCI archive into place
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar.tmp"
+      - "{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar"
+    creates: "{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar"
+  loop: "{{ bundle_third_party_images }}"
+  loop_control:
+    label: "{{ item.ref }}"
+
+# runner 映像：在本機 build 成 tarball（docker 驅動不能輸出 OCI archive），
+# 底層映像在 Dockerfile 依 digest 釘住。tag 是內容的雜湊（bundle_ci_runner_tag），名稱與 tag 寫進
+# bundle/ci-runner-image，deploy_runner.yml 從那裡讀
+- name: Remove a half-written CI runner tarball
+  ansible.builtin.file:
+    path: "{{ bundle_dir }}/{{ bundle_ci_runner_tarball }}.tmp"
+    state: absent
+
+- name: Build the CI runner image and save it as a tarball
+  ansible.builtin.command:
+    argv:
+      - docker
+      - buildx
+      - build
+      - --platform
+      - linux/{{ target_arch }}
+      - --tag
+      - "{{ github_runner_image_name }}:{{ bundle_ci_runner_tag }}"
+      - --output
+      - type=docker,dest={{ bundle_dir }}/{{ bundle_ci_runner_tarball }}.tmp
+      - --file
+      - "{{ github_runner_image_dir }}/Dockerfile"
+      - "{{ github_runner_image_dir }}"
+    creates: "{{ bundle_dir }}/{{ bundle_ci_runner_tarball }}"
+
+- name: Move the finished CI runner tarball into place
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ bundle_dir }}/{{ bundle_ci_runner_tarball }}.tmp"
+      - "{{ bundle_dir }}/{{ bundle_ci_runner_tarball }}"
+    creates: "{{ bundle_dir }}/{{ bundle_ci_runner_tarball }}"
+
+- name: Write the CI runner image name for deploy_runner.yml
+  ansible.builtin.copy:
+    content: "{{ github_runner_image_name }}:{{ bundle_ci_runner_tag }}\n"
+    dest: "{{ bundle_dir }}/{{ github_runner_image_record }}"
+    mode: "0600"
+
+# 共用池的工具映像（listener 與探測，原始碼在 ci-scheduler/）：做法跟 runner 映像一樣，名稱與 tag 寫進
+# bundle/ci-tools-image，roles/github_runner 從那裡讀。tag 要把 ci-scheduler/ 的內容算進去，所以先算雜湊
+- name: Hash the sources of the CI tools image
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      cd {{ bundle_ci_tools_src_dir | quote }}
+      find . -type f ! -name '*_test.go' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1
+    executable: /bin/bash
+  register: bundle_ci_tools_sources
+  changed_when: false
+  check_mode: false
+
+- name: Keep the hash of the CI tools sources
+  ansible.builtin.set_fact:
+    bundle_ci_tools_source_hash: "{{ bundle_ci_tools_sources.stdout | trim }}"
+
+- name: Remove a half-written CI tools tarball
+  ansible.builtin.file:
+    path: "{{ bundle_dir }}/{{ bundle_ci_tools_tarball }}.tmp"
+    state: absent
+
+- name: Build the CI tools image and save it as a tarball
+  ansible.builtin.command:
+    argv:
+      - docker
+      - buildx
+      - build
+      - --platform
+      - linux/{{ target_arch }}
+      - --tag
+      - "{{ github_runner_tools_image_name }}:{{ bundle_ci_tools_tag }}"
+      - --output
+      - type=docker,dest={{ bundle_dir }}/{{ bundle_ci_tools_tarball }}.tmp
+      - --file
+      - "{{ bundle_ci_tools_image_dir }}/Dockerfile"
+      - "{{ bundle_ci_tools_src_dir }}"
+    creates: "{{ bundle_dir }}/{{ bundle_ci_tools_tarball }}"
+
+- name: Move the finished CI tools tarball into place
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ bundle_dir }}/{{ bundle_ci_tools_tarball }}.tmp"
+      - "{{ bundle_dir }}/{{ bundle_ci_tools_tarball }}"
+    creates: "{{ bundle_dir }}/{{ bundle_ci_tools_tarball }}"
+
+- name: Write the CI tools image name for the runner role
+  ansible.builtin.copy:
+    content: "{{ github_runner_tools_image_name }}:{{ bundle_ci_tools_tag }}\n"
+    dest: "{{ bundle_dir }}/{{ github_runner_tools_image_record }}"
+    mode: "0600"
+
+# skopeo、docker 與 helm 依執行者的 umask 建檔：umask 002（Ubuntu 一般帳號的預設）會讓檔案 group 可寫，
+# airgap_images 匯入前的檢查就會擋下來。這裡一律拿掉 group 與 other 的權限，只列出真的改了的檔案
+- name: Take group and other access off every bundle file
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      # POSIX 的寫法（GNU 的 -perm /077 在 BSD find 不能用）：group 或 other 有任何一個權限位元就改
+      find . -type f \( -perm -g=r -o -perm -g=w -o -perm -g=x -o -perm -o=r -o -perm -o=w -o -perm -o=x \) \
+        -print -exec chmod go-rwx {} +
+    chdir: "{{ bundle_dir }}"
+    executable: /bin/bash
+  register: bundle_private
+  changed_when: bundle_private.stdout | length > 0
+
+# airgap_images 與觀測元件的 role 匯入前用它比對。路徑相對於 bundle_dir，不含 .tmp 與 SHA256SUMS 自己。
+# 先算到 SHA256SUMS.new，跟現有的內容一樣就丟掉：內容沒變時不換檔、不回報 changed
+- name: Write SHA256SUMS for the whole bundle
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      umask 077
+      find . -type f ! -name 'SHA256SUMS*' ! -name '*.tmp' -print0 \
+        | xargs -0 sha256sum | sed 's#  \./#  #' | LC_ALL=C sort -k2 > SHA256SUMS.new
+      if cmp -s SHA256SUMS.new SHA256SUMS; then
+        rm -f SHA256SUMS.new
+      else
+        mv SHA256SUMS.new SHA256SUMS
+        echo changed
+      fi
+    chdir: "{{ bundle_dir }}"
+    executable: /bin/bash
+  register: bundle_sums
+  changed_when: "'changed' in bundle_sums.stdout"

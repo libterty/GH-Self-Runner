@@ -1,0 +1,73 @@
+# 安裝觀測元件：Loki、Grafana、Alloy（roles/observability_fs）。沒有 claim 與主機鎖，每次都收斂到 group_vars 釘的版本。
+# 順序：deploy_k3s.yml 之後。單獨跑時，pre_tasks 先唯讀確認 deploy_k3s.yml 已經跑過：順序錯了就停，不會裝到一半。
+# Grafana 的管理者密碼由 observability_fs 在叢集裡產生成 Secret，不進 repo、不經過 Mac。
+# 第二次跑同一支 playbook 不應該有任何 changed。
+- name: Install the observability stack
+  hosts: all
+  become: true
+  pre_tasks:
+    # 全部唯讀，--check 時也照跑（check_mode: false）。k3s 還沒裝時 command 會失敗，所以不讓 task 自己失敗，
+    # 交給下面的 assert 判斷與說明
+    - name: Check that k3s is Ready
+      ansible.builtin.command:
+        argv: [k3s, kubectl, wait, --for=condition=Ready, node, --all, --timeout=60s]
+      register: deploy_observability_k3s_ready
+      changed_when: false
+      check_mode: false
+      failed_when: false
+
+    - name: Look at the helm of GH-Self-Runner
+      ansible.builtin.stat:
+        path: "{{ infra_helm_path }}"
+      register: deploy_observability_helm
+      check_mode: false
+
+    # deploy_k3s.yml 的 pre_tasks 建這兩個目錄：manifests 給 kube 寫 manifest，charts 放 chart 的 tgz
+    - name: Look at the directories deploy_k3s.yml creates
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ infra_deploy_dir }}/manifests"
+        - "{{ infra_deploy_dir }}/charts"
+      register: deploy_observability_dirs
+      check_mode: false
+
+    - name: Work out whether deploy_k3s.yml has been run
+      ansible.builtin.set_fact:
+        deploy_observability_ready: >-
+          {{ deploy_observability_k3s_ready.rc == 0
+             and deploy_observability_helm.stat.exists and deploy_observability_helm.stat.isreg
+             and (deploy_observability_dirs.results | rejectattr('stat.exists') | list | length == 0)
+             and (deploy_observability_dirs.results | rejectattr('stat.isdir') | list | length == 0) }}
+
+    - name: Stop when deploy_k3s.yml has not been run
+      ansible.builtin.assert:
+        that:
+          - deploy_observability_ready | bool
+        fail_msg: >-
+          k3s 還沒 Ready，或 {{ infra_helm_path }}、{{ infra_deploy_dir }}/manifests、{{ infra_deploy_dir }}/charts
+          不在。這些都是 deploy_k3s.yml 留下的：先跑 deploy_k3s.yml（或用 site.yml 照順序跑）再重跑。
+        quiet: true
+      when: not ansible_check_mode
+
+    # --check 沒有真的裝，上一支 playbook 的結果可能還不存在：只警告，讓其餘的 dry-run 繼續
+    - name: Warn that deploy_k3s.yml has not been run
+      ansible.builtin.debug:
+        msg: >-
+          [WARNING] k3s 還沒 Ready，或 {{ infra_helm_path }}、{{ infra_deploy_dir }}/manifests、
+          {{ infra_deploy_dir }}/charts 不在（--check 不會真的裝）。正式跑之前要先跑 deploy_k3s.yml。
+      when:
+        - ansible_check_mode
+        - not (deploy_observability_ready | bool)
+
+  tasks:
+    # 這次匯入要緊接在 observability_fs 前面：它的 chart.yml 用這次讀進來的 airgap_images_sums 核對 chart
+    - name: Import the observability images into k3s
+      ansible.builtin.include_role:
+        name: airgap_images
+      vars:
+        airgap_images_list: "{{ lgtm_images }}"
+
+    - name: Install or upgrade Loki, Grafana and Alloy
+      ansible.builtin.include_role:
+        name: observability_fs

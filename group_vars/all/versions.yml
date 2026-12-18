@@ -1,0 +1,43 @@
+# 每個元件的版本都釘死，沒有 latest。升版：改這裡，重跑 bundle.yml 打包，再跑對應的 deploy_*.yml。
+
+# k3s：升版只能往上，roles/k3s/tasks/check_version.yml 會擋降版
+k3s_version: v1.37.3+k3s1
+
+# helm：這個 repo 的 helm（infra_helm_path）
+helm_version: v4.3.2
+
+# 目標主機的 CPU 架構，決定下載哪一份 k3s 與 helm
+target_arch: amd64
+
+# k3s release 的 binary 檔名：amd64 是 k3s，其他架構是 k3s-<arch>
+k3s_binary_name: "{{ 'k3s' if target_arch == 'amd64' else 'k3s-' + target_arch }}"
+
+# k3s 的 install.sh 不在 release 的 checksum 檔裡，從同一個 tag 的原始碼取。
+# sha256 是 2026-12-05 對 v1.37.3+k3s1 這個 tag 的 install.sh 算的；換 k3s 版本要重算
+k3s_install_script_sha256: ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b
+
+# 觀測元件的三個 helm chart（Loki、Grafana、Alloy），只升不降。
+# sha256 是 chart tgz 的雜湊：bundle.yml 用 helm pull 下載後核對，部署時匯入前再核對一次。
+# 升版：改 version，重跑 helm pull 算新的 sha256（shasum -a 256 <tgz>），再重產 images.yml 的 lgtm_images。
+lgtm_charts:
+  loki:
+    repo: https://grafana.github.io/helm-charts
+    name: loki
+    version: 7.7.0
+    sha256: 174c803546f65879a5b4dac60d2780621fd69bc790c1e66de936046e43ccbc43
+  grafana:
+    repo: https://grafana-community.github.io/helm-charts
+    name: grafana
+    version: 14.7.1
+    sha256: 5ef278534f7adec9403047ebf7fe13a12d4d371687e9ab1e8155fda7964b0d46
+  alloy:
+    repo: https://grafana.github.io/helm-charts
+    name: alloy
+    version: 1.16.0
+    sha256: efb95c875245af3c73a93b50331dfcece7cd573d5f788d934748a741c9c1747a
+
+# self-hosted CI runner（images/ci-runner/）。runner 的自動更新關掉，升版是改這一行與
+# images/ci-runner/Dockerfile 的 FROM（tag 與 digest，tests/test_ci_runner_image.py 鎖住兩邊一致），
+# 再重新打包與部署共用池。
+# GitHub 會拒絕太舊的版本（新版發布後約 30 天內要升，未對照官方文件驗證）
+github_runner_version: "2.338.2"

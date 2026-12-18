@@ -1,0 +1,38 @@
+# 讀一個 release 現在裝了什麼（唯讀）。參數：observability_fs_release。結果放 observability_fs_installed
+# （沒裝是空的 dict，裝了有 name、chart、status）。
+#
+# helm 一律用預設的 Secret driver（環境變數 HELM_DRIVER=secret）：這三個 release 是共用元件，
+# 之後換人維護、或用別的 helm 升級（或查看）時，release 記錄存在 Secret 才看得到；
+# 用 configmap 或其他 driver，別的 helm 會當成「沒有這個 release」。
+# 用這個 repo 自己的 helm（infra_helm_path），不用主機共用的 PATH。
+# 不帶 --all：helm 4 的 list 預設就列出每一種狀態（含 pending-*、uninstalled），帶了 --all 反而會失敗。
+# 乾淨主機上跑 --check 時叢集讀不到：不列 release，當成還沒安裝（警告在 check.yml）
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+- name: List the installed release {{ observability_fs_release }}
+  ansible.builtin.command:
+    argv:
+      - "{{ infra_helm_path }}"
+      - list
+      - --kubeconfig
+      - /etc/rancher/k3s/k3s.yaml
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - --filter
+      - "^{{ observability_fs_release }}$"
+      - --output
+      - json
+  environment:
+    HELM_DRIVER: secret
+  register: observability_fs_listed
+  changed_when: false
+  check_mode: false
+  when: kube_cluster_reachable | bool
+
+- name: Remember what is installed of {{ observability_fs_release }}
+  ansible.builtin.set_fact:
+    observability_fs_installed: "{{ (observability_fs_listed.stdout | default('[]', true) | from_json) | first | default({}) }}"
+  changed_when: false

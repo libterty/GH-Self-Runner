@@ -1,0 +1,60 @@
+# 套用一份 manifest。參數：kube_manifest_name、kube_manifest（render 好的 YAML 字串）。
+# 呼叫端要先用 set_fact 把模板 render 成變數再傳進來，不要在 vars 裡寫 lookup('template')
+# （延遲求值會跑到這個 role 找模板，見 tests/test_include_role.py）。
+# 先用 kubectl diff 比對，有差異才 apply。不看 apply 的輸出判斷 changed：client-side apply 對 PV 的
+# claimRef、ValidatingAdmissionPolicy 這類會被 server 補預設值的物件，每次都印 configured，結果卻一樣。
+# 不要拿它套 Secret：manifest 會寫在主機的檔案裡。
+- name: Write the manifest file for {{ kube_manifest_name }}
+  ansible.builtin.copy:
+    content: "{{ kube_manifest }}"
+    dest: "{{ infra_deploy_dir }}/manifests/{{ kube_manifest_name }}.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_tasks: detect.yml
+
+# 從 stdin 比對這次 render 出來的內容（--check 時上面的檔案沒有真的寫）。
+# 結束碼：0 沒有差異、1 有差異、大於 1 是 kubectl 或 diff 本身出錯。
+# 例外：--check 時 namespace 或 CRD 還沒建（這次部署才會建）就比對不到，只警告；正式跑時照樣失敗。
+- name: Compare with the cluster the manifest {{ kube_manifest_name }}
+  ansible.builtin.command:
+    argv: [k3s, kubectl, diff, --filename, "-"]
+    stdin: "{{ kube_manifest }}"
+  register: kube_diff
+  changed_when: false
+  failed_when: >-
+    kube_diff.rc > 1 and not (ansible_check_mode and
+    kube_diff.stderr is search('namespaces "[^"]+" not found|no matches for kind'))
+  check_mode: false
+  when: kube_cluster_reachable | bool
+
+- name: Warn that the manifest was not compared with the cluster
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] --check：叢集還不存在（k3s 沒裝或 API 沒回應），沒有拿 {{ kube_manifest_name }} 跟叢集比對；
+      正式跑時會套用。
+  when: not (kube_cluster_reachable | bool)
+
+# 走到這裡 rc 還大於 1，只會是上面放過的 --check 情況
+- name: Warn that the manifest waits for its namespace or CRD {{ kube_manifest_name }}
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] --check：{{ kube_manifest_name }} 所在的 namespace 或它的 CRD 還不存在（--check 不會真的建），
+      沒有跟叢集比對；正式跑時會先建好再套用。
+  when: kube_cluster_reachable | bool and kube_diff.rc > 1
+
+# 叢集讀不到時 kube_diff 是跳過的結果、沒有 rc，條件要先看 kube_cluster_reachable
+- name: Apply the manifest {{ kube_manifest_name }}
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - apply
+      - --filename
+      - "{{ infra_deploy_dir }}/manifests/{{ kube_manifest_name }}.yaml"
+  changed_when: true
+  when:
+    - kube_cluster_reachable | bool
+    - kube_diff.rc == 1

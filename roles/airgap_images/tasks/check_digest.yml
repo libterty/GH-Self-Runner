@@ -1,0 +1,61 @@
+# 確認 airgap_image.ref 那一列的 digest 欄位等於 images.yml 釘的 digest。
+# 不符（含 ref 不存在）時先把這個 ref 刪掉再停下，下一輪才會重新匯入，不會一直卡在壞掉的映像上。
+# Pod 用 tag 加 digest 找映像，digest 對不上會卡在 ErrImageNeverPull。
+- name: Read the digest containerd has for {{ airgap_image.ref }}
+  ansible.builtin.set_fact:
+    airgap_images_actual_digest: >-
+      {%- set found = namespace(digest='') -%}
+      {%- for line in airgap_images_after.stdout_lines -%}
+      {%- set columns = line.split() -%}
+      {%- if columns | length > 2 and columns[0] == airgap_image.ref -%}
+      {%- set found.digest = columns[2] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ found.digest }}
+
+- name: Remove the image whose digest does not match {{ airgap_image.ref }}
+  ansible.builtin.command:
+    argv: [k3s, ctr, --namespace, k8s.io, images, rm, "{{ airgap_image.ref }}"]
+  register: airgap_images_removed
+  changed_when: airgap_images_removed.rc == 0
+  failed_when: airgap_images_removed.rc != 0 and 'not found' not in airgap_images_removed.stderr
+  when: airgap_images_actual_digest != airgap_image.digest
+
+- name: Stop when the digest does not match {{ airgap_image.ref }}
+  ansible.builtin.fail:
+    msg: >-
+      {{ airgap_image.ref }} 在 containerd 裡的 digest 是「{{ airgap_images_actual_digest | default('', true) }}」，
+      images.yml 釘的是 {{ airgap_image.digest }}。這個映像已經從 containerd 移除，重跑會重新匯入。
+      如果重跑還是不符，可能是 images.yml 的 digest 是多平台 index、存出來的是單一平台的
+      manifest（見 images.yml 的說明）。
+  when: airgap_images_actual_digest != airgap_image.digest
+
+# ctr images import 只建 name:tag 這筆名稱。Pod 寫的是 name:tag@sha256:...，CRI 要靠 name@sha256 這筆
+# 名稱才找得到映像（crictl images --digests 的 DIGEST 欄才不是 <none>），少了就是 ErrImageNeverPull。
+# 上面的 digest 檢查通過才補，不會替內容不對的映像掛上釘的 digest
+- name: Work out the digest name of {{ airgap_image.ref }}
+  ansible.builtin.set_fact:
+    airgap_images_digest_ref: "{{ airgap_image.ref.rpartition(':')[0] }}@{{ airgap_image.digest }}"
+    airgap_images_has_digest_ref: >-
+      {%- set found = namespace(present=false) -%}
+      {%- set wanted = airgap_image.ref.rpartition(':')[0] ~ '@' ~ airgap_image.digest -%}
+      {%- for line in airgap_images_after.stdout_lines -%}
+      {%- if line.split() | length > 0 and line.split()[0] == wanted -%}
+      {%- set found.present = true -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ found.present }}
+
+- name: Give the digest name to {{ airgap_image.ref }}
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - ctr
+      - --namespace
+      - k8s.io
+      - images
+      - tag
+      - "{{ airgap_image.ref }}"
+      - "{{ airgap_images_digest_ref }}"
+  changed_when: true
+  when: not (airgap_images_has_digest_ref | bool)

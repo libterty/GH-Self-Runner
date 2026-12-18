@@ -41,18 +41,30 @@ while IFS="$(printf '\t')" read -r name regex; do
     fi
 done <<< "$PATTERNS"
 
-# vault 檔（CI runner 的 PAT）：看 git index 的內容（已暫存的才是會被 commit 的），第一行必須是 vault 標頭。
+# 加密檔一律不進版控（repo 會公開，公開的加密檔可以被離線暴力破解）。.gitignore 已經擋住
+# inventories/*/ci-runner.vault，這裡再擋 git add -f 硬加進來的，以及任何第一行是 vault 標頭的檔案。
+# 看 git index（已暫存的才是會被 commit 的），只印檔名，不印內容。
 # shellcheck disable=SC2016  # 標頭本身含 $，要照字面比對
-VAULT_HEADER='$ANSIBLE_VAULT;1.1;AES256'
-vault_files=$(git ls-files -- ':(glob)inventories/*/ci-runner.vault')
+VAULT_HEADER='$ANSIBLE_VAULT;'
+vault_files=$(git ls-files -- ':(glob)inventories/*/ci-runner.vault' ':(glob)**/*.vault')
 while IFS= read -r f; do
     [ -n "$f" ] || continue
-    first=$(git show ":$f" | sed -n 1p)
-    if [ "$first" != "$VAULT_HEADER" ]; then
-        echo "[錯誤] 不是加密檔（第一行不是 ${VAULT_HEADER}），不印內容：$f"
+    echo "[錯誤] 加密檔不進版控（不印內容）：$f"
+    bad=1
+done <<< "$vault_files"
+status=0
+headed=$(git grep --cached -lIF -e "$VAULT_HEADER" -- . ':!scripts/hygiene-check.sh') || status=$?
+if [ "$status" -gt 1 ]; then
+    echo "[錯誤] git grep 執行失敗（結束碼 ${status}），vault 標頭的檢查"
+    bad=1
+fi
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ "$(git show ":$f" | sed -n 1p | cut -c1-${#VAULT_HEADER})" = "$VAULT_HEADER" ]; then
+        echo "[錯誤] 檔案是 ansible-vault 的加密檔，不進版控（不印內容）：$f"
         bad=1
     fi
-done <<< "$vault_files"
+done <<< "$headed"
 
 if [ "$bad" = 0 ]; then
     echo "[通過] 沒有找到疑似金鑰或憑證。"

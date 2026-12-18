@@ -1,0 +1,114 @@
+{# runner 可用性的探測（docs/spec/ci-runner.md；ci-scheduler/cmd/probe）。參數：github_runner_tools_image。
+   - ServiceAccount ci-probe：不掛 token，探測只連 GitHub，不連 kube API。
+   - CronJob ci-probe：每 5 分鐘一輪，依序對每個 repo 派送 ci-probe.yml、量排隊時間、印 JSON 到 stdout。
+     concurrencyPolicy Forbid：上一輪沒結束就跳過這一輪，不疊 Pod。backoffLimit 0：失敗不重跑（重跑會讓
+     樣本重複）。activeDeadlineSeconds 是最壞情況（每個 repo 都等滿逾時，再加 1 分鐘等成功的 run 結束再刪）加 5 分鐘收尾。
+   - PAT 只從 Secret ci-probe-pat 以檔案掛載，GITHUB_TOKEN_FILE 指過去；不用環境變數（環境變數會出現在 Pod 的 spec 與程序環境）。
+   - PROBE_REPOS：owner/repo@分支，由 github_runner_repos 與 github_runner_probe_refs 組出。
+   - PROBE_SKIP_WINDOW：某個 repo 在這段時間內有真實 job 在共用池開始跑，就不探測它（印 covered）；0 每輪都探測。
+     PROBE_SCALE_SET_PREFIX 跟 listener 的 scaleSetPrefix 同一個值，用來比對 job 的 labels。
+   - Pod 受 ci-probe-egress（只放行 DNS 與公網 443）管。DNS 跟 runner 一樣用公網 nameserver。 #}
+{% set res = github_runner_probe_resources %}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-probe
+  namespace: {{ github_runner_namespace }}
+  labels:
+    app.kubernetes.io/name: ci-runner
+    app.kubernetes.io/component: probe
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ci-probe
+  namespace: {{ github_runner_namespace }}
+  labels:
+    app.kubernetes.io/name: ci-runner
+    app.kubernetes.io/component: probe
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ (github_runner_repos | length * (github_runner_probe_timeout_minutes + 1) + 5) * 60 }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: ci-runner
+            app.kubernetes.io/component: probe
+            gh-self-runner/managed-by: {{ infra_managed_by }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: ci-probe
+          automountServiceAccountToken: false
+          priorityClassName: {{ github_runner_priority_class }}
+          enableServiceLinks: false
+          dnsPolicy: None
+          dnsConfig:
+            nameservers:
+{% for address in github_runner_nameservers %}
+              - {{ address }}
+{% endfor %}
+            searches: []
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ github_runner_listener_uid }}
+            runAsGroup: {{ github_runner_listener_uid }}
+            fsGroup: {{ github_runner_listener_uid }}
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: probe
+              image: {{ github_runner_tools_image }}
+              imagePullPolicy: Never
+              command: [/probe]
+              env:
+                - name: GITHUB_TOKEN_FILE
+                  value: /run/ci-probe-pat/token
+                - name: PROBE_TIMEOUT
+                  value: {{ github_runner_probe_timeout_minutes }}m
+                - name: PROBE_SKIP_WINDOW
+                  value: {{ github_runner_probe_skip_window_minutes }}m
+                - name: PROBE_SCALE_SET_PREFIX
+                  value: "{{ github_runner_listener_settings.scaleSetPrefix }}"
+                - name: PROBE_REPOS
+                  value: "{% for repo in github_runner_repos %}{{ repo.url | regex_replace('^https://github[.]com/', '') }}@{{ github_runner_probe_refs.get(repo.name, github_runner_probe_default_ref) }}{{ ',' if not loop.last }}{% endfor %}"
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: {{ res.requests.cpu_millicores }}m
+                  memory: {{ res.requests.memory_mib }}Mi
+                  ephemeral-storage: {{ res.requests.ephemeral_storage_mib }}Mi
+                limits:
+                  cpu: {{ res.limits.cpu_millicores }}m
+                  memory: {{ res.limits.memory_mib }}Mi
+                  ephemeral-storage: {{ res.limits.ephemeral_storage_mib }}Mi
+              volumeMounts:
+                - name: pat
+                  mountPath: /run/ci-probe-pat
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: pat
+              secret:
+                secretName: ci-probe-pat
+                # fsGroup 讓非 root 的探測程式讀得到；其他人讀不到
+                defaultMode: 0440
+            - name: tmp
+              emptyDir:
+                sizeLimit: 32Mi

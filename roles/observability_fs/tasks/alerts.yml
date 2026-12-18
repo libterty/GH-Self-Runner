@@ -1,0 +1,25 @@
+# Grafana 的告警規則：files/alerts/*.yaml 一個檔一組規則，讀成 observability_fs_alerting（檔名對解析後的內容），
+# grafana.yaml.j2 放進 chart 的 alerting values。規則不是獨立的 ConfigMap：chart 的 alerting 沒有
+# 「指到既有 ConfigMap」的寫法，所以內容在 values 裡，改規則會升級 Grafana 的 release。
+# main.yml 在安裝 release 之前 include 這個檔案。
+- name: List the alert rule files in the repo
+  ansible.builtin.set_fact:
+    observability_fs_alert_files: >-
+      {{ query('ansible.builtin.fileglob', role_path ~ '/files/alerts/*.yaml')
+         | map('basename') | sort }}
+
+# 沒有規則檔時 alerting 會是空的，Grafana 照樣起得來；但這個 role 一定帶規則，空的代表路徑錯了
+- name: Check that there is at least one alert rule file
+  ansible.builtin.assert:
+    that:
+      - observability_fs_alert_files | length > 0
+    fail_msg: roles/observability_fs/files/alerts/ 底下沒有任何告警規則的 YAML。
+    quiet: true
+
+- name: Read the alert rule files
+  ansible.builtin.set_fact:
+    observability_fs_alerting: >-
+      {{ observability_fs_alerting | default({}) | combine({
+           item: lookup('ansible.builtin.file', role_path ~ '/files/alerts/' ~ item) | from_yaml
+         }) }}
+  loop: "{{ observability_fs_alert_files }}"

@@ -1,0 +1,77 @@
+{# ci-runners 的 namespace 與在 listener 之前就要擋好的東西（docs/spec/ci-runner.md〈部署與註冊〉）：
+   - Namespace：Pod Security enforce restricted（warn、audit 也是），少了非 root、不提權、seccomp 的 Pod 建不起來。
+   - ResourceQuota：所有 Pod 的 limits 合計與 Pod 數（〈資源上限〉）。有了它，沒寫 requests 與 limits 的 Pod 會被拒絕。
+   - ServiceAccount ci-runner：listener 建的 runner Pod 用（admission 只允許它），不綁任何 Role，也不掛 token。
+   - NetworkPolicy：只選 runner Pod（component: runner）。之後在這個 namespace 加要連 k3s API 的 Pod 時不能被它選中。
+     podSelector 的每個 label 都要由 ci-runner-admission.yaml.j2 鎖住，否則 listener 能建出不受它限制的 Pod。
+     不接受任何 ingress；egress 只放行 0.0.0.0/0 扣掉私有與本機網段（〈runner Pod 的網路〉）。
+   - PriorityClass：cluster 層級，runner Pod 用。比預設低、不搶佔（〈資源上限〉）。
+     Namespace 一定要留在第一份文件：present.yml 先單獨套用第一份。 #}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ github_runner_namespace }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: ci-runners
+  namespace: {{ github_runner_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  hard:
+    limits.cpu: {{ github_runner_quota_cpu_millicores }}m
+    limits.memory: {{ github_runner_quota_memory_mib }}Mi
+    requests.ephemeral-storage: {{ github_runner_quota_ephemeral_storage_requests_mib }}Mi
+    limits.ephemeral-storage: {{ github_runner_quota_ephemeral_storage_limits_mib }}Mi
+    pods: "{{ github_runner_quota_pods }}"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-runner
+  namespace: {{ github_runner_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ci-runner-public-egress-only
+  namespace: {{ github_runner_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ci-runner
+      app.kubernetes.io/component: runner
+  policyTypes: [Ingress, Egress]
+  # 不寫 ingress：policyTypes 有 Ingress 又沒有規則就是全擋。寫成 ingress: [] 時 API server 會把它拿掉，
+  # kubectl diff 每次都看到差異，重跑就不會是 changed=0
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+{% for network in github_runner_denied_networks %}
+              - {{ network }}
+{% endfor %}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ github_runner_priority_class }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+value: {{ github_runner_priority_value }}
+preemptionPolicy: Never
+globalDefault: false
+description: CI runner 的 Pod：比預設低、不搶佔，資源不夠時先讓給其他服務

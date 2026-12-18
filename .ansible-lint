@@ -1,0 +1,13 @@
+# ansible-lint 的設定。跑法：make ansible-check
+profile: production
+offline: true
+exclude_paths:
+  - bundle/
+  # role 的 files/ 是原樣複製到主機的檔案（Python、AppArmor 設定檔、dashboard），不是 Ansible 的 YAML
+  - roles/*/files/
+  - .venv/
+  - .claude/
+  - .cursor/
+  - .rulesync/
+  - docs/
+  - node_modules/

@@ -1,0 +1,10 @@
+# 在 Mac（執行 Ansible 的那台）本機打包 airgap 要用的東西：k3s、helm、Loki、Grafana、Alloy 的 chart、
+# 第三方映像（skopeo 照 digest 存），以及 runner 與工具映像（docker buildx 從 images/ 的 Dockerfile 建），
+# 最後寫 SHA256SUMS。產出在 bundle_dir，deploy_*.yml 從那裡複製到主機。需要 skopeo、docker（含 buildx）、helm。
+# 不需要 root，也不需要 inventory（跑法：make deploy-bundle）。
+- name: Build the airgap bundle on this host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - role: bundle

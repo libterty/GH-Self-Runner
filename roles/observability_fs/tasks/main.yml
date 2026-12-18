@@ -1,0 +1,81 @@
+# 觀測元件（Loki、Grafana、Alloy）：deploy_observability.yml 每次都跑這個 role，沒有任何條件。
+# Loki 與 Grafana 存在 local-path 的 PVC，不用物件儲存。Alloy 只收 Pod 的 log 送 Loki。
+# apply 用 kube、helm 用 infra_helm_path、chart 放 infra_deploy_dir/charts、label 用 infra_managed_by。
+# 映像由 deploy_observability.yml 在這個 role 之前匯入（lgtm_images）。
+# 順序：磁碟檢查、namespace、Alloy 的 storage 目錄、Grafana 的密碼、chart、降版檢查、
+# dashboard 的 ConfigMap、告警規則、三個 release、刪多出來的 dashboard ConfigMap、NetworkPolicy。
+# 前提：k3s 在了、deploy_k3s.yml 已經把 infra_helm_path 與 infra_deploy_dir/{manifests,charts} 準備好。
+# 第一步先量磁碟：空間不夠就停，什麼都還沒改。
+- name: Check the free disk space for the observability stack
+  ansible.builtin.include_tasks: disk.yml
+
+# 模板先在自己的 role 裡 render 成變數，再傳給 kube 的 apply.yml：include_role 的 vars 是延遲求值，
+# 直接寫 lookup('template', ...) 會跑到被 include 的 role 找模板，遇到同名模板就套錯。
+- name: Render the manifests of the observability stack
+  ansible.builtin.set_fact:
+    observability_fs_manifest_namespace: "{{ lookup('ansible.builtin.template', 'monitoring-namespace.yaml.j2') }}"
+    observability_fs_manifest_networkpolicy: "{{ lookup('ansible.builtin.template', 'monitoring-networkpolicy.yaml.j2') }}"
+
+- name: Create the namespace of the observability stack
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: monitoring-namespace
+    kube_manifest: "{{ observability_fs_manifest_namespace }}"
+
+# Alloy 的 storage path（positions）。DaemonSet 的 hostPath 是 type: Directory，要先在。
+# Alloy 以 root 跑，0700 只有它（與 root）進得去；不碰上層目錄的權限
+- name: Create the Alloy storage directory
+  ansible.builtin.file:
+    path: "{{ lgtm_alloy_storage_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Settle the Grafana admin password
+  ansible.builtin.include_tasks: grafana_secret.yml
+
+- name: Copy and verify each chart
+  ansible.builtin.include_tasks: chart.yml
+  loop: "{{ lgtm_releases }}"
+  loop_control:
+    loop_var: observability_fs_release
+    label: "{{ observability_fs_release }}"
+
+# 先把三個 release 的降版檢查全部做完，才開始裝第一個
+- name: Check each release before installing any
+  ansible.builtin.include_tasks: check.yml
+  loop: "{{ lgtm_releases }}"
+  loop_control:
+    loop_var: observability_fs_release
+    label: "{{ observability_fs_release }}"
+
+# 要在 release 之前：helm 帶 --wait，Grafana 掛不到 ConfigMap 就起不來。
+# 這一步也列出 observability_fs_dashboards，grafana.yaml.j2 的 dashboardsConfigMaps 會用到
+- name: Apply the Grafana dashboards
+  ansible.builtin.include_tasks: dashboards.yml
+
+# Grafana 的 values 要用到 observability_fs_alerting，release 之前先讀進來
+- name: Load the Grafana alert rules
+  ansible.builtin.include_tasks: alerts.yml
+
+- name: Install each release
+  ansible.builtin.include_tasks: release.yml
+  loop: "{{ lgtm_releases }}"
+  loop_control:
+    loop_var: observability_fs_release
+    label: "{{ observability_fs_release }}"
+
+# 要在 release 之後：Grafana 的 values 不再指到它，才刪得掉而不讓 Pod 掛不上
+- name: Remove the Grafana dashboards that are no longer in the repo
+  ansible.builtin.include_tasks: dashboards_prune.yml
+
+- name: Restrict who can reach the monitoring namespace
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: monitoring-networkpolicy
+    kube_manifest: "{{ observability_fs_manifest_networkpolicy }}"

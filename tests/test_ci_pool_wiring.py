@@ -1,0 +1,574 @@
+"""共用池接進部署：present.yml 的順序、listener 的 PAT 與設定、absent。
+
+規格見 docs/spec/ci-runner.md〈回退到 GitHub-hosted〉〈叢集裡的物件〉。
+只做靜態檢查。刻意不測、只能部署後看到的：listener 讀得到 ConfigMap 並連上 GitHub、
+PAT 的權限夠不夠。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from typing import Any
+
+import pytest
+from helpers import (
+    ROLES,
+    ROOT,
+    argv_text,
+    dump,
+    group_vars,
+    jinja_env,
+    module_of,
+    playbook_plays,
+    render_docs,
+    render_string,
+    tasks_in,
+)
+
+ROLE = ROLES / "github_runner"
+TASKS = ROLE / "tasks"
+PRESENT = TASKS / "present.yml"
+Task = dict[str, Any]
+Doc = dict[str, Any]
+RUNNER_IMAGE = "gh-self-runner-runner:2.338.2-0123456789ab"
+TOOLS_IMAGE = "gh-self-runner-tools:0123456789ab"
+NODE_IP = "192.0.2.10"
+PAT_SHA256 = "0" * 64
+
+# ci-scheduler/internal/config/config.go 的 Config 的 JSON 欄位。載入時 DisallowUnknownFields，
+# ConfigMap 多寫一個鍵 listener 就起不來
+LISTENER_CONFIG_KEYS = {
+    "repos",
+    "scaleSetPrefix",
+    "hardMax",
+    "perRepoMax",
+    "repoMax",
+    "psiMin",
+    "psiMemory",
+    "psiCpu",
+    "psiStep",
+    "demandInterval",
+    "psiInterval",
+    "maxWait",
+    "runnerImage",
+    "namespace",
+    "tokenFile",
+    "kubeletUrl",
+    "githubUrl",
+    "githubApiUrl",
+}
+
+
+def _vars(**overrides: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        **group_vars("main.yml"),
+        **group_vars("versions.yml"),
+        **group_vars("github_runner.yml"),
+        "github_runner_image": RUNNER_IMAGE,
+        "github_runner_tools_image": TOOLS_IMAGE,
+        "github_runner_node_ip": NODE_IP,
+        "github_runner_listener_pat_sha256": PAT_SHA256,
+    }
+    values.update(overrides)
+    return values
+
+
+def _named(path: Any, name: str) -> Task:
+    matches = [t for t in tasks_in(path) if t["name"] == name]
+    assert len(matches) == 1, f"{path.name}: {name!r} 找到 {len(matches)} 個"
+    return matches[0]
+
+
+def _names(path: Any = PRESENT) -> list[str]:
+    return [t["name"] for t in tasks_in(path)]
+
+
+def _holds(expressions: list[str], **variables: Any) -> bool:
+    env = jinja_env()
+    return all(bool(env.compile_expression(e)(**variables)) for e in expressions)
+
+
+def _listener_docs(**overrides: Any) -> list[Doc]:
+    return render_docs("github_runner", "ci-listener.yaml.j2", **_vars(**overrides))
+
+
+def _config(**overrides: Any) -> dict[str, Any]:
+    (cm,) = [d for d in _listener_docs(**overrides) if d["kind"] == "ConfigMap"]
+    return json.loads(cm["data"]["config.json"])
+
+
+# ---------------------------------------------------------------------------
+# 舊的東西已經不存在
+# ---------------------------------------------------------------------------
+
+
+def test_the_statefulset_template_is_gone() -> None:
+    assert not (ROLE / "templates" / "ci-runner-statefulset.yaml.j2").exists()
+    assert not any("statefulset" in p.name for p in (ROLE / "templates").iterdir())
+
+
+def test_only_the_tasks_of_the_pool_are_left() -> None:
+    assert sorted(p.name for p in TASKS.glob("*.yml")) == [
+        "absent.yml",
+        "main.yml",
+        "present.yml",
+        "probe.yml",
+        "validate.yml",
+    ]
+
+
+def test_nothing_in_the_role_still_registers_runners_with_a_token() -> None:
+    for path in ROLE.rglob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            for word in ("github_runner_tokens", "github_runner_plan", "GITHUB_RUNNER_TOKEN"):
+                assert word not in text, (path.name, word)
+    assert "GITHUB_RUNNER_TOKEN" not in (ROOT / "deploy_runner.yml").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# present.yml 的順序
+# ---------------------------------------------------------------------------
+
+
+def test_present_applies_in_the_spec_order() -> None:
+    names = _names()
+    order = [
+        "Apply the namespace on its own first",
+        "Apply the namespace, quota, service account and network policy",
+        "Apply the listener and probe network policies",
+        "Apply the runner Pod admission policy",
+        "Apply the listener PAT Secret",
+        "Apply the listener config and Deployment",
+        "Deploy the probe",
+    ]
+    positions = [names.index(name) for name in order]
+    assert positions == sorted(positions), dict(zip(order, positions, strict=True))
+
+
+def test_the_tools_image_is_imported_once_in_present_and_not_in_probe() -> None:
+    for name in (
+        "Read the tools image that bundle.yml built",
+        "Check the tools image name",
+        "Import the tools image from the bundle",
+    ):
+        _named(PRESENT, name)
+        assert name not in _names(TASKS / "probe.yml")
+    names = _names()
+    assert names.index("Import the tools image from the bundle") < names.index(
+        "Apply the listener config and Deployment"
+    )
+    task = _named(PRESENT, "Import the tools image from the bundle")
+    assert task["vars"]["airgap_images_built_records"] == ["{{ github_runner_tools_image_record }}"]
+    assert "when" not in task, "listener 一定要有工具映像，不再看探測的 PAT"
+
+
+def test_the_node_ip_comes_from_the_cluster() -> None:
+    read = _named(PRESENT, "Read the node address of the API server")
+    argv = read["ansible.builtin.command"]["argv"]
+    assert argv[:4] == ["k3s", "kubectl", "get", "nodes"]
+    assert read["changed_when"] is False
+    collect = _named(PRESENT, "Keep the IPv4 address of the node")
+    expression = collect["ansible.builtin.set_fact"]["github_runner_node_ip"]
+    out = render_string(expression, github_runner_node_ip_read={"stdout": "fd00::1 192.0.2.10"})
+    assert out.strip() == "192.0.2.10"
+    check = _named(PRESENT, "Stop when the node has no IPv4 address")
+    assert _holds(
+        check["ansible.builtin.assert"]["that"], github_runner_node_ip="", ansible_check_mode=True
+    )
+    assert not _holds(
+        check["ansible.builtin.assert"]["that"], github_runner_node_ip="", ansible_check_mode=False
+    )
+    names = _names()
+    assert names.index(check["name"]) < names.index("Apply the listener and probe network policies")
+
+
+def test_the_network_policies_and_admission_render_from_their_templates() -> None:
+    netpol = _named(PRESENT, "Render the listener and probe network policies")
+    assert "ci-runner-netpol.yaml.j2" in dump(netpol)
+    admission = _named(PRESENT, "Render the runner Pod admission policy")
+    assert "ci-runner-admission.yaml.j2" in dump(admission)
+    listener = _named(PRESENT, "Render the listener config and Deployment")
+    assert "ci-listener.yaml.j2" in dump(listener)
+    for name, manifest in (
+        ("Apply the listener and probe network policies", "github_runner_netpol_manifest"),
+        ("Apply the runner Pod admission policy", "github_runner_admission_manifest"),
+        ("Apply the listener config and Deployment", "github_runner_listener_manifest"),
+    ):
+        task = _named(PRESENT, name)
+        assert task["vars"]["kube_manifest"] == "{{ " + manifest + " }}"
+        assert task["ansible.builtin.include_role"]["tasks_from"] == "apply.yml"
+
+
+# ---------------------------------------------------------------------------
+# listener 的 PAT：沒給就停下、什麼都還沒改
+# ---------------------------------------------------------------------------
+
+READ_ONLY_MODULES = {
+    "ansible.builtin.include_tasks",  # validate.yml，下面另外確認它只有 assert
+    "ansible.builtin.uri",
+    "ansible.builtin.assert",
+    "ansible.builtin.pause",
+    "ansible.builtin.set_fact",
+    "ansible.builtin.debug",
+}
+
+
+def test_without_a_listener_pat_the_run_stops_before_anything_is_changed() -> None:
+    names = _names()
+    stop = names.index("Stop when there is no listener PAT")
+    for task in tasks_in(PRESENT)[:stop]:
+        assert module_of(task) in READ_ONLY_MODULES, task["name"]
+    assert {module_of(t) for t in tasks_in(TASKS / "validate.yml")} == {"ansible.builtin.assert"}
+    assert names.index("Ask for the listener PAT") < stop
+    assert stop < names.index("Read the runner image that bundle.yml built")
+    assert stop < names.index("Install the AppArmor profile of the runner pods")
+
+
+@pytest.mark.parametrize(
+    ("pat", "check_mode", "stops"),
+    [
+        ("", False, True),
+        ("github_pat_x", False, False),
+        ("", True, False),
+        ("github_pat_x", True, False),
+    ],
+)
+def test_the_listener_pat_check(pat: str, check_mode: bool, stops: bool) -> None:
+    task = _named(PRESENT, "Stop when there is no listener PAT")
+    held = _holds(
+        task["ansible.builtin.assert"]["that"],
+        github_runner_listener_pat=pat,
+        ansible_check_mode=check_mode,
+    )
+    assert held is not stops
+    message = task["ansible.builtin.assert"]["fail_msg"]
+    assert "CI_LISTENER_PAT" in message
+    assert "listener" in message
+    assert "沒有" in message
+
+
+def test_the_pat_is_asked_silently_outside_check_mode_and_only_when_missing() -> None:
+    ask = _named(PRESENT, "Ask for the listener PAT")
+    assert ask["ansible.builtin.pause"]["echo"] is False
+    assert ask["no_log"] is True
+    assert _holds([c for c in ask["when"]], github_runner_listener_pat="", ansible_check_mode=False)
+    assert not _holds(
+        [c for c in ask["when"]], github_runner_listener_pat="x", ansible_check_mode=False
+    )
+    assert not _holds(
+        [c for c in ask["when"]], github_runner_listener_pat="", ansible_check_mode=True
+    )
+    keep = _named(PRESENT, "Keep the listener PAT that was typed in")
+    assert keep["no_log"] is True
+
+
+def _playbook_pat(variable: str, environ: dict[str, str], **variables: Any) -> str:
+    """把 deploy_runner.yml 的 PAT 變數實際求值；lookup('env') 換成假的環境變數。"""
+    (play,) = playbook_plays(ROOT / "deploy_runner.yml")
+    return render_string(
+        play["vars"][variable],
+        lookup=lambda kind, name: environ.get(name, ""),
+        **variables,
+    ).strip()
+
+
+@pytest.mark.parametrize(
+    ("variable", "key", "env_name"),
+    [
+        ("github_runner_listener_pat", "listener", "CI_LISTENER_PAT"),
+        ("github_runner_probe_pat", "probe", "CI_PROBE_PAT"),
+    ],
+)
+def test_the_pat_comes_from_the_vault_file_then_the_environment(
+    variable: str, key: str, env_name: str
+) -> None:
+    environ = {env_name: "  from-env\n"}
+    # 加密檔有這一把：用它，不看環境變數
+    vault = {"github_runner_ci_vault": {key: "from-vault "}}
+    assert _playbook_pat(variable, environ, **vault) == "from-vault"
+    # 加密檔沒讀（不存在或 --check）、或沒有這一把：退回環境變數
+    assert _playbook_pat(variable, environ) == "from-env"
+    assert _playbook_pat(variable, environ, github_runner_ci_vault={}) == "from-env"
+    assert _playbook_pat(variable, environ, github_runner_ci_vault={key: ""}) == "from-env"
+    # 都沒有：空字串，交給 role 提示輸入
+    assert _playbook_pat(variable, {}) == ""
+
+
+def test_the_pat_secret_is_applied_server_side_through_stdin_with_no_log() -> None:
+    task = _named(PRESENT, "Apply the listener PAT Secret")
+    argv = task["ansible.builtin.command"]["argv"]
+    assert argv == ["k3s", "kubectl", "apply", "--server-side", "--filename", "-"]
+    assert task["no_log"] is True
+    assert task["changed_when"] is True
+    assert not any("pat" in a.lower() for a in argv[3:])
+    text = task["ansible.builtin.command"]["stdin"]
+    assert "ci-listener-pat" in text and "'token': github_runner_listener_pat" in text
+    assert "'gh-self-runner/managed-by': infra_managed_by" in text
+    assert "not ansible_check_mode" in dump(task["when"])
+    # 沒有 PAT 也不會走到這裡（上面的 assert 已經停下），所以不用再判斷長度
+
+
+def test_every_task_that_holds_the_listener_pat_value_is_no_log() -> None:
+    holders = []
+    pairs = [(p, t) for p in sorted(TASKS.glob("*.yml")) for t in tasks_in(p)]
+    for path, task in pairs:
+        text = dump(task).replace("github_runner_listener_pat | length", "")
+        if re.search(r"github_runner_listener_pat|listener_pat_input|user_input", text):
+            if "probe" in path.name:
+                continue  # 探測自己的 PAT 在 test_ci_probe.py
+            holders.append(task)
+    names = sorted(t["name"] for t in holders)
+    print(f"掃了 {len(pairs)} 個 task，引用 listener PAT 值的 {len(holders)} 個：{names}")
+    assert names == sorted(
+        [
+            "Ask for the listener PAT",
+            "Keep the listener PAT that was typed in",
+            "Apply the listener PAT Secret",
+            "Hash the listener PAT",
+        ]
+    )
+    assert [t["name"] for t in holders if t.get("no_log") is not True] == []
+
+
+# 執行時才拼出來：完整字面值會被 hygiene-check 的 fine-grained PAT 規則擋下
+FAKE_PAT = "github_pat_" + "11AAAAAAA0fakefakefakefake_notarealtoken"
+
+
+def _pat_annotation(**overrides: Any) -> str:
+    (deployment,) = [d for d in _listener_docs(**overrides) if d["kind"] == "Deployment"]
+    return deployment["spec"]["template"]["metadata"]["annotations"]["gh-self-runner/pat-sha256"]
+
+
+def test_the_pat_hash_is_computed_with_no_log_before_the_listener_is_rendered() -> None:
+    task = _named(PRESENT, "Hash the listener PAT")
+    assert task["no_log"] is True
+    expression = task["ansible.builtin.set_fact"]["github_runner_listener_pat_sha256"]
+    out = render_string(
+        expression,
+        github_runner_listener_pat=FAKE_PAT,
+        github_runner_listener_running_pat_hash={"skipped": True},
+    ).strip()
+    assert out == hashlib.sha256(FAKE_PAT.encode()).hexdigest()
+    assert FAKE_PAT not in out
+    names = _names()
+    assert names.index("Keep the listener PAT that was typed in") < names.index(task["name"])
+    assert names.index(task["name"]) < names.index("Render the listener config and Deployment")
+
+
+def test_check_without_a_pat_keeps_the_hash_the_listener_runs_with() -> None:
+    """--check 沒給 PAT 時沿用叢集上的 annotation，diff 才不會每次都說 listener 要重建。"""
+    read = _named(PRESENT, "Read the PAT hash the running listener was deployed with")
+    argv = read["ansible.builtin.command"]["argv"]
+    assert argv[:5] == ["k3s", "kubectl", "get", "deployment", "ci-listener"]
+    assert "--ignore-not-found" in argv
+    # 鍵名沒有點，不用跳脫；「/」與「-」kubectl 的 jsonpath 會當成鍵名的一部分
+    assert argv[-1] == "jsonpath={.spec.template.metadata.annotations.gh-self-runner/pat-sha256}"
+    assert read["changed_when"] is False and read["check_mode"] is False
+    when = read["when"]
+    assert _holds(
+        when, ansible_check_mode=True, github_runner_listener_pat="", kube_cluster_reachable=True
+    )
+    for overrides in (
+        {"ansible_check_mode": False},
+        {"github_runner_listener_pat": FAKE_PAT},
+        {"kube_cluster_reachable": False},
+    ):
+        values = {
+            "ansible_check_mode": True,
+            "github_runner_listener_pat": "",
+            "kube_cluster_reachable": True,
+            **overrides,
+        }
+        assert not _holds(when, **values), overrides
+    names = _names()
+    assert names.index(read["name"]) < names.index("Hash the listener PAT")
+    task = _named(PRESENT, "Hash the listener PAT")
+    expression = task["ansible.builtin.set_fact"]["github_runner_listener_pat_sha256"]
+    running = {"stdout": "ab" * 32 + "\n"}
+    assert (
+        render_string(
+            expression,
+            github_runner_listener_pat="",
+            github_runner_listener_running_pat_hash=running,
+        ).strip()
+        == "ab" * 32
+    )
+    skipped = {"skipped": True}
+    assert (
+        render_string(
+            expression,
+            github_runner_listener_pat=FAKE_PAT,
+            github_runner_listener_running_pat_hash=skipped,
+        ).strip()
+        == hashlib.sha256(FAKE_PAT.encode()).hexdigest()
+    )
+    assert _pat_annotation(github_runner_listener_pat_sha256="") == ""
+
+
+def test_a_rotated_pat_rolls_the_listener_and_the_pod_template_never_holds_the_pat() -> None:
+    """PAT 換了，Pod 範本的 annotation 跟著變，Deployment 就重建 Pod、重新讀 Secret。"""
+    hash_task = _named(PRESENT, "Hash the listener PAT")
+    expression = hash_task["ansible.builtin.set_fact"]["github_runner_listener_pat_sha256"]
+    old, new = (
+        render_string(
+            expression,
+            github_runner_listener_pat=pat,
+            github_runner_listener_running_pat_hash={"skipped": True},
+        ).strip()
+        for pat in (FAKE_PAT, FAKE_PAT + "x")
+    )
+    assert _pat_annotation(github_runner_listener_pat_sha256=old) == old
+    assert _pat_annotation(github_runner_listener_pat_sha256=new) == new
+    assert old != new
+    docs = _listener_docs(
+        github_runner_listener_pat=FAKE_PAT, github_runner_listener_pat_sha256=old
+    )
+    assert FAKE_PAT not in json.dumps(docs)
+    template = (ROLE / "templates" / "ci-listener.yaml.j2").read_text(encoding="utf-8")
+    assert re.search(r"github_runner_listener_pat(?!_sha256)", template) is None
+
+
+def test_the_pat_never_goes_onto_a_command_line() -> None:
+    for _, task in [(p, t) for p in TASKS.glob("*.yml") for t in tasks_in(p)]:
+        if module_of(task) == "ansible.builtin.command":
+            assert "listener_pat" not in argv_text(task), task["name"]
+
+
+# ---------------------------------------------------------------------------
+# listener 的 ConfigMap：格式跟 ci-scheduler 的 Config 一致
+# ---------------------------------------------------------------------------
+
+
+def test_the_config_map_is_named_labelled_and_before_the_deployment() -> None:
+    docs = _listener_docs()
+    kinds = [d["kind"] for d in docs]
+    assert kinds.index("ConfigMap") < kinds.index("Deployment")
+    cm = docs[kinds.index("ConfigMap")]
+    assert cm["metadata"]["name"] == "ci-listener-config"
+    assert cm["metadata"]["namespace"] == "ci-runners"
+    assert cm["metadata"]["labels"]["gh-self-runner/managed-by"] == "gh-self-runner"
+    assert set(cm["data"]) == {"config.json"}
+
+
+def test_the_config_only_uses_keys_the_listener_knows() -> None:
+    config = _config()
+    assert set(config) <= LISTENER_CONFIG_KEYS
+    for required in ("repos", "runnerImage", "kubeletUrl"):
+        assert config[required]
+
+
+def test_the_config_values() -> None:
+    config = _config()
+    assert config["repos"] == ["libterty/floci-bedrock-cli-demo-ci"]
+    assert all(re.fullmatch(r"[^/]+/[^/]+", r) for r in config["repos"])
+    assert config["runnerImage"] == RUNNER_IMAGE
+    assert config["kubeletUrl"] == f"https://{NODE_IP}:10250"
+    assert config["hardMax"] == 20 == group_vars("github_runner.yml")["github_runner_max_runners"]
+    assert config["perRepoMax"] == 3
+    assert config["repoMax"] == {}
+    assert set(config["repoMax"]) <= set(config["repos"])
+    assert config["namespace"] == "ci-runners"
+    # 暫定值（PR 描述標「暫定」）
+    assert config["psiMin"] == 2
+    assert config["psiMemory"] == 10
+    assert config["psiCpu"] == 60
+    assert config["psiStep"] == 1
+    for key in ("demandInterval", "psiInterval", "maxWait"):
+        assert re.fullmatch(r"[0-9]+[smh]", config[key]), key
+    assert config["maxWait"] == "15m"
+
+
+def test_the_config_follows_the_variables() -> None:
+    repos = [{"name": "x", "url": "https://github.com/Acme/x"}]
+    config = _config(github_runner_repos=repos, github_runner_max_runners=3)
+    assert config["repos"] == ["Acme/x"]
+    assert config["hardMax"] == 3
+    assert (
+        _config(github_runner_node_ip="198.51.100.7")["kubeletUrl"] == "https://198.51.100.7:10250"
+    )
+
+
+def test_the_config_holds_no_token() -> None:
+    text = json.dumps(_config())
+    assert not re.search(r"github_pat|ghp_|token", text, re.IGNORECASE)
+    assert "tokenFile" not in _config(), "沿用 listener 預設的 /run/ci-listener-pat/token"
+
+
+def test_the_deployment_mounts_the_config_and_points_the_listener_at_it() -> None:
+    deployment = next(d for d in _listener_docs() if d["kind"] == "Deployment")
+    pod = deployment["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    env = {e["name"]: e["value"] for e in container["env"]}
+    assert env == {"CI_LISTENER_CONFIG": "/etc/ci-listener/config.json"}
+    volume = next(v for v in pod["volumes"] if "configMap" in v)
+    assert volume["configMap"]["name"] == "ci-listener-config"
+    mount = next(m for m in container["volumeMounts"] if m["name"] == volume["name"])
+    assert mount["mountPath"] == "/etc/ci-listener" and mount["readOnly"] is True
+    # PAT 仍然只是檔案
+    assert not any("PAT" in e["name"] for e in container["env"])
+
+
+def test_a_changed_config_restarts_the_listener() -> None:
+    def checksum(**overrides: Any) -> str:
+        deployment = next(d for d in _listener_docs(**overrides) if d["kind"] == "Deployment")
+        return deployment["spec"]["template"]["metadata"]["annotations"][
+            "gh-self-runner/config-sha256"
+        ]
+
+    assert checksum() == checksum()
+    assert checksum() != checksum(github_runner_max_runners=4)
+
+
+# ---------------------------------------------------------------------------
+# admission 與 runner Pod 的 ServiceAccount
+# ---------------------------------------------------------------------------
+
+
+def test_admission_allows_the_ci_runner_service_account_the_pod_template_uses() -> None:
+    docs = render_docs("github_runner", "ci-runner-admission.yaml.j2", **_vars())
+    policy = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicy")
+    (rule,) = [v for v in policy["spec"]["validations"] if "ServiceAccount 只能是" in v["message"]]
+    assert "'ci-runner'" in rule["expression"]
+    assert "'default'" not in rule["expression"]
+    namespace = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_vars())
+    account = next(d for d in namespace if d["kind"] == "ServiceAccount")
+    assert account["metadata"]["name"] == "ci-runner"
+    assert account["automountServiceAccountToken"] is False
+
+
+# ---------------------------------------------------------------------------
+# absent.yml
+# ---------------------------------------------------------------------------
+
+
+def test_absent_deletes_the_namespace_the_cluster_scoped_objects_and_tells_what_is_left() -> None:
+    names = _names(TASKS / "absent.yml")
+    namespace = names.index("Delete the ci-runners namespace")
+    assert namespace < names.index("Delete the runner PriorityClass")
+    assert namespace < names.index("Delete the cluster-scoped objects of the pool")
+    delete = _named(TASKS / "absent.yml", "Delete the cluster-scoped objects of the pool")
+    argv = delete["ansible.builtin.command"]["argv"]
+    assert argv[:3] == ["k3s", "kubectl", "delete"]
+    assert "--ignore-not-found" in argv
+    kinds = next(a for a in argv if "," in a).split(",")
+    assert kinds == [
+        "validatingadmissionpolicybinding",
+        "validatingadmissionpolicy",
+        "clusterrolebinding",
+        "clusterrole",
+    ]
+    assert "ci-runner-pod-template" in argv and "ci-listener-node-stats" in argv
+    assert "ci-listener-secrets" in argv
+    hint = _named(TASKS / "absent.yml", "Say which scale sets must be deleted on GitHub by hand")
+    message = hint["ansible.builtin.debug"]["msg"]
+    assert "scale set" in message and "runbook-ci-runner.md" in message
+    assert "-push" in message and "-pr" in message
+
+
+def test_absent_does_not_ask_for_tokens_or_unregister() -> None:
+    text = (TASKS / "absent.yml").read_text(encoding="utf-8")
+    for word in ("token", "unregister", "plan.yml"):
+        assert word not in text.replace("removal token", ""), word

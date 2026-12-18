@@ -1,0 +1,24 @@
+# 安裝前的磁碟檢查（唯讀）：local-path 的目錄（Loki 與 Grafana 的 PVC）所在檔案系統，剩餘空間要不低於 lgtm_min_free_gb。
+# 判斷在 files/disk_check.py（純函式，tests/test_observability_fs.py 直接 import 測）。--check 時也照跑：它什麼都不寫。
+- name: Measure the free disk space for the observability stack
+  ansible.builtin.script:
+    cmd: >-
+      disk_check.py
+      --min-free-gb {{ lgtm_min_free_gb | quote }}
+      {{ lgtm_local_path_dir | quote }}
+    executable: python3
+  register: observability_fs_disk
+  changed_when: false
+  check_mode: false
+
+- name: Read the disk findings
+  ansible.builtin.set_fact:
+    observability_fs_disk_findings: "{{ observability_fs_disk.stdout | from_json }}"
+  changed_when: false
+
+- name: Stop when there is not enough free disk space for the observability stack
+  ansible.builtin.fail:
+    msg: >-
+      觀測元件安裝前的磁碟檢查沒過（lgtm_min_free_gb：{{ lgtm_min_free_gb }} GB）：
+      {{ observability_fs_disk_findings.fail | map(attribute='message') | list }}
+  when: observability_fs_disk_findings.fail | length > 0

@@ -1,0 +1,44 @@
+# 安裝任何 release 之前，先檢查這一個：現有的 chart 比目標新就停（只升不降）。參數：observability_fs_release。
+# 觀測元件是三個 chart，這裡逐個比；main.yml 先對三個全部跑完這份，
+# 全部通過才開始安裝，不會前幾個裝完了才在第四個停下來。
+# 版本只比 x.y.z：「7.7.0-rc.1」「7.7.0+build」這種後綴忽略（跟 7.7.0 算同一版，之後會被換成目標）。
+- name: Name the chart of {{ observability_fs_release }}
+  ansible.builtin.set_fact:
+    observability_fs_chart: "{{ lgtm_charts[observability_fs_release] }}"
+
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+- name: Warn that this dry-run cannot read the release {{ observability_fs_release }}
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] --check：叢集還不存在（k3s 沒裝或 API 沒回應），沒有讀 {{ observability_fs_release }} 的 helm release，
+      當成還沒安裝；降版檢查沒有實際驗證。
+  when: not (kube_cluster_reachable | bool)
+
+- name: Read the installed release {{ observability_fs_release }}
+  ansible.builtin.include_tasks: installed.yml
+
+- name: Check that the installed chart version can be read for {{ observability_fs_release }}
+  ansible.builtin.assert:
+    that:
+      - observability_fs_installed.chart is match('^.+-v?[0-9]+[.][0-9]+[.][0-9]+')
+    fail_msg: >-
+      讀不出 {{ observability_fs_release }} 現有 chart 的版本（helm list 回報「{{ observability_fs_installed.chart }}」，
+      預期 <名稱>-<x.y.z>）。不能確定有沒有降版，先確認這個 release 是誰裝的。
+    quiet: true
+  when: observability_fs_installed | length > 0
+
+- name: Check that the installed chart is not newer than the target for {{ observability_fs_release }}
+  ansible.builtin.assert:
+    that:
+      - >-
+        (observability_fs_installed.chart | regex_replace('^.*?-v?([0-9]+[.][0-9]+[.][0-9]+).*$', '\\1'))
+        is version(observability_fs_chart.version, '<=')
+    fail_msg: >-
+      現有的 {{ observability_fs_release }} 是 {{ observability_fs_installed.chart }}，比目標
+      {{ observability_fs_chart.name }}-{{ observability_fs_chart.version }} 新，不降版。要先調整 versions.yml。
+    quiet: true
+  when: observability_fs_installed | length > 0

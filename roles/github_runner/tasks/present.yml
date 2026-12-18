@@ -1,0 +1,284 @@
+# 部署共用池（docs/spec/ci-runner.md）。順序：
+# 檢查設定與 private → listener 的 PAT（沒給就停下，什麼都還沒改）→ 匯入 runner 與工具映像 → AppArmor 設定檔 →
+# namespace → quota 與 NetworkPolicy → listener 與探測的 NetworkPolicy →
+# admission 規則 → listener 的 PAT Secret → listener 的設定與 Deployment → 探測。
+# 沒有註冊 token：runner 由 listener 用 JIT 設定依需求建立。重跑時設定沒變就是 changed=0
+# （PAT 的 Secret 例外：server-side apply，每次都算 changed）。
+
+- name: Check the repo list
+  ansible.builtin.include_tasks: validate.yml
+
+# 只有 404 才當成 private：200 是 public，其他狀態碼（含 403 的 rate limit）或連不上一樣停下。
+# 不帶任何憑證：private repo 對匿名請求就是 404。唯讀，--check 也照跑
+- name: Look up each repo on the GitHub API without credentials
+  ansible.builtin.uri:
+    url: https://api.github.com/repos/{{ item.url | regex_replace('^https://github[.]com/', '') }}
+    method: GET
+    headers:
+      Accept: application/vnd.github+json
+    status_code: [200, 404]
+    timeout: 15
+  loop: "{{ github_runner_repos }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: github_runner_visibility
+  failed_when: false
+  check_mode: false
+
+- name: Stop when a repo is public or its visibility is unknown
+  ansible.builtin.assert:
+    that:
+      - github_runner_visibility.results | rejectattr('status', 'defined') | list | length == 0
+      - github_runner_visibility.results | rejectattr('status', 'equalto', 404) | list | length == 0
+    fail_msg: >-
+      只有 private repo 能有 runner（public repo 的 fork PR 能在 runner Pod 裡執行程式碼）。
+      不帶憑證查 GitHub API 的結果不是 404：
+      {% for result in github_runner_visibility.results if result.status | default(-1) != 404 -%}
+      {{ result.item.name }} 回 {{ result.status | default('連不上') }}{{ '（public）' if result.status | default(-1) == 200 else '' }}；
+      {%- endfor %}
+      什麼都沒有部署。public 的 repo 要從清單拿掉；其他狀態碼稍後重跑。
+    quiet: true
+
+# listener 的 PAT（fine-grained，只涵蓋共用池服務的 repo：Administration 寫入與 Actions 讀取）：環境變數 CI_LISTENER_PAT
+# （github_runner_listener_pat），沒有就提示輸入（不回顯）。沒有 PAT listener 不能跑，所以都沒給就停下，
+# 這一步之前只有唯讀的檢查，叢集與主機都沒有改。--check 不問也不停。
+# PAT 只經 stdin 交給 kubectl，不上命令列；deploy_runner.yml 開了 pipelining，模組參數也不落成主機上的暫存檔。碰到 PAT 值的 task 一律 no_log。
+- name: Ask for the listener PAT
+  ansible.builtin.pause:
+    prompt: >-
+      listener 用的 fine-grained PAT（輸入不會顯示；也可以先 export CI_LISTENER_PAT）
+    echo: false
+  register: github_runner_listener_pat_input
+  no_log: true
+  when:
+    - github_runner_listener_pat | length == 0
+    - not ansible_check_mode
+
+- name: Keep the listener PAT that was typed in
+  ansible.builtin.set_fact:
+    github_runner_listener_pat: "{{ github_runner_listener_pat_input.user_input | trim }}"
+  no_log: true
+  when: github_runner_listener_pat_input.user_input | default('') | length > 0
+
+- name: Stop when there is no listener PAT
+  ansible.builtin.assert:
+    that:
+      - github_runner_listener_pat | length > 0 or ansible_check_mode
+    fail_msg: >-
+      沒有 listener 的 PAT（CI_LISTENER_PAT 沒設、提示也沒輸入）：沒有它 listener 不能跑，什麼都沒有部署，
+      叢集與主機都沒有改。照 docs/runbook/runbook-ci-runner.md 建立 fine-grained PAT
+      （只選共用池服務的 repo；Administration 寫入、Actions 讀取），export CI_LISTENER_PAT 後重跑。
+    quiet: true
+
+# bundle.yml 寫的紀錄檔：runner 映像的名稱與 tag。沒有就是還沒打包
+- name: Read the runner image that bundle.yml built
+  ansible.builtin.set_fact:
+    github_runner_image: "{{ lookup('ansible.builtin.file', bundle_dir ~ '/' ~ github_runner_image_record) | trim }}"
+
+- name: Check the runner image name
+  ansible.builtin.assert:
+    that:
+      - github_runner_image is match('^' ~ github_runner_image_name ~ ':[0-9]+[.][0-9]+[.][0-9]+-[0-9a-f]{12}$')
+    fail_msg: >-
+      {{ bundle_dir }}/{{ github_runner_image_record }} 的內容是「{{ github_runner_image }}」，
+      不是 {{ github_runner_image_name }}:<版本>-<12 碼雜湊>。重跑 make deploy-bundle。
+    quiet: true
+
+# runner 映像是 bundle 建的，沒有 digest 可以核對；沒有第三方映像
+- name: Import the runner image from the bundle
+  ansible.builtin.include_role:
+    name: airgap_images
+  vars:
+    airgap_images_list: []
+    airgap_images_built_records: ["{{ github_runner_image_record }}"]
+
+# bundle.yml 寫的紀錄檔：工具映像（listener 與探測）的名稱與 tag。沒有就是還沒打包
+- name: Read the tools image that bundle.yml built
+  ansible.builtin.set_fact:
+    github_runner_tools_image: "{{ lookup('ansible.builtin.file', bundle_dir ~ '/' ~ github_runner_tools_image_record) | trim }}"
+
+- name: Check the tools image name
+  ansible.builtin.assert:
+    that:
+      - github_runner_tools_image is match('^' ~ github_runner_tools_image_name ~ ':[0-9a-f]{12}$')
+    fail_msg: >-
+      {{ bundle_dir }}/{{ github_runner_tools_image_record }} 的內容是「{{ github_runner_tools_image }}」，
+      不是 {{ github_runner_tools_image_name }}:<12 碼雜湊>。重跑 make deploy-bundle。
+    quiet: true
+
+- name: Import the tools image from the bundle
+  ansible.builtin.include_role:
+    name: airgap_images
+  vars:
+    airgap_images_list: []
+    airgap_images_built_records: ["{{ github_runner_tools_image_record }}"]
+
+# 先 render 成變數再傳給 include_role（vars 延遲求值，lookup 會跑到 kube 以外的 role 找模板）
+- name: Render the namespace, quota, service account and network policy
+  ansible.builtin.set_fact:
+    github_runner_namespace_manifest: "{{ lookup('ansible.builtin.template', 'ci-runner-namespace.yaml.j2') }}"
+
+# runner Pod 用自己的 AppArmor 設定檔（Localhost），Pod 建立前一定要已經載入，否則 Pod 起不來。
+- name: Install the AppArmor profile of the runner pods
+  ansible.builtin.copy:
+    src: ci-runner.apparmor
+    dest: /etc/apparmor.d/ci-runner
+    owner: root
+    group: root
+    mode: "0644"
+  register: github_runner_apparmor_file
+
+- name: List the AppArmor profiles loaded in the kernel
+  ansible.builtin.command:
+    argv: [cat, /sys/kernel/security/apparmor/profiles]
+  register: github_runner_apparmor_loaded
+  changed_when: false
+  check_mode: false
+
+# 檔案改了、或核心裡還沒有（例如第一次安裝）就載入；Pod 建立前一定要載入好，所以不放 handler
+- name: Load the AppArmor profile of the runner pods
+  ansible.builtin.command:
+    argv: [apparmor_parser, --replace, --write-cache, /etc/apparmor.d/ci-runner]
+  when: >-
+    github_runner_apparmor_file is changed
+    or not (github_runner_apparmor_loaded.stdout is search('^ci-runner \\(', multiline=True))
+  changed_when: true
+
+# kubectl diff 比對 namespace 裡的物件時，namespace 要已經存在，否則整份失敗（NotFound）。
+# 所以第一次部署時先單獨套用 Namespace（manifest 的第一份文件），再套用整份。
+- name: Apply the namespace on its own first
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: ci-runners-namespace
+    kube_manifest: "{{ (github_runner_namespace_manifest | split('\n---\n'))[0] }}"
+
+- name: Apply the namespace, quota, service account and network policy
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: ci-runners
+    kube_manifest: "{{ github_runner_namespace_manifest }}"
+
+# 節點的 IPv4 InternalIP：NetworkPolicy 放行 <節點 IP>/32 的 6443（kube API）與 10250（kubelet），
+# listener 的設定也用它（kubeletUrl）
+- name: Read the node address of the API server
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - get
+      - nodes
+      - --output
+      - jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}
+  register: github_runner_node_ip_read
+  changed_when: false
+  check_mode: false
+  failed_when: github_runner_node_ip_read.rc != 0 and not ansible_check_mode
+
+- name: Keep the IPv4 address of the node
+  ansible.builtin.set_fact:
+    github_runner_node_ip: >-
+      {{ github_runner_node_ip_read.stdout.split()
+         | select('match', '^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$') | list | first | default('') }}
+
+- name: Stop when the node has no IPv4 address
+  ansible.builtin.assert:
+    that:
+      - github_runner_node_ip | length > 0 or ansible_check_mode
+    fail_msg: "node 沒有 IPv4 的 InternalIP（拿到「{{ github_runner_node_ip_read.stdout }}」），NetworkPolicy 與 kubeletUrl 需要它。"
+    quiet: true
+
+- name: Render the listener and probe network policies
+  ansible.builtin.set_fact:
+    github_runner_netpol_manifest: "{{ lookup('ansible.builtin.template', 'ci-runner-netpol.yaml.j2') }}"
+
+- name: Apply the listener and probe network policies
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: ci-runner-netpol
+    kube_manifest: "{{ github_runner_netpol_manifest }}"
+
+# 鎖住 listener 建的 Pod 的範本；要在 listener 啟動之前就生效
+- name: Render the runner Pod admission policy
+  ansible.builtin.set_fact:
+    github_runner_admission_manifest: "{{ lookup('ansible.builtin.template', 'ci-runner-admission.yaml.j2') }}"
+
+- name: Apply the runner Pod admission policy
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: ci-runner-admission
+    kube_manifest: "{{ github_runner_admission_manifest }}"
+
+# Secret 要比 Deployment 早建：Pod 掛載的 Secret 不存在時，Pod 起不來。
+# server-side apply：client-side apply 會把整份 Secret 留在 last-applied annotation
+- name: Apply the listener PAT Secret
+  ansible.builtin.command:
+    argv: [k3s, kubectl, apply, --server-side, --filename, "-"]
+    stdin: >-
+      {{ {'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
+          'metadata': {'name': 'ci-listener-pat', 'namespace': github_runner_namespace,
+                       'labels': {'gh-self-runner/managed-by': infra_managed_by}},
+          'stringData': {'token': github_runner_listener_pat}} | to_json }}
+  changed_when: true
+  no_log: true
+  when: not ansible_check_mode
+
+# PAT 的 sha256 放進 Pod 範本的 annotation：換了 PAT，Deployment 就重建 Pod（掛載的 Secret 檔案會更新，
+# 但 listener 只在啟動時讀一次）。PAT 是高熵的 fine-grained token，雜湊值推不回原文。
+# --check 沒給 PAT 時沿用叢集上 listener 現有的值，diff 才不會每次都說 listener 要重建
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+- name: Read the PAT hash the running listener was deployed with
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - get
+      - deployment
+      - ci-listener
+      - --namespace
+      - "{{ github_runner_namespace }}"
+      - --ignore-not-found
+      - --output
+      - jsonpath={.spec.template.metadata.annotations.gh-self-runner/pat-sha256}
+  register: github_runner_listener_running_pat_hash
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when:
+    - ansible_check_mode
+    - github_runner_listener_pat | length == 0
+    - kube_cluster_reachable | bool
+
+- name: Hash the listener PAT
+  ansible.builtin.set_fact:
+    github_runner_listener_pat_sha256: >-
+      {{ github_runner_listener_pat | hash('sha256') if github_runner_listener_pat | length > 0
+         else github_runner_listener_running_pat_hash.stdout | default('') | trim }}
+  no_log: true
+
+- name: Render the listener config and Deployment
+  ansible.builtin.set_fact:
+    github_runner_listener_manifest: "{{ lookup('ansible.builtin.template', 'ci-listener.yaml.j2') }}"
+
+- name: Apply the listener config and Deployment
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: apply.yml
+  vars:
+    kube_manifest_name: ci-listener
+    kube_manifest: "{{ github_runner_listener_manifest }}"
+
+# 探測 CronJob：沒給探測的 PAT 時 probe.yml 印一行說明就跳過，不影響共用池的部署
+- name: Deploy the probe
+  ansible.builtin.include_tasks: probe.yml

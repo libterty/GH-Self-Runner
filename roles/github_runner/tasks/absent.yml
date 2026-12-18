@@ -1,0 +1,58 @@
+# 全部移除（github_runner_state: absent，docs/spec/ci-runner.md〈回退到 GitHub-hosted〉）：刪掉整個 ci-runners namespace
+# （listener、探測、runner Pod、Secret、ConfigMap 都在裡面），再刪 cluster 層級的物件。
+# GitHub 上的 scale set 與（舊版留下的）runner 不在這裡處理：移除不要 PAT，沒有權限呼叫 GitHub 的 API，
+# 交給 repo admin 照 runbook〈全部移除〉在網頁上手動刪（這裡只印提示）。
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+# --wait：namespace 裡的 PVC 與 Pod 都清掉才回來
+- name: Delete the ci-runners namespace
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - delete
+      - namespace
+      - --ignore-not-found
+      - --wait
+      - --timeout
+      - 300s
+      - "{{ github_runner_namespace }}"
+  register: github_runner_namespace_deleted
+  changed_when: github_runner_namespace_deleted.stdout | length > 0
+  when: kube_cluster_reachable | bool
+
+# PriorityClass 是 cluster 層級，不會跟著 namespace 一起刪
+- name: Delete the runner PriorityClass
+  ansible.builtin.command:
+    argv: [k3s, kubectl, delete, priorityclass, --ignore-not-found, "{{ github_runner_priority_class }}"]
+  register: github_runner_priority_deleted
+  changed_when: github_runner_priority_deleted.stdout | length > 0
+  when: kube_cluster_reachable | bool
+
+# 同樣不在 namespace 裡：兩組 admission 規則與它們的 binding、listener 讀 kubelet PSI 的 ClusterRole 與 binding
+- name: Delete the cluster-scoped objects of the pool
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - delete
+      - --ignore-not-found
+      - validatingadmissionpolicybinding,validatingadmissionpolicy,clusterrolebinding,clusterrole
+      - ci-runner-pod-template
+      - ci-listener-secrets
+      - ci-listener-node-stats
+  register: github_runner_cluster_objects_deleted
+  changed_when: github_runner_cluster_objects_deleted.stdout | length > 0
+  when: kube_cluster_reachable | bool
+
+- name: Say which scale sets must be deleted on GitHub by hand
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] 叢集裡的共用池已經刪掉，GitHub 上的 scale set 還在：每個 repo 有 <repo>-push 與 <repo>-pr 兩個
+      （{{ github_runner_repos | map(attribute='name') | join('、') }}）。沒有 listener 時它們不會收 job，
+      但要刪掉才乾淨：照 docs/runbook/runbook-ci-runner.md〈全部移除〉第 4 步，請 repo admin 在 GitHub 的 Settings → Actions → Runners 刪除。
+      各 repo 的 workflow 也要先把 vars.CI_SELF_HOSTED 設成 false，job 才會回到 GitHub-hosted。
+  when: not ansible_check_mode

@@ -54,6 +54,8 @@ def is_ignored(path: str) -> bool:
         "inventories/local/ca.pem",
         "inventories/local/hosts.yml",
         "inventories/local/host_vars/gh-self-runner-local.yml",
+        "inventories/local/ci-runner.vault",
+        "inventories/local/.ci-runner.vault.abc123",
         "__pycache__/x.pyc",
         ".venv/bin/python",
         ".env",
@@ -74,10 +76,9 @@ def test_gitignore_blocks_secrets_and_generated_files(path):
         ".env.example",
         "inventories/local/hosts.example.yml",
         "inventories/local/host_vars/gh-self-runner-local.example.yml",
-        "inventories/local/ci-runner.vault",
     ],
 )
-def test_gitignore_keeps_examples_and_the_encrypted_pat_file(path):
+def test_gitignore_keeps_the_examples(path):
     assert not is_ignored(path), f"{path} 被 .gitignore 擋住了，不會進版控"
 
 

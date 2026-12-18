@@ -1,0 +1,6 @@
+# 要匯入的第三方映像（ref 加 digest）：airgap_images_list 必填，由呼叫的 playbook 給
+# （例如 deploy_observability.yml 傳 lgtm_images）。沒給 main.yml 一開始就停；只匯入下面 bundle.yml 建的映像時給空清單。
+#
+# bundle.yml 在本機 build 的映像（沒有 digest，不走 check_digest）：bundle/ 底下紀錄檔的檔名清單，
+# 每個檔案的內容是「名稱:tag」（例如 ci-runner-image）。deploy_runner.yml 用；預設不讀任何紀錄檔
+airgap_images_built_records: []

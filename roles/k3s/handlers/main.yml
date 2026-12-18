@@ -1,0 +1,7 @@
+# deploy_k3s.yml 在裝完 k3s 之後才 flush_handlers，那時 service 一定已經存在；
+# 只有乾淨主機上跑 --check 時 install.sh 沒真的執行，service 不存在，這時跳過
+- name: Restart k3s
+  ansible.builtin.systemd_service:
+    name: k3s
+    state: restarted
+  when: not ansible_check_mode or k3s_service_unit.stat.exists

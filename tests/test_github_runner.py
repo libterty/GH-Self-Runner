@@ -1,0 +1,591 @@
+"""roles/github_runner 與 deploy_runner.yml：k3s 裡 ci-runners 的共用池（listener 與 runner Pod）。
+
+規格見 docs/spec/ci-runner.md。這裡只做靜態檢查：render 每份 manifest 並解析、解析 task 的 YAML、
+用 jinja 求值 when 與 assert。listener 的接線（順序、PAT、ConfigMap）在
+test_ci_pool_wiring.py。
+刻意不測、只能在主機上驗的（spec〈驗證到哪裡〉）：kube-router 實際擋不擋得住私有網段與主機 IP、
+pause 的提示、GitHub API 的回應。
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from helpers import (
+    ROLES,
+    ROOT,
+    group_vars,
+    include_role_args,
+    jinja_env,
+    module_of,
+    playbook_plays,
+    render_docs,
+    render_string,
+    tasks_in,
+    when_holds,
+)
+
+ROLE = ROLES / "github_runner"
+TASKS = ROLE / "tasks"
+DEPLOY_RUNNER = ROOT / "deploy_runner.yml"
+Task = dict[str, Any]
+
+SPEC_DENIED = [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "127.0.0.0/8",
+    "100.64.0.0/10",
+]
+IMAGE = "gh-self-runner-runner:2.338.2-0123456789ab"
+
+
+def _vars(**overrides: Any) -> dict[str, Any]:
+    """render 模板用的變數：group_vars 的 runner 設定、版本與共用值。"""
+    values: dict[str, Any] = {
+        **group_vars("main.yml"),
+        **group_vars("versions.yml"),
+        **group_vars("github_runner.yml"),
+        "playbook_dir": "/repo",
+        "github_runner_image": IMAGE,
+    }
+    values.update(overrides)
+    return values
+
+
+def _named(path: Path, name: str) -> Task:
+    matches = [t for t in tasks_in(path) if t["name"] == name]
+    assert len(matches) == 1, f"{path.name}: {name!r} 找到 {len(matches)} 個"
+    return matches[0]
+
+
+def _all_role_tasks() -> list[tuple[Path, Task]]:
+    return [(p, t) for p in sorted(TASKS.glob("*.yml")) for t in tasks_in(p)]
+
+
+def _holds(expressions: list[str], **variables: Any) -> bool:
+    env = jinja_env()
+    return all(bool(env.compile_expression(e)(**variables)) for e in expressions)
+
+
+def _docs(template: str, **overrides: Any) -> dict[str, dict[str, Any]]:
+    """render 一份模板，回傳 kind -> 物件（同一個 kind 只有一個時用）。"""
+    docs = render_docs("github_runner", template, **_vars(**overrides))
+    kinds = [d["kind"] for d in docs]
+    assert len(kinds) == len(set(kinds)), kinds
+    return {d["kind"]: d for d in docs}
+
+
+# ---------------------------------------------------------------------------
+# 設定
+# ---------------------------------------------------------------------------
+
+
+def test_the_repos_share_one_pool_and_have_no_replica_count() -> None:
+    values = group_vars("github_runner.yml")
+    assert values["github_runner_repos"] == [
+        {
+            "name": "floci-bedrock-cli-demo-ci",
+            "url": "https://github.com/libterty/floci-bedrock-cli-demo-ci",
+        }
+    ]
+    assert values["github_runner_max_runners"] == 20
+    assert values["github_runner_namespace"] == "ci-runners"
+    assert values["github_runner_state"] == "present"
+    assert values["github_runner_environments"] == ["local"]
+
+
+def test_the_starting_resources_and_quota_match_the_spec() -> None:
+    values = group_vars("github_runner.yml")
+    assert values["github_runner_quota_cpu_millicores"] == 40500
+    assert values["github_runner_quota_memory_mib"] == 41472
+    assert values["github_runner_quota_pods"] == 22
+    # 跟 ci-scheduler/internal/kube/pod.go 的暫定值一致（2Gi 與 25Gi）
+    assert values["github_runner_pod_resources"] == {
+        "requests": {"cpu_millicores": 500, "memory_mib": 1024, "ephemeral_storage_mib": 2048},
+        "limits": {"cpu_millicores": 2000, "memory_mib": 2048, "ephemeral_storage_mib": 25600},
+    }
+    assert values["github_runner_priority_class"] == "ci-runner-low"
+    assert values["github_runner_priority_value"] == -100
+
+
+def test_the_ephemeral_storage_quota_is_exactly_the_sum_of_every_pod() -> None:
+    """20 個 runner、listener、探測各自的 ephemeral-storage 加起來剛好等於 quota。"""
+    values = group_vars("github_runner.yml")
+    runners = values["github_runner_max_runners"]
+    for side, key in (("requests", "requests"), ("limits", "limits")):
+        total = (
+            runners * values["github_runner_pod_resources"][side]["ephemeral_storage_mib"]
+            + values["github_runner_listener_resources"][side]["ephemeral_storage_mib"]
+            + values["github_runner_probe_resources"][side]["ephemeral_storage_mib"]
+        )
+        assert total == values[f"github_runner_quota_ephemeral_storage_{key}_mib"], side
+    assert values["github_runner_quota_ephemeral_storage_requests_mib"] == 41040
+    assert values["github_runner_quota_ephemeral_storage_limits_mib"] == 512192
+
+
+def test_the_pool_fits_in_the_quota() -> None:
+    """20 個 runner、listener、探測放得進 quota：cpu、記憶體、Pod 數。"""
+    values = group_vars("github_runner.yml")
+    runners = values["github_runner_max_runners"]
+    for key, quota in (("cpu_millicores", "cpu_millicores"), ("memory_mib", "memory_mib")):
+        total = (
+            runners * values["github_runner_pod_resources"]["limits"][key]
+            + values["github_runner_listener_resources"]["limits"][key]
+            + values["github_runner_probe_resources"]["limits"][key]
+        )
+        assert total <= values[f"github_runner_quota_{quota}"], key
+    assert runners + 2 <= values["github_runner_quota_pods"]
+
+
+def _public_only_violations(addresses: list[str]) -> list[str]:
+    """不是公網位址的 nameserver：私有、本機、link-local、CGNAT 都算，或根本不是位址。"""
+    bad = []
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(str(address))
+        except ValueError:
+            bad.append(f"{address}: 不是 IP 位址")
+            continue
+        denied = any(ip in ipaddress.ip_network(net) for net in SPEC_DENIED)
+        if denied or not ip.is_global:
+            bad.append(f"{address}: 不是公網位址")
+    return bad
+
+
+def test_the_runner_nameservers_are_public_addresses() -> None:
+    nameservers = group_vars("github_runner.yml")["github_runner_nameservers"]
+    print(f"runner 的 nameserver：{nameservers}")
+    assert nameservers == ["1.1.1.1", "8.8.8.8"]
+    assert _public_only_violations(nameservers) == []
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["127.0.0.53", "172.16.11.254", "10.43.0.10", "192.168.1.1", "169.254.1.1", "100.64.0.1", "x"],
+)
+def test_the_nameserver_check_rejects_private_and_local_addresses(address: str) -> None:
+    """反例：主機的 stub、公司 DNS、叢集 DNS、link-local、CGNAT 都會被擋下。"""
+    assert _public_only_violations(["1.1.1.1", address])
+
+
+def test_the_denied_networks_are_the_spec_list_and_cover_the_cluster() -> None:
+    denied = group_vars("github_runner.yml")["github_runner_denied_networks"]
+    assert denied == SPEC_DENIED
+    main = group_vars("main.yml")
+    for cidr in (main["k3s_cluster_cidr"], main["k3s_service_cidr"]):
+        net = ipaddress.ip_network(cidr)
+        assert any(net.subnet_of(ipaddress.ip_network(d)) for d in denied), cidr
+    # 叢集只有 IPv4，不列 IPv6
+    assert all(ipaddress.ip_network(d).version == 4 for d in denied)
+
+
+# ---------------------------------------------------------------------------
+# namespace、ResourceQuota、ServiceAccount、NetworkPolicy
+# ---------------------------------------------------------------------------
+
+
+def test_the_namespace_enforces_pod_security_restricted() -> None:
+    namespace = _docs("ci-runner-namespace.yaml.j2")["Namespace"]
+    assert namespace["metadata"]["name"] == "ci-runners"
+    labels = namespace["metadata"]["labels"]
+    for mode in ("enforce", "warn", "audit"):
+        assert labels[f"pod-security.kubernetes.io/{mode}"] == "restricted"
+    assert labels["gh-self-runner/managed-by"] == "gh-self-runner"
+
+
+def test_the_quota_caps_the_limits_of_every_pod_in_the_namespace() -> None:
+    quota = _docs("ci-runner-namespace.yaml.j2")["ResourceQuota"]
+    assert quota["spec"]["hard"] == {
+        "limits.cpu": "40500m",
+        "limits.memory": "41472Mi",
+        "requests.ephemeral-storage": "41040Mi",
+        "limits.ephemeral-storage": "512192Mi",
+        "pods": "22",
+    }
+
+
+def test_the_priority_class_is_low_and_never_preempts() -> None:
+    priority = _docs("ci-runner-namespace.yaml.j2")["PriorityClass"]
+    assert priority["metadata"]["name"] == "ci-runner-low"
+    assert "namespace" not in priority["metadata"]
+    assert priority["metadata"]["labels"]["gh-self-runner/managed-by"] == "gh-self-runner"
+    assert priority["value"] == -100
+    assert priority["value"] < 0  # 比沒設 PriorityClass 的 Pod（0）低
+    assert priority["preemptionPolicy"] == "Never"
+    assert priority["globalDefault"] is False
+
+
+def test_the_namespace_stays_the_first_document() -> None:
+    """present.yml 先單獨套用第一份文件建 namespace，第一份一定要是 Namespace。"""
+    docs = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_vars())
+    assert docs[0]["kind"] == "Namespace"
+
+
+def test_the_runner_service_account_mounts_no_token() -> None:
+    account = _docs("ci-runner-namespace.yaml.j2")["ServiceAccount"]
+    assert account["metadata"]["name"] == "ci-runner"
+    assert account["automountServiceAccountToken"] is False
+
+
+def test_the_network_policy_allows_only_public_egress_for_runner_pods() -> None:
+    policy = _docs("ci-runner-namespace.yaml.j2")["NetworkPolicy"]
+    spec = policy["spec"]
+    # 只選 runner Pod：之後加在這個 namespace、要連 k3s API 的 Pod 不能被選中
+    assert spec["podSelector"] == {
+        "matchLabels": {
+            "app.kubernetes.io/name": "ci-runner",
+            "app.kubernetes.io/component": "runner",
+        }
+    }
+    assert spec["policyTypes"] == ["Ingress", "Egress"]
+    assert "ingress" not in spec, "沒有 ingress 規則就是全擋；寫成空清單會讓重跑永遠有差異"
+    (rule,) = spec["egress"]
+    assert set(rule) == {"to"}, "不限 port，只限位址"
+    (peer,) = rule["to"]
+    assert peer == {"ipBlock": {"cidr": "0.0.0.0/0", "except": SPEC_DENIED}}
+
+
+# ---------------------------------------------------------------------------
+# 設定檢查：repo 清單、private、資源總額
+# ---------------------------------------------------------------------------
+
+
+def _validate(name: str) -> Task:
+    return _named(TASKS / "validate.yml", name)
+
+
+def _quota_checks() -> list[str]:
+    return [
+        expression
+        for task in tasks_in(TASKS / "validate.yml")
+        if task["name"].startswith("Stop when the pool")
+        for expression in task["ansible.builtin.assert"]["that"]
+    ]
+
+
+def _fits(**overrides: Any) -> bool:
+    env = jinja_env()
+    values = _vars(**overrides)
+    return all(env.compile_expression(expr)(**values) for expr in _quota_checks())
+
+
+def _resources(cpu: int, memory: int, requests_storage: int, limits_storage: int) -> dict[str, Any]:
+    return {
+        "requests": {
+            "cpu_millicores": 1,
+            "memory_mib": 1,
+            "ephemeral_storage_mib": requests_storage,
+        },
+        "limits": {
+            "cpu_millicores": cpu,
+            "memory_mib": memory,
+            "ephemeral_storage_mib": limits_storage,
+        },
+    }
+
+
+def test_the_quota_check_passes_for_the_default_pool() -> None:
+    assert _fits()
+
+
+@pytest.mark.parametrize(("runners", "fits"), [(1, True), (20, True), (21, False)])
+def test_the_quota_check_counts_the_max_runners(runners: int, fits: bool) -> None:
+    assert _fits(github_runner_max_runners=runners) is fits
+
+
+def test_the_quota_check_counts_the_listener_and_the_probe() -> None:
+    """只算 runner 看不出來：listener 或探測的 limits 超出剩下的預算時要放不下。"""
+    assert not _fits(github_runner_listener_resources=_resources(600, 256, 64, 128))
+    assert not _fits(github_runner_listener_resources=_resources(200, 700, 64, 128))
+    assert not _fits(github_runner_probe_resources=_resources(600, 256, 16, 64))
+    assert not _fits(github_runner_probe_resources=_resources(300, 600, 16, 64))
+
+
+def test_the_quota_check_counts_ephemeral_storage_of_the_listener_and_the_probe() -> None:
+    assert not _fits(github_runner_listener_resources=_resources(200, 256, 64, 4096))
+    assert not _fits(github_runner_probe_resources=_resources(300, 256, 16, 4096))
+    assert not _fits(github_runner_listener_resources=_resources(200, 256, 4096, 128))
+    assert not _fits(github_runner_probe_resources=_resources(300, 256, 4096, 64))
+
+
+def test_the_pod_count_check_counts_the_listener_and_the_probe() -> None:
+    assert _fits(github_runner_quota_pods=22)
+    assert not _fits(github_runner_quota_pods=21)
+
+
+@pytest.mark.parametrize(
+    ("repo", "valid"),
+    [
+        ({"name": "demo-ci", "url": "https://github.com/example-org/demo-ci"}, True),
+        ({"name": "Demo", "url": "https://github.com/example-org/Demo"}, False),
+        ({"name": "x", "url": "http://github.com/example-org/x"}, False),
+        ({"name": "x", "url": "https://github.com/example-org/x/y"}, False),
+    ],
+)
+def test_the_repo_list_check(repo: dict[str, Any], valid: bool) -> None:
+    check = _validate("Check each repo in the list")
+    env = jinja_env()
+    held = all(
+        bool(env.compile_expression(e)(github_runner_repos=[repo]))
+        for e in check["ansible.builtin.assert"]["that"]
+    )
+    assert held is valid
+
+
+def test_two_repos_with_the_same_name_are_refused() -> None:
+    check = _validate("Check each repo in the list")
+    repo = {"name": "x", "url": "https://github.com/example-org/x"}
+    env = jinja_env()
+    assert not all(
+        bool(env.compile_expression(e)(github_runner_repos=[repo, repo]))
+        for e in check["ansible.builtin.assert"]["that"]
+    )
+
+
+def test_the_runner_name_must_be_the_repo_name() -> None:
+    check = _validate("Check that each runner name matches its repo")
+    (that,) = check["ansible.builtin.assert"]["that"]
+    good = {"name": "demo-ci", "url": "https://github.com/example-org/demo-ci"}
+    bad = {"name": "demo", "url": "https://github.com/example-org/demo-ci"}
+    assert _holds([that], item=good)
+    assert not _holds([that], item=bad)
+
+
+def test_the_private_check_asks_the_api_without_credentials_before_anything_changes() -> None:
+    present = TASKS / "present.yml"
+    lookup = _named(present, "Look up each repo on the GitHub API without credentials")
+    uri = lookup["ansible.builtin.uri"]
+    assert set(uri["headers"]) == {"Accept"}, "不帶任何憑證"
+    assert "url_username" not in uri and "force_basic_auth" not in uri
+    assert lookup["check_mode"] is False
+    url = render_string(uri["url"], item={"url": "https://github.com/example-org/demo-ci"})
+    assert url == "https://api.github.com/repos/example-org/demo-ci"
+    names = [t["name"] for t in tasks_in(present)]
+    stop = names.index("Stop when a repo is public or its visibility is unknown")
+    assert (
+        names.index(lookup["name"])
+        < stop
+        < names.index("Read the runner image that bundle.yml built")
+    )
+
+
+@pytest.mark.parametrize(
+    ("results", "passes"),
+    [
+        ([{"status": 404}], True),
+        ([{"status": 200}], False),  # public
+        ([{"status": 403}], False),  # rate limit
+        ([{"status": -1}], False),  # 連不上
+        ([{"msg": "timeout"}], False),
+        ([{"status": 404}, {"status": 200}], False),
+    ],
+)
+def test_only_a_404_counts_as_private(results: list[dict[str, Any]], passes: bool) -> None:
+    stop = _named(TASKS / "present.yml", "Stop when a repo is public or its visibility is unknown")
+    variables = {"github_runner_visibility": {"results": results}}
+    assert _holds(stop["ansible.builtin.assert"]["that"], **variables) is passes
+
+
+# ---------------------------------------------------------------------------
+# absent、main
+# ---------------------------------------------------------------------------
+
+
+def test_absent_also_deletes_the_cluster_scoped_priority_class() -> None:
+    """PriorityClass 不在 namespace 裡，刪 namespace 不會帶走它。"""
+    names = [t["name"] for t in tasks_in(TASKS / "absent.yml")]
+    assert names.index("Delete the ci-runners namespace") < names.index(
+        "Delete the runner PriorityClass"
+    )
+    delete = _named(TASKS / "absent.yml", "Delete the runner PriorityClass")
+    argv = delete["ansible.builtin.command"]["argv"]
+    assert argv[:4] == ["k3s", "kubectl", "delete", "priorityclass"]
+    assert "--ignore-not-found" in argv
+    assert argv[-1] == "{{ github_runner_priority_class }}"
+
+
+@pytest.mark.parametrize("state", ["present", "absent"])
+def test_main_dispatches_on_the_state(state: str) -> None:
+    tasks = tasks_in(TASKS / "main.yml")
+    includes = {
+        t["ansible.builtin.include_tasks"]: t for t in tasks if "ansible.builtin.include_tasks" in t
+    }
+    assert set(includes) == {"present.yml", "absent.yml"}
+    for name, task in includes.items():
+        assert when_holds(task, github_runner_state=state) is (name == f"{state}.yml")
+
+
+# ---------------------------------------------------------------------------
+# 映像與 playbook
+# ---------------------------------------------------------------------------
+
+
+def test_the_images_come_only_from_the_bundle() -> None:
+    task = _named(TASKS / "present.yml", "Import the runner image from the bundle")
+    assert include_role_args(task) == {"name": "airgap_images"}
+    assert task["vars"] == {
+        "airgap_images_list": [],
+        "airgap_images_built_records": ["{{ github_runner_image_record }}"],
+    }
+    read = _named(TASKS / "present.yml", "Read the runner image that bundle.yml built")
+    expression = read["ansible.builtin.set_fact"]["github_runner_image"]
+    assert "bundle_dir" in expression and "github_runner_image_record" in expression
+
+
+@pytest.mark.parametrize(
+    ("image", "valid"),
+    [
+        (IMAGE, True),
+        ("gh-self-runner-runner:latest", False),
+        ("other:2.338.2-0123456789ab", False),
+        ("gh-self-runner-runner:2.338.2-0123456789ab\nx", False),
+    ],
+)
+def test_the_image_record_must_look_like_what_bundle_writes(image: str, valid: bool) -> None:
+    check = _named(TASKS / "present.yml", "Check the runner image name")
+    variables = {"github_runner_image": image, "github_runner_image_name": "gh-self-runner-runner"}
+    assert _holds(check["ansible.builtin.assert"]["that"], **variables) is valid
+
+
+def test_deploy_runner_is_a_single_play_that_only_includes_the_runner_role() -> None:
+    (play,) = playbook_plays(DEPLOY_RUNNER)
+    assert play["become"] is True
+    roles = [a["name"] for t in play["tasks"] if (a := include_role_args(t)) is not None]
+    assert roles == ["github_runner"]
+
+
+@pytest.mark.parametrize(
+    ("inventory_dir", "allowed"),
+    [
+        ("/home/alice/work/GH-Self-Runner/inventories/local", True),
+        ("/home/alice/work/GH-Self-Runner/inventories/staging", False),
+        ("/tmp/x/inventories/local-copy", False),
+    ],
+)
+def test_deploy_runner_stops_on_any_environment_not_in_the_list(
+    inventory_dir: str, allowed: bool
+) -> None:
+    (play,) = playbook_plays(DEPLOY_RUNNER)
+    (guard,) = [t for t in play["pre_tasks"] if module_of(t) == "ansible.builtin.assert"]
+    env = jinja_env()
+    env.filters["basename"] = lambda value: Path(str(value)).name
+    variables = {**_vars(), "inventory_dir": inventory_dir}
+    held = all(
+        bool(env.compile_expression(c)(**variables))
+        for c in guard["ansible.builtin.assert"]["that"]
+    )
+    assert held is allowed
+
+
+def test_a_second_environment_is_allowed_once_it_is_listed() -> None:
+    (play,) = playbook_plays(DEPLOY_RUNNER)
+    (guard,) = [t for t in play["pre_tasks"] if module_of(t) == "ansible.builtin.assert"]
+    env = jinja_env()
+    env.filters["basename"] = lambda value: Path(str(value)).name
+    variables = {
+        **_vars(),
+        "inventory_dir": "/w/inventories/prod",
+        "github_runner_environments": ["local", "prod"],
+    }
+    assert all(
+        bool(env.compile_expression(c)(**variables))
+        for c in guard["ansible.builtin.assert"]["that"]
+    )
+
+
+def test_nothing_of_the_systemd_runner_is_left() -> None:
+    files = [p for p in ROLE.rglob("*") if p.is_file()]
+    assert len(files) >= 10
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for word in ("systemd", "gh-runner", "/opt/actions-runner", "runuser", "apt"):
+            assert not re.search(rf"\b{re.escape(word)}\b", text), (path.name, word)
+    assert "github_runner_sha256" not in (ROOT / "group_vars/all/versions.yml").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_the_namespace_is_applied_on_its_own_before_the_namespaced_objects() -> None:
+    """kubectl diff 在 namespace 不存在時會失敗，所以 Namespace 要先單獨套用。"""
+    tasks = yaml.safe_load((ROLE / "tasks" / "present.yml").read_text())
+    names = [t.get("name", "") for t in tasks]
+    first = names.index("Apply the namespace on its own first")
+    rest = names.index("Apply the namespace, quota, service account and network policy")
+    assert first < rest
+    manifest = tasks[first]["vars"]["kube_manifest"]
+    rendered = _docs("ci-runner-namespace.yaml.j2")
+    assert "Namespace" in rendered
+    assert "split('\n---\n'))[0]" in manifest  # YAML 的 \n 是真的換行
+
+
+# ---------------------------------------------------------------------------
+# AppArmor：Ubuntu 26.04 上 containerd 的預設設定檔擋掉容器內的信號
+# runner Pod 用哪個設定檔由 listener 的 Pod 範本決定（pod_test.go 鎖住），
+# 這裡只管設定檔本身與載入的時機
+# ---------------------------------------------------------------------------
+
+APPARMOR = ROLE / "files" / "ci-runner.apparmor"
+
+
+def test_the_profile_allows_signals_and_keeps_the_containerd_denials() -> None:
+    text = APPARMOR.read_text()
+    assert "profile ci-runner flags=(attach_disconnected,mediate_deleted)" in text
+    assert "  signal (send,receive),\n" in text
+    for rule in ("deny mount,", "deny @{PROC}/kcore rwklx,", "deny /sys/kernel/security/** rwklx,"):
+        assert rule in text, rule
+    assert "ptrace (trace,read,tracedby,readby) peer=ci-runner," in text
+
+
+def test_the_profile_is_loaded_before_any_pod_is_applied() -> None:
+    tasks = yaml.safe_load((ROLE / "tasks" / "present.yml").read_text())
+    names = [t.get("name", "") for t in tasks]
+    install = names.index("Install the AppArmor profile of the runner pods")
+    load = names.index("Load the AppArmor profile of the runner pods")
+    assert install < load < names.index("Apply the namespace on its own first")
+    assert tasks[install]["ansible.builtin.copy"]["dest"] == "/etc/apparmor.d/ci-runner"
+    assert tasks[load]["ansible.builtin.command"]["argv"][0] == "apparmor_parser"
+
+
+def test_deploy_runner_pipelines_modules_so_the_pat_never_lands_in_a_temp_file() -> None:
+    """kubectl 的 stdin（PAT）是模組參數：沒開 pipelining 時會隨 AnsiballZ 寫進 ~/.ansible/tmp。"""
+    (play,) = playbook_plays(DEPLOY_RUNNER)
+    assert play["vars"]["ansible_pipelining"] is True
+
+
+def _repo_caps_ok(**settings: Any) -> bool:
+    check = _validate("Check the per-repo slot caps")
+    env = jinja_env()
+    values = _vars()
+    current = values["github_runner_listener_settings"]
+    values["github_runner_listener_settings"] = {**current, **settings}
+    checks = check["ansible.builtin.assert"]["that"]
+    return all(bool(env.compile_expression(e)(**values)) for e in checks)
+
+
+def test_the_repo_cap_check_passes_for_the_defaults() -> None:
+    assert _repo_caps_ok()
+    # repoMax 預設是空的；寫了一個 repo 的合法上限也要過（負面的案例只靠空的預設值測不出來）
+    assert _repo_caps_ok(repoMax={"libterty/floci-bedrock-cli-demo-ci": 2})
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"perRepoMax": 0},
+        {"perRepoMax": 21},
+        {"repoMax": {"libterty/floci-bedrock-cli-demo-ci": 0}},
+        {"repoMax": {"libterty/floci-bedrock-cli-demo-ci": 21}},
+        {"repoMax": {"libterty/nope": 3}},
+        {"repoMax": {"floci-bedrock-cli-demo-ci": 3}},
+    ],
+)
+def test_the_repo_cap_check_rejects_bad_caps(settings: dict[str, Any]) -> None:
+    """listener 啟動時也會擋（config.go），但部署前就停，不會留下一個起不來的 listener。"""
+    assert not _repo_caps_ok(**settings)

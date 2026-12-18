@@ -1,0 +1,67 @@
+{# Grafana：不開 ingress，要看時用 kubectl port-forward。admin 密碼在 Secret（由 Ansible 產生），不在 values。 #}
+{% set image = lgtm_images | selectattr('ref', 'search', '/grafana/grafana:') | first %}
+image:
+  tag: "{{ image.ref.rpartition(':')[2] }}@{{ image.digest }}"
+  pullPolicy: Never
+admin:
+  existingSecret: {{ lgtm_grafana_secret }}
+  userKey: admin-user
+  passwordKey: admin-password
+ingress:
+  enabled: false
+resources: {{ lgtm_resources.grafana | to_json }}
+persistence:
+  enabled: true
+  size: {{ lgtm_disk.grafana }}
+  storageClassName: local-path
+testFramework:
+  enabled: false
+# local-path 建的目錄任何人都能寫，不需要用 root 跑的 chown init container
+initChownData:
+  enabled: false
+grafana.ini:
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+    check_for_plugin_updates: false
+  users:
+    allow_sign_up: false
+# dashboard：repo 的 files/dashboards/<uid>.json，由 observability_fs 建成 ConfigMap grafana-dashboard-<uid>
+# （dashboard-configmaps.yaml.j2）。chart 14.7.1 把 dashboardsConfigMaps 的每個 key 掛成
+# /var/lib/grafana/dashboards/<key> 這個目錄（_pod.tpl），provider 讀上一層，全部放進同一個資料夾。
+# values 只有 ConfigMap 的名稱：改 JSON 只改 ConfigMap，Grafana 的 release 不會因此重裝。
+# allowUiUpdates: false：在 UI 或用 API 存檔會被拒，要改就改 repo 的 JSON。
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: gh-self-runner
+        type: file
+        folder: CI
+        allowUiUpdates: false
+        options:
+          path: /var/lib/grafana/dashboards
+          foldersFromFilesStructure: false
+dashboardsConfigMaps:
+{% for uid in observability_fs_dashboards %}
+  {{ uid }}: grafana-dashboard-{{ uid }}
+{% endfor %}
+# 告警規則：repo 的 files/alerts/<name>.yaml，由 alerts.yml 讀成 observability_fs_alerting（檔名對解析後的內容）。
+# chart 把 alerting 的每個 key 放進 config 的 ConfigMap，掛到 /etc/grafana/provisioning/alerting/<key>，
+# 所以規則在 values 裡，改規則會讓 Grafana 的 release 升級（dashboard 不會，它是獨立的 ConfigMap）。
+# file provisioning 建的規則在 UI 不能改，要改就改 repo 的檔案。不放 policies 與 contact point。
+# 檔案裡不能有連續兩個左大括號：chart 對 alerting 的值跑 tpl。
+alerting:
+{% for name, document in observability_fs_alerting.items() %}
+  {{ name }}: {{ document | to_json }}
+{% endfor %}
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      # 只有 Loki：共用池的 listener 與探測把事件印成 JSON log，告警與 dashboard 都查 Loki
+      - name: Loki
+        uid: loki
+        type: loki
+        isDefault: true
+        url: http://loki.{{ lgtm_namespace }}.svc.cluster.local:3100
