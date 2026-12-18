@@ -103,7 +103,7 @@ preflight 只在 `site.yml` 跑。單獨跑 `deploy_k3s.yml` 時不核對架構�
 
 **`images.yml` 的 digest 必須（MUST）是 `linux/amd64` 的單一平台 manifest，不能是多平台 index：skopeo 不帶 `--all` 時對 index 只存目前平台那一份，存出來的 digest 是平台 manifest 的，跟 index 對不上，匯入後的檢查會把映像刪掉並停下。**
 
-主機架構與映像架構是兩個變數：`local` 的 OrbStack 機器是 arm64，k3s 與 helm 用 arm64，映像維持 amd64，在 arm64 節點上靠 Rosetta 執行（arm64 的 containerd 照樣匯入 amd64 映像，`ctr images import` 不用加參數）。runner 與工具映像的 tag 不含架構：改了 `image_arch` 卻沒刪掉 `bundle/images/` 裡的舊 tarball，打包會沿用舊的那份。
+主機架構與映像架構是兩個變數：`local` 的 OrbStack 機器是 arm64，k3s 與 helm 用 arm64，映像維持 amd64，在 arm64 節點上靠 Rosetta 執行（`ctr images import` 預設只匯入主機架構的映像，所以匯入時一律帶 `--platform linux/<image_arch>`；不帶的話，buildx 以 `type=docker` 存的單一平台 tarball，例如 runner 與工具映像，會整份被濾掉，只回 `image might be filtered out`）。runner 與工具映像的 tag 不含架構：改了 `image_arch` 卻沒刪掉 `bundle/images/` 裡的舊 tarball，打包會沿用舊的那份。
 
 ### 打包的信任邊界
 
