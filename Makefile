@@ -26,7 +26,7 @@ PLAYBOOKS := $(wildcard site.yml deploy_*.yml bundle.yml)
 
 .PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
 	rulesync rulesync-check docs docs-check ansible-check deploy-inventory \
-	deploy-bundle deploy-k3s deploy-k3s-check check
+	deploy-bundle deploy-k3s deploy-k3s-check deploy-observability deploy-observability-check check
 
 help:
 	@echo "設定"
@@ -53,6 +53,8 @@ help:
 	@echo "  make deploy-bundle                   bundle.yml：在 Mac 打包 airgap 要用的東西（不需要 ENV；要 skopeo、docker buildx、helm）"
 	@echo "  make deploy-k3s ENV=local            deploy_k3s.yml：裝 k3s 與 helm"
 	@echo "  make deploy-k3s-check ENV=local      deploy_k3s.yml --check --diff"
+	@echo "  make deploy-observability ENV=local          deploy_observability.yml：裝 Loki、Grafana、Alloy"
+	@echo "  make deploy-observability-check ENV=local    deploy_observability.yml --check --diff"
 
 doctor:
 	@bash scripts/doctor.sh
@@ -156,5 +158,11 @@ deploy-k3s: deploy-inventory
 
 deploy-k3s-check: deploy-inventory
 	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_k3s.yml --check --diff $(ANSIBLE_ARGS)
+
+deploy-observability: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_observability.yml $(ANSIBLE_ARGS)
+
+deploy-observability-check: deploy-inventory
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_observability.yml --check --diff $(ANSIBLE_ARGS)
 
 check: format-check test hygiene-check shellcheck go-check rulesync-check docs-check ansible-check

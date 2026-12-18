@@ -1,0 +1,16 @@
+{# monitoring namespace：連線只收同一個 namespace 的 Pod。
+   Grafana 不開 ingress，看的時候用 kubectl port-forward（不經過 NetworkPolicy）。
+   Alloy 讀主機的 log 檔，不收其他 namespace 的連線。 #}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: same-namespace-only
+  namespace: {{ lgtm_namespace }}
+  labels:
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}

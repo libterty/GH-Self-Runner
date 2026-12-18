@@ -57,6 +57,8 @@ def test_no_include_role_passes_a_template_lookup_in_its_vars() -> None:
 def test_the_manifest_tasks_that_include_kube_render_with_set_fact_first() -> None:
     callers = _kube_apply_callers()
     print(f"include kube 的 apply.yml 的 task 檔：{len(callers)} 個")
+    # 呼叫端是 0 個的話下面的迴圈不會跑，測試等於沒測
+    assert callers
     for path in callers:
         text = path.read_text(encoding="utf-8")
         assert "ansible.builtin.set_fact" in text, rel(path)

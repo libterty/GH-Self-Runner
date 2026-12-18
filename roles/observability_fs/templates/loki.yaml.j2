@@ -1,0 +1,51 @@
+{# Loki：SingleBinary，存在 local-path PVC 的檔案系統上（不用物件儲存）。
+   映像用 tag 加 digest 寫在 tag 欄位：chart 的 digest 欄位會取代 tag，只剩 digest 就不是 tag 加 digest。 #}
+{% set image = lgtm_images | selectattr('ref', 'search', '/grafana/loki:') | first %}
+deploymentMode: SingleBinary
+loki:
+  image:
+    tag: "{{ image.ref.rpartition(':')[2] }}@{{ image.digest }}"
+    pullPolicy: Never
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  schemaConfig:
+    configs:
+      - from: "2026-12-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  storage:
+    type: filesystem
+  limits_config:
+    retention_period: {{ lgtm_retention.loki }}
+{% for key, value in lgtm_limits.loki.items() %}
+    {{ key }}: {{ value }}
+{% endfor %}
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+  analytics:
+    reporting_enabled: false
+singleBinary:
+  replicas: 1
+  resources: {{ lgtm_resources.loki | to_json }}
+  persistence:
+    size: {{ lgtm_disk.loki }}
+    storageClass: local-path
+read: {replicas: 0}
+write: {replicas: 0}
+backend: {replicas: 0}
+gateway: {enabled: false}
+chunksCache: {enabled: false}
+resultsCache: {enabled: false}
+lokiCanary: {enabled: false}
+test: {enabled: false}
+minio: {enabled: false}
+# 不用 ruler，不需要從 ConfigMap 收規則的 sidecar
+sidecar:
+  rules:
+    enabled: false

@@ -1,0 +1,575 @@
+{
+  "id": null,
+  "uid": "ci-runner",
+  "title": "CI runner",
+  "description": "CI runner 共用池：job 排隊時間、探測成功率、還沒開始就被取消的 job，以及告警。只查 Loki。",
+  "tags": [
+    "ci"
+  ],
+  "editable": false,
+  "graphTooltip": 0,
+  "schemaVersion": 42,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "refresh": "",
+  "links": [],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "怎麼看",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "資料來源是 listener 與探測程式印到 stdout 的 JSON 事件（`job_queue_time`、`probe_sample`、`job_cancelled_before_start`），經 Alloy 進 Loki。排隊時間是真實 job 的資料，用來看分布；探測成功率只量 runner 能不能接 job，不拿來算排隊時間的 p95。**事件還沒有程式印出來之前，面板顯示 No data。**"
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "job 排隊時間 p95（依 repo、事件類型、優先級）",
+      "description": "每個 repo、event_type、priority 的 job 排隊秒數 p95。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {namespace=\"ci-runners\", container=\"probe\"} | json | event=\"job_queue_time\" | unwrap queue_seconds [$__auto]) by (repo, event_type, priority)",
+          "queryType": "range",
+          "legendFormat": "{{repo}} {{event_type}} p{{priority}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "job 排隊時間 p50（依 repo、事件類型、優先級）",
+      "description": "中位數，跟 p95 對照看分布的寬度。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {namespace=\"ci-runners\", container=\"probe\"} | json | event=\"job_queue_time\" | unwrap queue_seconds [$__auto]) by (repo, event_type, priority)",
+          "queryType": "range",
+          "legendFormat": "{{repo}} {{event_type}} p{{priority}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "選定時間範圍內的排隊時間 p95 與 job 數",
+      "description": "每個 repo、event_type、priority 一列：整段時間的 p95 與 job 數。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {namespace=\"ci-runners\", container=\"probe\"} | json | event=\"job_queue_time\" | unwrap queue_seconds [$__range]) by (repo, event_type, priority)",
+          "queryType": "instant",
+          "legendFormat": "p95 秒數",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, event_type, priority) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"job_queue_time\" [$__range]))",
+          "queryType": "instant",
+          "legendFormat": "job 數",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "探測成功率",
+      "description": "每個 repo 的探測 success 或 covered 占全部樣本的比例。covered 是那一輪沒探測，因為最近 10 分鐘內已經有真實 job 在共用池上跑過。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" | result=~\"success|covered\" [$__auto])) / sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{repo}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "探測的 queue_seconds",
+      "description": "探測 success 時 job 從建立到開始的秒數（每個時間區間的最大值）。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max by (repo) (max_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" | result=\"success\" | unwrap queue_seconds [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{repo}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "探測失敗數（依結果）",
+      "description": "非 success 的探測樣本：timeout、dispatch_failed、poll_failed、id_mismatch。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, result) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"probe_sample\" | result!~\"success|covered\" [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{repo}} {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "cancelled_before_start 數量",
+      "description": "job 還沒開始就被取消（依 repo、事件類型）。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, event_type) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"job_cancelled_before_start\" [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{repo}} {{event_type}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "選定範圍內 cancelled_before_start 合計",
+      "description": "每個 repo 在選定時間範圍內，還沒開始就被取消的 job 數。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"probe\"} | json | event=\"job_cancelled_before_start\" [$__range]))",
+          "queryType": "instant",
+          "legendFormat": "{{repo}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "每個 repo 的名額（佔用與上限）",
+      "description": "listener 的 repo_slots 事件：held 是這個 repo 兩個 scale set 佔用加已分出的名額，cap 是它的上限（perRepoMax 或 repoMax），limit 是當下整池的名額上限（PSI 調整後）。實際能用的是 cap 與 limit 取小的。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max by (repo) (max_over_time({namespace=\"ci-runners\", container=\"listener\"} | json | event=\"repo_slots\" | unwrap held [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{repo}} 佔用"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max by (repo) (max_over_time({namespace=\"ci-runners\", container=\"listener\"} | json | event=\"repo_slots\" | unwrap cap [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{repo}} 上限"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "因 repo 上限沒分到名額的次數",
+      "description": "listener 的 slot_repo_capped 事件：池裡還有空名額，但這個 repo 已經用滿自己的上限、仍有 job 在排隊。同一段用滿只記一次。",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo) (count_over_time({namespace=\"ci-runners\", container=\"listener\"} | json | event=\"slot_repo_capped\" [$__auto]))",
+          "queryType": "range",
+          "legendFormat": "{{repo}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "alertlist",
+      "title": "告警",
+      "description": "CI 資料夾裡的告警規則與目前狀態（runner 不能接 job、探測沒出現、job 可能卡住、排隊時間超出 SLO）。沒有 contact point，要看這裡才知道。",
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 24,
+        "h": 8
+      },
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "maxItems": 20,
+        "sortOrder": 1,
+        "showInstances": false,
+        "alertName": "",
+        "dashboardAlerts": false,
+        "alertInstanceLabelFilter": "",
+        "folder": {
+          "title": "CI"
+        },
+        "stateFilter": {
+          "firing": true,
+          "pending": true,
+          "noData": true,
+          "normal": true,
+          "error": true
+        }
+      }
+    }
+  ]
+}

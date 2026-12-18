@@ -2,3 +2,6 @@
 #
 # 這台主機目前沒有必填的值；要覆寫 group_vars/all/ 的預設值時寫在這裡，例如 k3s 的 Memory QoS：
 # k3s_memory_throttling_factor: 0.9
+#
+# 觀測元件安裝前的磁碟檢查：local-path 目錄所在檔案系統至少要剩這麼多 GB（預設見 group_vars/all/lgtm.yml）
+# lgtm_min_free_gb: 25

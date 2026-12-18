@@ -1,2 +1,53 @@
-# 觀測元件：Loki、Grafana、Alloy。chart 版本與 sha256 在 versions.yml，映像在 images.yml 的 lgtm_images。
+# 觀測元件：Loki、Grafana、Alloy（roles/observability_fs）。chart 版本與 sha256 在 versions.yml，
+# 映像在 images.yml 的 lgtm_images。不裝 Mimir、Tempo：共用池的告警與 dashboard 只查 Loki。
+
+# monitoring namespace 由 observability_fs 建
+lgtm_namespace: monitoring
+# 安裝順序：Loki 先起來，Grafana 的 datasource 與 Alloy 的送出端才有對象
 lgtm_releases: [loki, grafana, alloy]
+
+# 保留天數
+lgtm_retention:
+  loki: 720h
+
+# 磁碟：local-path 的 PVC 不會真的限制用量，這些數字是分配與告警的依據
+lgtm_disk:
+  loki: 10Gi
+  grafana: 2Gi
+
+# 記憶體與 CPU：Guaranteed（requests 等於 limits，cpu 與 memory 都是）。規則（依據是 2026-12-14 的唯讀量測，
+# 報告未進版控）：memory = max(尖峰 x 3, 128Mi) 往上取整到 64Mi、不超過原本的 limit；
+# cpu = max(尖峰 x 4, 100m) 取整到 50m。規則是暫定值。alloy_config_reloader 是 Alloy chart 注入的 sidecar，
+# 尖峰 12Mi，用下限。例外：Go 程式的 GC、Loki 重啟時重播 WAL 是突發用量，平均尖峰 x 4 的 100m
+# 會被 CFS 節流到 probe 失敗，所以 cpu 給 300m～500m；Grafana 原本就貼著 512Mi，給 768Mi。
+# 這組值是 Alloy 還收 metric 與 trace 時量的，只收 log 之後的用量要在部署環境重量
+lgtm_resources:
+  loki: {requests: {cpu: 500m, memory: 640Mi}, limits: {cpu: 500m, memory: 640Mi}}
+  grafana: {requests: {cpu: 500m, memory: 768Mi}, limits: {cpu: 500m, memory: 768Mi}}
+  alloy: {requests: {cpu: 300m, memory: 640Mi}, limits: {cpu: 300m, memory: 640Mi}}
+  alloy_config_reloader: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
+
+lgtm_grafana_secret: grafana-admin
+
+# Alloy 的 --storage.path（loki.source.file 的 positions）放主機上，Pod 重建後從上次讀到的位置接著讀，
+# 不重送舊 log。目錄由 Ansible 建，歸 root（Alloy 以 root 跑）。路徑可以在 inventory 的主機層改
+lgtm_alloy_storage_dir: /var/lib/gh-self-runner-lgtm/alloy
+
+# 寫入上限。Loki 只有「保留多久」的限制，沒有大小上限：資料跟 containerd 的映像放在同一顆磁碟，
+# 磁碟滿了會 DiskPressure 驅逐 Pod，映像也可能被 GC（我們的映像是 imagePullPolicy: Never，
+# 被清掉就起不來）。所以多一道寫入速率與數量的上限，擋住失控的來源。
+# 下面的數字全是推測值，沒有量測：來源只有共用池與叢集裡其他 Pod 的 log，預期遠低於這些上限；
+# 要在部署環境量過實際的寫入量再調。比 Loki 的預設保守。
+lgtm_limits:
+  loki:
+    ingestion_rate_mb: 4
+    ingestion_burst_size_mb: 6
+    per_stream_rate_limit: 3MB
+    per_stream_rate_limit_burst: 15MB
+
+# 安裝前檢查：local-path 目錄（Loki、Grafana 的 PVC）所在檔案系統的剩餘空間要至少這麼多 GB，不夠就停。
+# 推測值，算法：PVC 合計 12Gi（上面 lgtm_disk 的總和），乘 1.75 留給 containerd 的映像與
+# kubelet 的驅逐門檻（剩餘空間低於 10% 就驅逐），約 21，取整到 25。實際空間由 inventory 的主機層覆蓋
+lgtm_min_free_gb: 25
+# k3s 的 local-path-provisioner 放 PVC 的目錄（預設值）
+lgtm_local_path_dir: /var/lib/rancher/k3s/storage

@@ -1,5 +1,14 @@
 # self-hosted CI runner 的共用池。runner 版本在 versions.yml。
 
+# 共用池服務的 repo。每筆：
+#   name：跟 GitHub 上的 repo 名稱相同（小寫英數與連字號），listener 的 scale set 名稱是 <name>-push 與 <name>-pr
+#   url：repo 的網址 https://github.com/<owner>/<repo>（repo 層級，不是組織層級）
+# repo 一定要是 private：部署前不帶憑證查 GitHub API，回 404 才部署。
+# 加減 repo 時，roles/observability_fs/files/alerts/ci-runner.yaml 的 ci-runner-probe-failing 要一起改（測試會擋）。
+github_runner_repos:
+  - name: floci-bedrock-cli-demo-ci
+    url: https://github.com/libterty/floci-bedrock-cli-demo-ci
+
 # runner 映像（images/ci-runner/，bundle.yml 建置）。tag 是 runner 版本加上 Dockerfile 與進入點腳本內容的
 # sha256 前 12 碼：改了任何一個檔案就是新的 tag。bundle.yml 把名稱與 tag 寫進 bundle/ci-runner-image，
 # deploy_runner.yml 從那裡讀，不自己算。

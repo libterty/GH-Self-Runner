@@ -258,6 +258,9 @@ def test_the_chart_tarballs_land_in_sha256sums(tmp_path: Path) -> None:
     for name in chart_files:
         assert f"charts/{name}" in paths
     assert "images/docker.io_grafana_loki_3.6.11.tar" in paths
+    # airgap_images 與 observability_fs 靠「charts/<檔名>」這個路徑格式找那一行
+    chart_task = tasks_in(ROLES / "observability_fs" / "tasks" / "chart.yml")[1]
+    assert "'  charts/'" in str(chart_task["ansible.builtin.assert"]["that"])
 
 
 def test_the_bundle_tools_are_checked_before_downloading_anything() -> None:

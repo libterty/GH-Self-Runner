@@ -10,6 +10,7 @@ from typing import Any
 from helpers import (
     ROLES,
     argv_text,
+    include_role_args,
     jinja_env,
     module_of,
     tasks_in,
@@ -69,6 +70,24 @@ def test_apply_runs_and_reports_changed_only_when_kubectl_diff_finds_a_differenc
     assert when_holds(apply_task, kube_cluster_reachable=True, kube_diff={"rc": 1})
     assert not when_holds(apply_task, kube_cluster_reachable=True, kube_diff={"rc": 0})
     assert apply_task["changed_when"] is True
+
+
+def test_every_caller_passes_both_variables_and_renders_before_including() -> None:
+    callers = []
+    for path in sorted(ROLES.glob("*/tasks/*.yml")):
+        for task in tasks_in(path):
+            args = include_role_args(task)
+            # detect.yml 不收參數，只回 kube_cluster_reachable
+            if args and args["name"] == "kube" and args["tasks_from"] != "detect.yml":
+                callers.append((path, task, args))
+    print(f"呼叫 kube 套用 manifest 的 task：{len(callers)} 個")
+    assert len(callers) >= 3, "至少觀測元件的 namespace、NetworkPolicy、dashboard 三個"
+    for path, task, args in callers:
+        assert args["tasks_from"] == "apply.yml", path
+        assert set(task["vars"]) == {"kube_manifest_name", "kube_manifest"}, path
+        # manifest 一定是 render 好的變數，不是 lookup（lookup 延遲求值，見 test_include_role.py）
+        assert task["vars"]["kube_manifest"].startswith("{{ ")
+        assert "lookup(" not in task["vars"]["kube_manifest"], path
 
 
 def test_apply_is_skipped_by_ansible_in_check_mode_not_by_us() -> None:

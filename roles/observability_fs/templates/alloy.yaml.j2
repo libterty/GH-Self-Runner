@@ -1,0 +1,119 @@
+{# Alloy：DaemonSet 讀主機的 /var/log/pods 送 Loki，只做這一件事：共用池的 listener 與探測把事件印成 JSON log，
+   告警與 dashboard 都查 Loki。不開 OTLP、不 scrape metric（沒有 Mimir、Tempo）。
+
+   Alloy 本身的映像只用 digest（image.digest）：chart 拿 image.tag 當 app.kubernetes.io/version 這個 label，
+   tag 欄位寫成 tag@digest 時 label 不合法，API server 會拒絕整個 install。Pod 寫成 repo@sha256，
+   airgap_images 匯入後會補上這筆名稱。config reloader 不進 label，維持 tag 加 digest。
+   imagePullPolicy: Never（airgap）。 #}
+{% set alloy = lgtm_images | selectattr('ref', 'search', '/grafana/alloy:') | first %}
+{% set reloader = lgtm_images | selectattr('ref', 'search', '/prometheus-config-reloader:') | first %}
+image:
+  digest: "{{ alloy.digest }}"
+  pullPolicy: Never
+configReloader:
+  # chart 注入的 sidecar，也要 requests 等於 limits，Pod 才是 Guaranteed
+  resources: {{ lgtm_resources.alloy_config_reloader | to_json }}
+  image:
+    tag: "{{ reloader.ref.rpartition(':')[2] }}@{{ reloader.digest }}"
+    pullPolicy: Never
+# 只給 discovery.kubernetes（role = "pod"）讀 Pod 要的權限。chart 預設還有 secrets、configmaps、
+# nodes、events 等，這裡用不到；Alloy 以 root 跑又掛了主機目錄，不給它讀 Secret。
+# chart 把 rules 與 clusterRules 接成同一份 ClusterRole，兩個都不能是空清單（會 render 出壞掉的 YAML），
+# 所以 get 放在 clusterRules、list 與 watch 放在 rules，合起來剛好是 Pod 的 get、list、watch。
+rbac:
+  rules:
+    - apiGroups: [""]
+      resources: [pods]
+      verbs: [list, watch]
+  clusterRules:
+    - apiGroups: [""]
+      resources: [pods]
+      verbs: [get]
+# Alloy 以 root 跑（讀 /var/log/pods 底下 root 擁有的 log 檔），其餘權限全部拿掉：沒有 capability
+# （root 讀自己擁有的檔案不需要 DAC 的 capability）、不能提權、seccomp RuntimeDefault、根目錄唯讀。
+# 唯一可寫的是 --storage.path（/tmp/alloy，chart 的預設；loki.source.file 的 positions），
+# 掛主機的 lgtm_alloy_storage_dir（目錄由 tasks/main.yml 建）。放 emptyDir 的話 Pod 重建
+# 就清掉 positions，Alloy 會從頭重讀每個 Pod 的 log，舊的那些被 Loki 以 entry too far behind 拒收。
+# 不放映像的 /var/lib/alloy 底下：那層只給映像裡的 alloy 使用者，沒有 capability 的 root 進不去，
+# 啟動時 mkdir 失敗（以前的部署實際 CrashLoopBackOff 過）。/tmp 是 1777。
+# log 只掛 /var/log/pods（唯讀），不掛整個 /var/log（mounts.varlog 會掛整個）。
+controller:
+  type: daemonset
+  volumes:
+    extra:
+      - name: pod-logs
+        hostPath:
+          path: /var/log/pods
+          type: Directory
+      - name: storage
+        hostPath:
+          path: {{ lgtm_alloy_storage_dir }}
+          type: Directory
+alloy:
+  enableReporting: false
+  storagePath: /tmp/alloy
+  resources: {{ lgtm_resources.alloy | to_json }}
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    readOnlyRootFilesystem: true
+    seccompProfile:
+      type: RuntimeDefault
+  mounts:
+    extra:
+      - name: pod-logs
+        mountPath: /var/log/pods
+        readOnly: true
+      - name: storage
+        mountPath: /tmp/alloy
+  configMap:
+    content: |
+      // 單機：叢集裡所有 Pod 都在這台主機上
+      discovery.kubernetes "pods" {
+        role = "pod"
+      }
+
+      // ---- log：讀 /var/log/pods 送 Loki ----
+      discovery.relabel "pod_logs" {
+        targets = discovery.kubernetes.pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+          separator     = "/"
+          target_label  = "__path__"
+          replacement   = "/var/log/pods/*$1/*.log"
+        }
+      }
+
+      local.file_match "pod_logs" {
+        path_targets = discovery.relabel.pod_logs.output
+      }
+
+      loki.source.file "pod_logs" {
+        targets    = local.file_match.pod_logs.targets
+        forward_to = [loki.process.pod_logs.receiver]
+      }
+
+      // containerd 的 log 是 CRI 格式：拆掉時間戳與串流標記，留下程式印的那一行（JSON 事件原樣進 Loki）
+      loki.process "pod_logs" {
+        stage.cri {}
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.{{ lgtm_namespace }}.svc.cluster.local:3100/loki/api/v1/push"
+        }
+      }

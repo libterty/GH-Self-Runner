@@ -1,0 +1,219 @@
+# CI runner 的 Grafana 告警規則，由 roles/observability_fs 的 alerts.yml 讀進 Grafana chart 的 alerting values，
+# 放在 CI 資料夾。在 Grafana UI 改了存不回去，要改就改這個檔再跑 deploy_observability.yml。
+# 規格：docs/spec/observability.md〈CI 的告警與 dashboard〉。
+#
+# - 不設 contact point、不改 notification policy：狀態只在 Grafana 的告警頁與 API 看得到。
+# - noDataState 與 execErrState 一律 Alerting：No Data 設成 Normal 的話，探測停了、log 沒進 Loki，
+#   告警都會顯示正常，而且沒有任何東西報錯。暫停的那條不會評估，這兩個值暫時沒有作用。
+# - 不能出現連續兩個左大括號：chart 對 alerting 的值跑 Helm 的 tpl（tests/test_ci_runner_alerts.py 擋）。
+# - 查詢用的事件名稱與欄位見 tests/ci_events.py（stdout 事件合約）。
+# - 「正常時查詢要回 0」的規則用 `or vector(0)` 或 `* 0` 補值，不然正常狀態會是 No Data 而 Firing。
+# - ci-runner-probe-failing 的每個 repo 各用 `or label_replace(vector(0), "repo", "<owner/name>", "", "")` 補一條 0：
+#   No Data 要所有 series 都空才觸發，一個 repo 沒有樣本而其他 repo 正常時，那個 repo 的 series 會直接消失。
+#   repo 清單照 group_vars/all/github_runner.yml 的 github_runner_repos（url 去掉 https://github.com/），
+#   加 repo 時要一起加，tests/test_ci_runner_alerts.py 比對兩邊。
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: ci-runner
+    folder: CI
+    interval: 1m
+    rules:
+      - uid: ci-runner-probe-failing
+        title: runner 不能接 job
+        condition: C
+        for: 0s
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "某個 repo 最近 3 輪探測都不是 success：runner 不能接 job"
+          description: "探測每 5 分鐘一輪，15 分鐘內某個 repo 沒有任何一筆 result 是 success 或 covered（暫定：連續 3 輪；covered 是真實 job 已經在共用池上跑過、那一輪沒探測）。逾時、dispatch 失敗、輪詢失敗都算。某個 repo 完全沒有探測樣本（例如 PROBE_REPOS 少了它、它的 log 沒進 Loki）也會 Firing，其他 repo 正常也一樣。處理：看 ci-runners 的 probe 與 listener log，確認 runner Pod 有沒有被建出來。"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum by (repo) (count_over_time({namespace="ci-runners", container="probe"} | json | event="probe_sample" | result=~"success|covered" [15m])) or label_replace(vector(0), "repo", "libterty/floci-bedrock-cli-demo-ci", "", "")
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+      - uid: ci-runner-probe-cycle-missing
+        title: 探測程式沒有出現
+        condition: C
+        for: 0s
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "探測程式超過 20 分鐘沒有印出 probe_cycle"
+          description: "探測每輪結束印一次 probe_cycle。20 分鐘內一筆都沒有，代表 CronJob 沒跑、映像拉不到、或 log 沒進 Loki；查詢回空時由 No Data 進入 Firing。"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 1200, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum(count_over_time({namespace="ci-runners", container="probe"} | json | event="probe_cycle" [20m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+      - uid: ci-runner-job-stuck
+        title: job 可能卡住（未實作）
+        condition: C
+        for: 0s
+        # 還沒有程式印 job_stuck：先暫停，避免告警頁出現一條永遠是 Normal、看起來健康的規則
+        isPaused: true
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "有 job 被判定可能卡住（job_stuck）"
+          description: "以 job_stuck 事件為準，事件欄位暫定 repo、run_id、run_attempt、job_id、runner。job_stuck 事件尚未由程式實作，所以這條規則先暫停；實作時把 container 篩選加上、取消暫停。"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum by (repo) (count_over_time({namespace="ci-runners"} | json | event="job_stuck" [10m])) or vector(0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+      - uid: ci-runner-queue-slo
+        title: 排隊時間超出 SLO
+        condition: C
+        for: 0s
+        isPaused: true
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "job 的排隊時間 p95 超出 SLO（暫停中）"
+          description: "暫停中：SLO 的門檻要等正式主機累積兩週的資料才訂，訂之前只收資料不告警。目前的門檻 0 只是占位，取消暫停前必須改成真的秒數，不然每個有排隊的 job 都會 Firing。"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                quantile_over_time(0.95, {namespace="ci-runners", container="probe"} | json | event="job_queue_time" | unwrap queue_seconds [1h]) by (repo, event_type, priority)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+      - uid: ci-runner-pod-unschedulable
+        title: runner Pod 一直排不上節點
+        condition: C
+        for: 0s
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "有 runner Pod 因為節點放不下停在 Pending 超過 30 分鐘（pod_unschedulable）"
+          description: "listener 不回收放不下的 runner Pod，它會一直佔著名額。停超過 30 分鐘時 listener 每 30 分鐘印一次 pod_unschedulable。尖峰時偶爾出現是正常的（節點的 requests 放不下 20 個 runner）；同一個 Pod 一直出現，代表 Pod 範本或節點有問題，照 docs/runbook/runbook-ci-runner.md〈runner Pod 建不起來或卡住〉處理。"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum(count_over_time({namespace="ci-runners", container="listener"} | json | event="pod_unschedulable" [15m])) or vector(0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0]}

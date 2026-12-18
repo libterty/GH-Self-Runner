@@ -1,0 +1,17 @@
+{# Grafana 的 dashboard：files/dashboards/<uid>.json 一份一個 ConfigMap，資料鍵 <uid>.json。
+   grafana.yaml.j2 的 dashboardsConfigMaps 用同一份清單（observability_fs_dashboards）指到這些名稱。
+   label gh-self-runner/grafana-dashboard 是 dashboards_prune.yml 找多出來的 ConfigMap 用的，兩邊要一致。
+   內容用 to_json 寫成 YAML 的雙引號字串：引號、反斜線、中文都原樣保留，不受縮排影響。 #}
+{% for uid in observability_fs_dashboards %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-{{ uid }}
+  namespace: {{ lgtm_namespace }}
+  labels:
+    gh-self-runner/grafana-dashboard: "true"
+    gh-self-runner/managed-by: {{ infra_managed_by }}
+data:
+  {{ uid }}.json: {{ lookup('ansible.builtin.file', role_path ~ '/files/dashboards/' ~ uid ~ '.json') | to_json }}
+{% endfor %}
