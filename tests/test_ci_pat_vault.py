@@ -1,0 +1,353 @@
+"""make ci-pat-store：把 CI runner 的 PAT 加密存進 inventories/<環境>/ci-runner.vault。
+
+加密檔不進版控（.gitignore 擋住），工具不碰 git，只寫那一個檔案。
+PAT 一律在執行時拼字串（fake_classic_pat、fake_fine_grained_pat），測試檔裡不出現完整的 token，
+hygiene-check 才不會擋。部署端怎麼讀加密檔在 test_ci_pool_wiring.py 與這裡的最後一段。
+"""
+
+from __future__ import annotations
+
+import stat
+import subprocess
+
+import pytest
+from helpers import ROOT, jinja_env, playbook_plays
+from secrets_helpers import (
+    ENV_NAME,
+    VAULT_PASSWORD,
+    Sandbox,
+    VaultOps,
+    fake_classic_pat,
+    fake_fine_grained_pat,
+    tool_python,  # noqa: F401  (session fixture)
+)
+
+CLASSIC = fake_classic_pat()
+FINE = fake_fine_grained_pat()
+VAULT_HEADER = b"$ANSIBLE_VAULT;1.1;AES256\n"
+
+
+@pytest.fixture
+def sb(tmp_path, tool_python):  # noqa: F811
+    return Sandbox(tmp_path, tool_python, VaultOps(tool_python))
+
+
+def ci_mapping(sb: Sandbox, env: str = ENV_NAME, password: str = VAULT_PASSWORD) -> dict[str, str]:
+    return sb.ops.decrypt_mapping(sb.vault_path(env).read_bytes(), password)
+
+
+def assert_no_pat(text: str) -> None:
+    for pat in (CLASSIC, FINE):
+        assert pat not in text
+
+
+# ---------------------------------------------------------------- 寫入
+
+
+def test_store_both_writes_the_same_pat_to_listener_and_probe(sb):
+    result = sb.pat_store("both", passwords=[CLASSIC, VAULT_PASSWORD, VAULT_PASSWORD])
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb) == {"listener": CLASSIC, "probe": CLASSIC}
+    assert sb.vault_path().read_bytes().startswith(VAULT_HEADER)
+    # 只有擁有者讀得到；沒有留下暫存檔
+    assert stat.S_IMODE(sb.vault_path().stat().st_mode) == 0o600
+    assert sorted(sb.state()) == [
+        f"{ENV_NAME}/ci-runner.vault",
+        f"{ENV_NAME}/hosts.example.yml",
+        "other/hosts.example.yml",
+    ]
+    assert "不進版控" in result.output
+    assert_no_pat(result.output)
+    assert result.prompts == 3  # PAT、vault 密碼、確認
+
+
+def test_the_environment_defaults_to_local_and_can_be_chosen(sb):
+    result = sb.pat_store("listener", "--env", "other", passwords=[FINE, *[VAULT_PASSWORD] * 2])
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb, "other") == {"listener": FINE}
+    assert not sb.vault_path(ENV_NAME).exists()
+    result = sb.pat_store("listener", passwords=[CLASSIC, *[VAULT_PASSWORD] * 2])
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb) == {"listener": CLASSIC}
+
+
+@pytest.mark.parametrize("env", ["missing", "../local", "-x", ""])
+def test_an_unknown_or_odd_environment_stops_before_asking_anything(sb, env):
+    before = sb.state()
+    result = sb.pat_store("both", "--env", env)
+    assert result.returncode != 0
+    assert result.prompts == 0
+    assert sb.state() == before
+
+
+def test_store_for_one_role_keeps_the_other(sb):
+    sb.write_ci_vault({"listener": CLASSIC, "probe": CLASSIC})
+    result = sb.pat_store("listener", passwords=[FINE, VAULT_PASSWORD])
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb) == {"listener": FINE, "probe": CLASSIC}
+    assert result.prompts == 2  # 有舊檔：vault 密碼只問一次
+    result = sb.pat_store("probe", passwords=[FINE, VAULT_PASSWORD])
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb) == {"listener": FINE, "probe": FINE}
+
+
+def test_store_probe_only_into_a_new_file_leaves_listener_absent(sb):
+    result = sb.pat_store("probe", passwords=[FINE, VAULT_PASSWORD, VAULT_PASSWORD])
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb) == {"probe": FINE}
+
+
+def test_store_same_content_changes_nothing(sb):
+    sb.write_ci_vault({"listener": CLASSIC, "probe": CLASSIC})
+    before = sb.state()
+    result = sb.pat_store("both", passwords=[CLASSIC, VAULT_PASSWORD])
+    assert result.returncode == 0, result.output
+    assert "內容沒變" in result.output
+    assert sb.state() == before
+
+
+# ---------------------------------------------------------------- 擋下來的輸入
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "   ",
+        "not-a-token",
+        "ghp" + "_tooshort",
+        "ghp" + "_" + "a" * 37,
+        "github" + "_pat_short",
+        VAULT_PASSWORD,
+        CLASSIC + "x",
+    ],
+    ids=[
+        "empty",
+        "blank",
+        "junk",
+        "short-classic",
+        "long-classic",
+        "short-fine",
+        "vault-pw",
+        "extra",
+    ],
+)
+def test_bad_pat_input_stops_without_writing_or_echoing_it(sb, bad):
+    before = sb.state()
+    result = sb.pat_store("both", passwords=[bad, VAULT_PASSWORD, VAULT_PASSWORD])
+    assert result.returncode != 0
+    assert sb.state() == before
+    assert result.prompts == 1  # PAT 不合就停，不問 vault 密碼
+    if bad.strip():
+        assert bad not in result.output
+
+
+def test_wrong_vault_password_for_an_existing_file_stops(sb):
+    sb.write_ci_vault({"listener": CLASSIC})
+    before = sb.state()
+    result = sb.pat_store("both", passwords=[FINE, "wrong-vault-password-xx"])
+    assert result.returncode != 0
+    assert "解不開" in result.output
+    assert sb.state() == before
+    assert_no_pat(result.output)
+
+
+def test_new_file_needs_a_password_of_at_least_20_characters(sb):
+    before = sb.state()
+    short = "x" * 19
+    result = sb.pat_store("both", passwords=[CLASSIC, short, short])
+    assert result.returncode != 0
+    assert "20" in result.output
+    assert sb.state() == before
+    ok = "y" * 20
+    assert sb.pat_store("both", passwords=[CLASSIC, ok, ok]).returncode == 0
+
+
+def test_existing_file_with_a_short_password_is_still_opened(sb):
+    sb.write_ci_vault({"listener": CLASSIC}, password="short-pw")
+    result = sb.pat_store("probe", passwords=[FINE, "short-pw"])
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb, password="short-pw") == {"listener": CLASSIC, "probe": FINE}
+
+
+def test_mismatched_vault_password_confirmation_writes_nothing(sb):
+    before = sb.state()
+    result = sb.pat_store(
+        "both", passwords=[CLASSIC, VAULT_PASSWORD, "another-password-of-20-chars"]
+    )
+    assert result.returncode != 0
+    assert sb.state() == before
+
+
+def test_store_without_a_tty_stops_and_never_reads_stdin(sb):
+    before = sb.state()
+    result = sb.run_without_tty(
+        "pat-store", "--for", "both", "--inventories-dir", "inventories", stdin_text=CLASSIC + "\n"
+    )
+    assert result.returncode != 0
+    assert "終端機" in result.output
+    assert sb.state() == before
+    assert_no_pat(result.output)
+
+
+def test_store_rejects_an_unknown_target(sb):
+    before = sb.state()
+    result = sb.run("pat-store", "--for", "everyone", "--inventories-dir", "inventories")
+    assert result.returncode != 0
+    assert result.prompts == 0
+    assert sb.state() == before
+
+
+def test_ci_vault_with_unknown_keys_is_refused_by_store(sb):
+    sb.write_ci_vault({"listener": CLASSIC, "mystery": "x"})
+    before = sb.state()
+    result = sb.pat_store("probe", passwords=[FINE, VAULT_PASSWORD])
+    assert result.returncode != 0
+    assert "mystery" in result.output
+    assert sb.state() == before
+
+
+def test_a_failed_write_leaves_no_partial_file(sb):
+    """目錄寫不進去：不留下寫一半的檔案，也不留暫存檔。"""
+    directory = sb.vault_path().parent
+    directory.chmod(0o500)
+    try:
+        before = sb.state()
+        result = sb.pat_store("both", passwords=[CLASSIC, VAULT_PASSWORD, VAULT_PASSWORD])
+    finally:
+        directory.chmod(0o700)
+    assert result.returncode != 0
+    assert sb.state() == before
+    assert_no_pat(result.output)
+
+
+def test_store_never_leaves_the_pat_on_the_mac_in_plain_text(sb):
+    result = sb.pat_store("both", passwords=[CLASSIC, VAULT_PASSWORD, VAULT_PASSWORD])
+    assert result.returncode == 0
+    per_root, hits = sb.scan_for([CLASSIC, VAULT_PASSWORD], [sb.tmpdir, sb.home, sb.repo])
+    print(f"files={per_root} hits={len(hits)}")
+    assert all(count > 0 for count in per_root.values())
+    assert hits == []
+
+
+# ---------------------------------------------------------------- 空白
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [CLASSIC + "\r", "  " + CLASSIC, CLASSIC + "   ", "\t" + CLASSIC + "\t"],
+    ids=["crlf", "leading", "trailing", "tabs"],
+)
+def test_whitespace_around_a_pat_is_stripped_before_storing(sb, raw):
+    result = sb.pat_store("listener", passwords=[raw, VAULT_PASSWORD, VAULT_PASSWORD], keep_cr=True)
+    assert result.returncode == 0, result.output
+    assert ci_mapping(sb) == {"listener": CLASSIC}
+    assert "\r" not in sb.ops.decrypt(sb.vault_path().read_bytes(), VAULT_PASSWORD).decode()
+
+
+def test_whitespace_inside_a_pat_is_rejected(sb):
+    before = sb.state()
+    bad = CLASSIC[:10] + " " + CLASSIC[10:]
+    result = sb.pat_store("listener", passwords=[bad, VAULT_PASSWORD, VAULT_PASSWORD])
+    assert result.returncode != 0
+    assert sb.state() == before
+
+
+# ---------------------------------------------------------------- 加密檔不進版控
+
+
+def test_the_encrypted_file_is_ignored_by_git() -> None:
+    for env in ("local", "other"):
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", f"inventories/{env}/ci-runner.vault"],
+            cwd=ROOT,
+            check=False,
+        )
+        assert result.returncode == 0, env
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", ":(glob)inventories/*/ci-runner.vault"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert tracked == ""
+
+
+# ---------------------------------------- 部署端：deploy_runner.yml 與 Makefile
+
+
+def _read_vault_task() -> dict:
+    (play,) = playbook_plays(ROOT / "deploy_runner.yml")
+    (task,) = [t for t in play["pre_tasks"] if "ansible.builtin.include_vars" in t]
+    return task
+
+
+def test_deploy_runner_reads_the_vault_file_on_the_mac_with_no_log() -> None:
+    task = _read_vault_task()
+    args = task["ansible.builtin.include_vars"]
+    assert args == {"file": "{{ github_runner_ci_vault_file }}", "name": "github_runner_ci_vault"}
+    assert task["no_log"] is True
+    (play,) = playbook_plays(ROOT / "deploy_runner.yml")
+    assert play["vars"]["github_runner_ci_vault_file"] == "{{ inventory_dir }}/ci-runner.vault"
+
+
+@pytest.mark.parametrize(
+    ("exists", "check_mode", "reads"),
+    [(True, False, True), (False, False, False), (True, True, False), (False, True, False)],
+)
+def test_the_vault_file_is_read_only_when_it_exists_and_never_in_check_mode(
+    exists: bool, check_mode: bool, reads: bool
+) -> None:
+    task = _read_vault_task()
+    env = jinja_env()
+    env.tests["file"] = lambda path: exists and path == "/inv/local/ci-runner.vault"
+    expression = " and ".join(f"({w})" for w in task["when"])
+    held = env.compile_expression(expression)(
+        github_runner_ci_vault_file="/inv/local/ci-runner.vault", ansible_check_mode=check_mode
+    )
+    assert bool(held) is reads
+
+
+def _make_dry_run(target: str, inventories: str) -> str:
+    result = subprocess.run(
+        ["make", "-n", target, "ENV=local", f"INVENTORIES_DIR={inventories}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_make_deploy_runner_asks_for_the_vault_password_only_when_the_file_exists(tmp_path) -> None:
+    (tmp_path / "local").mkdir()
+    assert "--ask-vault-pass" not in _make_dry_run("deploy-runner", str(tmp_path))
+    (tmp_path / "local" / "ci-runner.vault").write_bytes(VAULT_HEADER)
+    assert "--ask-vault-pass" in _make_dry_run("deploy-runner", str(tmp_path))
+    # --check 不讀加密檔，也就不問 vault 密碼
+    assert "--ask-vault-pass" not in _make_dry_run("deploy-runner-check", str(tmp_path))
+
+
+def test_make_ci_pat_store_runs_the_tool_with_the_environment_and_target() -> None:
+    result = subprocess.run(
+        ["make", "-n", "ci-pat-store", "FOR=both"], cwd=ROOT, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ENV='local'" in result.stdout
+    assert 'pat-store --for "$FOR" --env "$ENV"' in result.stdout
+    assert "--with ansible-core==" in result.stdout
+    other = subprocess.run(
+        ["make", "-n", "ci-pat-store", "FOR=probe", "ENV=other"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert "ENV='other'" in other.stdout
+
+
+def test_make_ci_pat_store_needs_a_target() -> None:
+    result = subprocess.run(["make", "ci-pat-store"], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "FOR=" in result.stdout + result.stderr

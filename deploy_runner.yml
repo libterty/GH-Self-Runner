@@ -3,9 +3,11 @@
 # 入口是 make deploy-runner ENV=<環境> 與 make deploy-runner-check ENV=<環境>。
 # 只部署在 github_runner_environments 列的環境：其他環境的 inventory 一律停。
 #
-# listener 的 PAT（fine-grained）：環境變數 CI_LISTENER_PAT，沒有就提示輸入（不回顯）；沒給就停下，什麼都不改。
-# 探測的 PAT（fine-grained）：環境變數 CI_PROBE_PAT，沒有就提示輸入（不回顯）；都沒給就跳過探測的部署。
-# --check 不問、不建 Secret。映像只從 bundle/ 匯入（先跑 make deploy-bundle）。
+# PAT（fine-grained，listener 與探測各一把）：先讀 Mac 上的 inventories/<環境>/ci-runner.vault
+# （make ci-pat-store 寫的，鍵是 listener 與 probe；make deploy-runner 有這個檔就加 --ask-vault-pass）。
+# 加密檔不存在、或裡面沒有那一把時，退回環境變數 CI_LISTENER_PAT、CI_PROBE_PAT，再沒有就提示輸入（不回顯）。
+# 沒有 listener 的 PAT 就停下，什麼都不改；沒有探測的 PAT 就跳過探測的部署。
+# --check 不讀加密檔、不問、不建 Secret。映像只從 bundle/ 匯入（先跑 make deploy-bundle）。
 # 沒有註冊 token：runner 由 listener 用 JIT 設定建立。
 - name: Deploy or remove the self-hosted CI runners
   hosts: all
@@ -14,8 +16,14 @@
     # 模組與參數經 stdin 交給 python，不寫成 ~/.ansible/tmp 底下的 AnsiballZ 暫存檔：
     # kubectl 的 stdin（PAT）是模組參數，沒開 pipelining 的話會在主機上短暫落檔
     ansible_pipelining: true
-    github_runner_listener_pat: "{{ lookup('ansible.builtin.env', 'CI_LISTENER_PAT') | trim }}"
-    github_runner_probe_pat: "{{ lookup('ansible.builtin.env', 'CI_PROBE_PAT') | trim }}"
+    # 加密檔的路徑在 Mac 上（include_vars 讀的是控制端的檔案）
+    github_runner_ci_vault_file: "{{ inventory_dir }}/ci-runner.vault"
+    github_runner_listener_pat: >-
+      {{ (github_runner_ci_vault | default({})).listener
+         | default(lookup('ansible.builtin.env', 'CI_LISTENER_PAT'), true) | trim }}
+    github_runner_probe_pat: >-
+      {{ (github_runner_ci_vault | default({})).probe
+         | default(lookup('ansible.builtin.env', 'CI_PROBE_PAT'), true) | trim }}
   pre_tasks:
     # inventories/<環境>/ 的目錄名稱：runner 跟叢集裡其他服務在同一台，裝錯台就是把 CI 交給那台
     - name: Stop when this inventory is not an allowed environment
@@ -26,6 +34,16 @@
           self-hosted runner 只部署在 {{ github_runner_environments | join('、') }}（group_vars/all/github_runner.yml
           的 github_runner_environments），這次的 inventory 是 {{ inventory_dir | basename }}。
         quiet: true
+
+    # 在 Mac 上解密（include_vars 是控制端的動作），值只經 Ansible 的連線送到主機。no_log：結果會帶 PAT
+    - name: Read the PATs from the encrypted file of this environment
+      ansible.builtin.include_vars:
+        file: "{{ github_runner_ci_vault_file }}"
+        name: github_runner_ci_vault
+      no_log: true
+      when:
+        - github_runner_ci_vault_file is file
+        - not ansible_check_mode
 
   tasks:
     - name: Deploy or remove the runners

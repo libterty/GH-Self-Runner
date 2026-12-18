@@ -265,12 +265,36 @@ def test_the_pat_is_asked_silently_outside_check_mode_and_only_when_missing() ->
     assert keep["no_log"] is True
 
 
-def test_the_pat_comes_from_the_environment_in_the_playbook() -> None:
+def _playbook_pat(variable: str, environ: dict[str, str], **variables: Any) -> str:
+    """把 deploy_runner.yml 的 PAT 變數實際求值；lookup('env') 換成假的環境變數。"""
     (play,) = playbook_plays(ROOT / "deploy_runner.yml")
-    assert (
-        play["vars"]["github_runner_listener_pat"]
-        == "{{ lookup('ansible.builtin.env', 'CI_LISTENER_PAT') | trim }}"
-    )
+    return render_string(
+        play["vars"][variable],
+        lookup=lambda kind, name: environ.get(name, ""),
+        **variables,
+    ).strip()
+
+
+@pytest.mark.parametrize(
+    ("variable", "key", "env_name"),
+    [
+        ("github_runner_listener_pat", "listener", "CI_LISTENER_PAT"),
+        ("github_runner_probe_pat", "probe", "CI_PROBE_PAT"),
+    ],
+)
+def test_the_pat_comes_from_the_vault_file_then_the_environment(
+    variable: str, key: str, env_name: str
+) -> None:
+    environ = {env_name: "  from-env\n"}
+    # 加密檔有這一把：用它，不看環境變數
+    vault = {"github_runner_ci_vault": {key: "from-vault "}}
+    assert _playbook_pat(variable, environ, **vault) == "from-vault"
+    # 加密檔沒讀（不存在或 --check）、或沒有這一把：退回環境變數
+    assert _playbook_pat(variable, environ) == "from-env"
+    assert _playbook_pat(variable, environ, github_runner_ci_vault={}) == "from-env"
+    assert _playbook_pat(variable, environ, github_runner_ci_vault={key: ""}) == "from-env"
+    # 都沒有：空字串，交給 role 提示輸入
+    assert _playbook_pat(variable, {}) == ""
 
 
 def test_the_pat_secret_is_applied_server_side_through_stdin_with_no_log() -> None:

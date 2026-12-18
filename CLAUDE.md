@@ -49,7 +49,7 @@
 | 新主機 | 正式環境，還沒到 | 部署規則等主機到了再定 |
 
 - **部署一律從 Mac 經 SSH 跑 Ansible**，不把 repo 放到主機上跑。映像在 Mac 上打包（airgap），由 Ansible 複製到主機匯入 k3s。
-- 機密：唯一進版控的機密是 CI runner 的兩把 PAT（listener、探測），用 ansible-vault 加密存在 `inventories/<環境>/ci-runner.vault`。vault 密碼不進 repo，只在管理者的 Mac 上用，主機與 CI 都沒有它。部署時 Ansible 在 Mac 上解密，經 SSH 的連線送到主機。其他機密（例如 Grafana 的管理者密碼）只在叢集裡，不進 repo。
+- 機密一律不進版控，加密過的也一樣（repo 會公開，公開的加密檔可以被離線暴力破解）。CI runner 的兩把 PAT（listener、探測）由 `make ci-pat-store` 用 ansible-vault 加密成 `inventories/<環境>/ci-runner.vault`，`.gitignore` 擋住，只放在管理者的 Mac，要另外備份。vault 密碼也只在 Mac 上，主機與 CI 都沒有它。部署時 `deploy_runner.yml` 在 Mac 上解密，經 SSH 的連線送到主機。其他機密（例如 Grafana 的管理者密碼）只在叢集裡。
 - 明文的 inventory 實際值（`hosts.yml`、`host_vars/<主機>.yml`）不進版控，只 commit 範例檔。
 - 共用池只服務 **private** repo：public repo 的 fork PR 能在 runner Pod 裡執行任意程式碼。
 

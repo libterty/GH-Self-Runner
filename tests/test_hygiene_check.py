@@ -58,28 +58,41 @@ def test_clean_repo_passes(repo: Path):
 VAULT = "inventories/local/ci-runner.vault"
 
 
-def test_plaintext_vault_file_fails_without_leaking(repo: Path):
-    _track(repo, VAULT, "marker_value_xyz: plain\n")
+@pytest.mark.parametrize(
+    "content",
+    ["marker_value_xyz: plain\n", VAULT_HEADER + "\n6162636465\n"],
+    ids=["plaintext", "encrypted"],
+)
+def test_a_tracked_vault_file_fails_without_leaking(repo: Path, content: str):
+    """加密檔不進版控：明文的與加密過的都擋（git add -f 繞過 .gitignore 時）。"""
+    _track(repo, VAULT, content)
     result = _run(repo)
     assert result.returncode != 0
     assert VAULT in result.stdout
     assert "marker_value_xyz" not in result.stdout + result.stderr
+    assert "6162636465" not in result.stdout + result.stderr
 
 
-def test_valid_vault_header_passes(repo: Path):
-    _track(repo, VAULT, VAULT_HEADER + "\n6162636465\n")
+def test_any_file_that_starts_with_the_vault_header_fails(repo: Path):
+    _track(repo, "group_vars/all/secret.yml", VAULT_HEADER + "\n6162636465\n")
+    result = _run(repo)
+    assert result.returncode != 0
+    assert "group_vars/all/secret.yml" in result.stdout
+
+
+def test_the_header_in_the_middle_of_a_file_is_not_an_encrypted_file(repo: Path):
+    """說明文字提到標頭（例如這份測試、runbook）不算加密檔：只看第一行。"""
+    _track(repo, "docs/notes.md", "加密檔的第一行是 " + VAULT_HEADER + "\n")
     result = _run(repo)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_vault_check_reads_index_not_working_tree(repo: Path):
-    _track(repo, VAULT, "plain: 1\n")
-    (repo / VAULT).write_text(VAULT_HEADER + "\nabc\n")
-    assert _run(repo).returncode != 0
-
-
-def test_vault_header_must_be_exact(repo: Path):
-    _track(repo, VAULT, VAULT_HEADER + "x\nabc\n")
+    _track(repo, "notes/x.txt", "plain: 1\n")
+    (repo / "notes" / "x.txt").write_text(VAULT_HEADER + "\nabc\n")
+    assert _run(repo).returncode == 0
+    _track(repo, "notes/y.txt", VAULT_HEADER + "\nabc\n")
+    (repo / "notes" / "y.txt").write_text("plain: 1\n")
     assert _run(repo).returncode != 0
 
 

@@ -21,13 +21,22 @@ ENV ?=
 INVENTORIES_DIR ?= inventories
 INVENTORY = $(INVENTORIES_DIR)/$(ENV)/hosts.yml
 ANSIBLE_PLAYBOOK ?= uvx --from ansible-core==$(ANSIBLE_CORE_VERSION) ansible-playbook
+# ci-pat-store 的工具在 uv 的臨時環境裡跑 ansible-core 的 VaultLib（ansible-core 2.22 要 Python 3.13 以上）。
+SECRETS_PYTHON := >=3.13
+PYYAML_VERSION := 6.0.4
+SECRETS_TOOL ?= uv run --no-project --python '$(SECRETS_PYTHON)' --with ansible-core==$(ANSIBLE_CORE_VERSION) --with pyyaml==$(PYYAML_VERSION) python scripts/secrets_vault.py
+# ci-pat-store 存哪一把：listener、probe 或 both。
+FOR ?=
+# deploy-runner：這個環境有 PAT 的加密檔時才問 vault 密碼（沒有加密檔就退回環境變數與提示輸入）
+CI_PAT_VAULT = $(INVENTORIES_DIR)/$(ENV)/ci-runner.vault
+CI_PAT_VAULT_ARGS = $(if $(wildcard $(CI_PAT_VAULT)),--ask-vault-pass)
 # 語法檢查時對每個存在的 playbook 跑；之後新增的 deploy_*.yml、bundle.yml、site.yml 會自動加進來。
 PLAYBOOKS := $(wildcard site.yml deploy_*.yml bundle.yml)
 
 .PHONY: help doctor install format format-check test hygiene-check shellcheck go-check \
 	rulesync rulesync-check docs docs-check ansible-check deploy-inventory \
 	deploy-bundle deploy-k3s deploy-k3s-check deploy-observability deploy-observability-check \
-	deploy-runner deploy-runner-check check
+	deploy-runner deploy-runner-check ci-pat-store check
 
 help:
 	@echo "設定"
@@ -56,9 +65,10 @@ help:
 	@echo "  make deploy-k3s-check ENV=local      deploy_k3s.yml --check --diff"
 	@echo "  make deploy-observability ENV=local          deploy_observability.yml：裝 Loki、Grafana、Alloy"
 	@echo "  make deploy-observability-check ENV=local    deploy_observability.yml --check --diff"
-	@echo "  make deploy-runner ENV=local         deploy_runner.yml：部署共用池、升版（要 listener 的 PAT：先 export CI_LISTENER_PAT，或照提示輸入）"
+	@echo "  make deploy-runner ENV=local         deploy_runner.yml：部署共用池、升版（PAT 從 inventories/<環境>/ci-runner.vault 讀，會問 vault 密碼；沒有加密檔時讀 CI_LISTENER_PAT、CI_PROBE_PAT 或照提示輸入）"
 	@echo "  make deploy-runner-check ENV=local   deploy_runner.yml --check --diff（不問 PAT、不建 Secret）"
 	@echo "  移除共用池：make deploy-runner ENV=local ANSIBLE_ARGS='-e github_runner_state=absent'"
+	@echo "  make ci-pat-store FOR=<listener|probe|both> [ENV=local]  不回顯地讀一把 GitHub PAT，加密進 inventories/<環境>/ci-runner.vault（不進版控，要另外備份）"
 
 doctor:
 	@bash scripts/doctor.sh
@@ -169,12 +179,22 @@ deploy-observability: deploy-inventory
 deploy-observability-check: deploy-inventory
 	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_observability.yml --check --diff $(ANSIBLE_ARGS)
 
-# 共用池：PAT 由 deploy_runner.yml 從環境變數 CI_LISTENER_PAT、CI_PROBE_PAT 讀或提示輸入
-# （playbook 自己讀，不進指令列）。--check 一律不問、不建 Secret。
+# 共用池：PAT 由 deploy_runner.yml 在 Mac 上從 inventories/<環境>/ci-runner.vault 讀（有這個檔就加 --ask-vault-pass），
+# 沒有加密檔時從環境變數 CI_LISTENER_PAT、CI_PROBE_PAT 讀或提示輸入（playbook 自己讀，不進指令列）。
+# --check 一律不讀加密檔、不問、不建 Secret。
 deploy-runner: deploy-inventory
-	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_runner.yml $(ANSIBLE_ARGS)
+	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_runner.yml $(CI_PAT_VAULT_ARGS) $(ANSIBLE_ARGS)
 
 deploy-runner-check: deploy-inventory
 	$(ANSIBLE_PLAYBOOK) --inventory $(INVENTORY) deploy_runner.yml --check --diff $(ANSIBLE_ARGS)
+
+# 值不當程式碼代進 shell：每個值先用 shq 包成單引號字串（內含的 ' 換成 '\'' ），指派給 shell 變數，之後只引用 "$$VAR"。
+shq = '$(subst ','\'',$(1))'
+
+# 在 Mac 上跑。PAT 與 vault 密碼由工具用不回顯的提示問，不經環境變數或參數。ENV 預設 local。
+ci-pat-store:
+	@FOR=$(call shq,$(FOR)); ENV=$(call shq,$(or $(ENV),local)); INVENTORIES_DIR=$(call shq,$(INVENTORIES_DIR)); \
+	if [ -z "$$FOR" ]; then echo "要指定 FOR=<listener|probe|both>：make ci-pat-store FOR=both"; exit 1; fi; \
+	$(SECRETS_TOOL) pat-store --for "$$FOR" --env "$$ENV" --inventories-dir "$$INVENTORIES_DIR"
 
 check: format-check test hygiene-check shellcheck go-check rulesync-check docs-check ansible-check
