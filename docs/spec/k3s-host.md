@@ -185,7 +185,7 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 
 ### dry-run 能驗到什麼
 
-正式跑時一律當成叢集在，讀不到就讓原本的 task 失敗。`--check` 時，凡是要讀叢集的步驟先看 `kube_cluster_reachable`：讀不到（k3s 沒裝，或裝了但 API 沒回應）就跳過並印一行 `[WARNING] --check：…`，讓 dry-run 跑完。跳過的項目：
+正式跑時一律當成叢集在，讀不到就讓原本的 task 失敗。`--check` 時，凡是要讀叢集的步驟先看 `kube_cluster_reachable`：讀不到（k3s 沒裝，或裝了但 API 沒回應）就跳過並印一行 `[WARNING] --check: …`，讓 dry-run 跑完。跳過的項目：
 
 | 元件 | 沒驗到的事 |
 |---|---|

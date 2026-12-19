@@ -1,9 +1,10 @@
-# 單機 k3s，airgap 安裝：binary、k3s 自己的 image tarball 與 install.sh 都從 bundle 複製，
-# install.sh 用 INSTALL_K3S_SKIP_DOWNLOAD，不連外。k3s 內建的 Traefik、ServiceLB、local-path 都留著用。
-# 無條件跑（deploy_k3s.yml）：k3s 由這個 repo 安裝與升級，沒有認領與主機鎖，順序由 playbook 決定。
-# 版本讀取與降版檢查放在 check_version.yml。helm 不在這裡裝（屬於 roles/helm）。
+# Single-node k3s, airgap install: the binary, k3s's own image tarball and install.sh are all copied from the bundle,
+# and install.sh runs with INSTALL_K3S_SKIP_DOWNLOAD, so it never reaches the network. The Traefik, ServiceLB and local-path bundled with k3s are
+# all kept.
+# Runs unconditionally (deploy_k3s.yml): this repo installs and upgrades k3s, with no claim or host lock, and the playbook decides the order.
+# Version reading and the downgrade check are in check_version.yml. helm is not installed here (it belongs to roles/helm).
 
-# 第一個 task：binary 還沒被換掉之前先讀現有版本，比目標新就停（連 --check 也一樣）
+# First task: read the installed version before the binary is replaced, and stop if it is newer than the target (even under --check)
 - name: Check the installed k3s version before changing anything
   ansible.builtin.include_tasks: check_version.yml
 
@@ -46,7 +47,7 @@
     group: root
     mode: "0700"
 
-# 覆寫之前先備份並印出差異：主機上本來就有的 k3s，原本的設定不能悄悄消失
+# Back up and print the diff before overwriting: for a k3s that already exists on the host, its original settings must not vanish silently
 - name: Back up and diff the files this role is about to overwrite
   ansible.builtin.include_tasks: backup_config.yml
   loop:
@@ -57,7 +58,8 @@
     label: "{{ k3s_config_file.dest }}"
   when: not ansible_check_mode
 
-# Memory QoS 的 kubelet 設定檔；只有打開時才進備份與 diff，關掉時下面先備份再刪
+# The kubelet drop-in for Memory QoS; it only goes through backup and diff when enabled, and when disabled the tasks below back it up and then
+# delete it
 - name: Back up and diff the kubelet Memory QoS drop-in
   ansible.builtin.include_tasks: backup_config.yml
   loop:
@@ -69,7 +71,7 @@
     - k3s_memory_qos_enabled
     - not ansible_check_mode
 
-# config.yaml 帶 cluster token 之類的設定，0600（k3s 預設 0644）
+# config.yaml carries settings such as the cluster token, so it is 0600 (the k3s default is 0644)
 - name: Write the k3s config
   ansible.builtin.template:
     src: config.yaml.j2
@@ -79,10 +81,11 @@
     mode: "0600"
   notify: Restart k3s
 
-# Memory QoS：k3s 用 --config-dir 讀 agent/etc/kubelet.conf.d/*.conf（先 00-k3s-defaults.conf、
-# 10-cli-config.conf，其餘照檔名排序，後面的蓋掉前面的），所以放一個 20- 開頭的檔，不動 config.yaml。
-# 欄位與出處見 group_vars/all/k3s.yml。備份檔 .bak-<時間> 的副檔名不是 .conf，kubelet 不會讀。
-# 填錯會讓 kubelet 起不來、整台 k3s 掛掉，所以寫之前先擋
+# Memory QoS: k3s reads agent/etc/kubelet.conf.d/*.conf through --config-dir (00-k3s-defaults.conf and
+# 10-cli-config.conf first, the rest sorted by file name, later files overriding earlier ones), so put one
+# file starting with 20- and leave config.yaml alone.
+# See group_vars/all/k3s.yml for the fields and their sources. A backup named .bak-<time> does not end in .conf, so the kubelet does not read it.
+# A wrong value stops the kubelet from starting and takes the whole k3s down, so block it before writing
 - name: Check the Memory QoS settings before writing them
   ansible.builtin.assert:
     that:
@@ -90,8 +93,8 @@
       - k3s_memory_throttling_factor | float < 1
       - k3s_memory_reservation_policy in ['None', 'TieredReservation']
     fail_msg: >-
-      k3s_memory_throttling_factor 要在 0 與 1 之間（現在 {{ k3s_memory_throttling_factor }}），
-      k3s_memory_reservation_policy 只能是 None 或 TieredReservation（現在 {{ k3s_memory_reservation_policy }}）
+      k3s_memory_throttling_factor must be between 0 and 1 (now {{ k3s_memory_throttling_factor }}),
+      and k3s_memory_reservation_policy must be None or TieredReservation (now {{ k3s_memory_reservation_policy }})
     quiet: true
   when: k3s_memory_qos_enabled
 
@@ -105,7 +108,7 @@
   when: k3s_memory_qos_enabled
   notify: Restart k3s
 
-# 關掉變數時恢復原狀：先備份再刪。檔案本來就不在就什麼都不做（不重啟 k3s）
+# When the variable is turned off, restore the original state: back up, then delete. If the file is not there, do nothing (no k3s restart)
 - name: Look for the kubelet Memory QoS drop-in
   ansible.builtin.stat:
     path: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf
@@ -133,7 +136,7 @@
   when: not k3s_memory_qos_enabled
   notify: Restart k3s
 
-# k3s 啟動時會套用 server/manifests 底下的檔案：用 HelmChartConfig 改內建 Traefik 的設定
+# k3s applies the files under server/manifests at startup: use a HelmChartConfig to change the bundled Traefik
 - name: Configure the bundled Traefik
   ansible.builtin.template:
     src: traefik-config.yaml.j2
@@ -142,8 +145,8 @@
     group: root
     mode: "0600"
 
-# install.sh 之前先看 service 在不在：乾淨主機上跑 --check 時 install.sh 不會真的執行，
-# 之後重啟與啟動 k3s 的 task 要靠這個知道 service 根本不存在，跳過而不是失敗
+# Check whether the service exists before install.sh: under --check on a clean host install.sh does not really run,
+# and the later tasks that restart and start k3s use this to know the service does not exist, so they skip instead of failing
 - name: Look at the k3s service unit
   ansible.builtin.stat:
     path: /etc/systemd/system/k3s.service
@@ -153,8 +156,8 @@
 - name: Warn that k3s is not installed yet
   ansible.builtin.debug:
     msg: >-
-      [WARNING] 這台主機還沒裝 k3s，--check 不會真的裝，所以跳過啟動 k3s；
-      後面需要叢集的步驟在 dry-run 裡只會警告，沒有實際驗證。
+      [WARNING] k3s is not installed on this host yet and --check does not really install it, so starting k3s is skipped;
+      later steps that need the cluster only warn in the dry-run and are not actually verified.
   when:
     - ansible_check_mode
     - not k3s_service_unit.stat.exists
@@ -178,8 +181,9 @@
     enabled: true
   when: not ansible_check_mode or k3s_service_unit.stat.exists
 
-# 全新安裝時，k3s 剛啟動的幾十秒內 node 還沒註冊：kubectl wait 碰到「沒有任何 node」不會等，
-# 直接以 no matching resources found 失敗。所以重試到 node 出現而且 Ready，最多約 5 分鐘
+# On a fresh install, the node is not registered yet in the first tens of seconds after k3s starts: kubectl wait does not wait when there is "no
+# node at all"
+# and fails right away with no matching resources found. So retry until the node appears and is Ready, for about 5 minutes at most
 - name: Wait until the node is Ready
   ansible.builtin.command:
     argv: [k3s, kubectl, wait, --for=condition=Ready, node, --all, --timeout=10s]

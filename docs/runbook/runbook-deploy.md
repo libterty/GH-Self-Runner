@@ -139,7 +139,7 @@ sudo 要密碼時加 `ANSIBLE_ARGS=-K`。結尾 `failed=0`。dry-run 不讀加�
 
 | 主機的狀態 | dry-run 驗得到什麼 |
 | --- | --- |
-| 還沒裝 k3s | preflight（環境、主機在不在環境的 group、`host_arch` 跟主機實際的架構、`lgtm_min_free_gb`、資料磁碟）與 k3s 的檔案比對。需要叢集的部分都跳過，每一項印一行 `[WARNING] --check：…`：manifest 跟叢集的差異、containerd 裡的映像、helm release 的降版檢查、Grafana 的 admin 密碼在不在 |
+| 還沒裝 k3s | preflight（環境、主機在不在環境的 group、`host_arch` 跟主機實際的架構、`lgtm_min_free_gb`、資料磁碟）與 k3s 的檔案比對。需要叢集的部分都跳過，每一項印一行 `[WARNING] --check: …`：manifest 跟叢集的差異、containerd 裡的映像、helm release 的降版檢查、Grafana 的 admin 密碼在不在 |
 | 已經部署過 | 每份 manifest 會跟叢集比對；設定沒變時 `changed=0` |
 | 任何狀態 | helm 的 install／upgrade 是 command，`--check` 一律跳過，不算 changed。改了 Loki、Grafana、Alloy 的 values 時，dry-run 看不出 release 要升級，正式跑才會升 |
 
@@ -340,7 +340,7 @@ orb delete gh-self-runner-arm64
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
 | `make deploy-bundle` 停在 `Check that the tools the bundle needs are installed` | Mac 上少了 skopeo、docker（含 buildx）或 helm | `make doctor`，照它印的指令裝 |
-| 匯入停在「`bundle` 或其中的 SHA256SUMS 不存在，或 group／other 可以寫入」 | 沒打包，或有人改過 `bundle/` 的權限，或打包中途失敗 | 確認沒有別人動過 `bundle/`，`chmod -R go-w bundle` 後重跑 `make deploy-bundle` |
+| 匯入停在「`<bundle_dir>` or the SHA256SUMS in it does not exist, or is writable by group or other」 | 沒打包，或有人改過 `bundle/` 的權限，或打包中途失敗 | 確認沒有別人動過 `bundle/`，`chmod -R go-w bundle` 後重跑 `make deploy-bundle` |
 | 停在「`<映像>` 在 containerd 裡的 digest 是…，images.yml 釘的是…」 | containerd 裡的映像不是釘的那一個。訊息說已經把它刪掉了 | 重跑同一支 playbook 會重新匯入。還是不符就是 `images.yml` 的 digest 釘成多平台 index，要改成 amd64 的 manifest |
 | Pod 停在 `ErrImageNeverPull` | 映像沒匯入（例如改了版本卻沒重新打包），或 containerd 少了 `repository@digest` 這筆名稱 | `sudo k3s crictl images --digests` 看有沒有那個映像、DIGEST 欄是不是 `<none>`。重跑 `make deploy-bundle` 與對應的 `make deploy-*` |
 

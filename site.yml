@@ -1,27 +1,34 @@
-# 部署的總入口：先 preflight（動主機之前確認 inventory 是允許的環境、必填值、資料磁碟的剩餘空間），
-# 再依序 import deploy_k3s.yml、deploy_observability.yml、deploy_runner.yml。順序就是安裝順序，
-# 沒有 claim 與主機鎖：k3s 與 helm 先，Loki、Grafana、Alloy 其次，共用池最後（它的告警與 dashboard
-# 要有 Grafana 才裝得進去）。跑之前要先在 Mac 上跑 bundle.yml（make deploy-bundle）。
-# 每支 deploy_*.yml 也能單獨跑，各自的 pre_tasks 會唯讀確認前一支已經跑過。
+# Entry point for the whole deployment: run preflight first (before touching any host, check that the
+# inventory is an allowed environment, the required values are set, and the data disk has enough free
+# space), then import deploy_k3s.yml, deploy_observability.yml and deploy_runner.yml in that order.
+# The order is the install order, with no claim or host lock: k3s and helm first, then Loki, Grafana
+# and Alloy, and the shared pool last (its alerts and dashboard need Grafana to exist).
+# Run bundle.yml on the Mac first (make deploy-bundle).
+# Each deploy_*.yml can also run on its own; its pre_tasks check read-only that the previous one has run.
 #
-# PAT：deploy_runner.yml 讀 inventories/<環境>/ci-runner.vault。make deploy-site 跟 make deploy-runner 一樣，
-# 這個檔案存在時加 --ask-vault-pass，vault 密碼在 playbook 一開始就問，不會等到 k3s 與觀測元件裝完才問。
-# 沒有加密檔時，deploy_runner.yml 退回環境變數 CI_LISTENER_PAT、CI_PROBE_PAT，再沒有就在那一段提示輸入。
-# 第二次跑同一支 playbook，除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外不應該有 changed。
+# PAT: deploy_runner.yml reads inventories/<env>/ci-runner.vault. Like make deploy-runner, make deploy-site
+# adds --ask-vault-pass when that file exists, and the vault password is asked at the very start of the
+# playbook, not after k3s and the observability stack are already installed.
+# Without the encrypted file, deploy_runner.yml falls back to the CI_LISTENER_PAT and CI_PROBE_PAT
+# environment variables, and then to a prompt in that part of the run.
+# A second run of the same playbook should report no changed, except for the two PAT Secrets
+# (server-side apply always counts as changed).
 - name: Preflight - check the inventory before touching any host
   hosts: all
-  # 只收集最基本的 facts（含 architecture），preflight 要核對主機的架構
+  # Gather only the most basic facts (including architecture); preflight checks the host architecture
   gather_facts: true
   gather_subset: ["!all"]
-  # preflight 只有 assert 與唯讀的檢查，不准做任何變更；量資料磁碟要 root
+  # preflight only runs asserts and read-only checks and must not change anything; measuring the data disk needs root
   pre_tasks:
-    # 環境與必填值：用錯 inventory 就在這裡停，不會先把 k3s 裝到錯的主機才在 deploy_runner.yml 停下
+    # Environment and required values: a wrong inventory stops here, instead of installing k3s on the wrong host and only stopping in
+    # deploy_runner.yml
     - name: Check the environment and the values every host must set
       ansible.builtin.include_role:
         name: preflight
 
-    # local-path 目錄所在檔案系統的剩餘空間，跟 deploy_observability.yml 用同一份檢查與同一個門檻
-    # （lgtm_min_free_gb）。用 root 量：local-path 目錄在 /var/lib/rancher/k3s 底下，那層是 root 的 0700
+    # Free space of the filesystem holding the local-path directory: the same check and the same threshold
+    # (lgtm_min_free_gb) as deploy_observability.yml. Measured as root because the local-path directory
+    # is under /var/lib/rancher/k3s, which is root-only (0700)
     - name: Check the free space of the data disk
       ansible.builtin.include_role:
         name: observability_fs

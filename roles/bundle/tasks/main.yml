@@ -1,7 +1,7 @@
-# 在 Mac（執行 Ansible 的那台）本機打包 airgap 要用的東西到 bundle_dir，deploy_*.yml 從那裡複製到主機。
-# 已經下載過的不重抓。需要：skopeo、docker（含 buildx）、helm。
-# 第三方映像用 skopeo 照 digest 存 OCI archive（不用 docker 拉取），runner 與工具映像用 docker buildx 建，
-# 打包完寫 SHA256SUMS。
+# Build everything the airgap install needs on the Mac that runs Ansible, into bundle_dir; deploy_*.yml copies it to the host from there.
+# Anything already downloaded is not fetched again. Needs skopeo, docker (with buildx) and helm.
+# Third-party images are saved as OCI archives by digest with skopeo (not pulled with docker), the runner and tools images
+# are built with docker buildx, and SHA256SUMS is written at the end.
 
 - name: Check that the tools the bundle needs are installed
   ansible.builtin.command:
@@ -23,8 +23,9 @@
   loop: "{{ ['k3s', 'helm', 'charts', 'images'] + (bundle_host_archs | map('regex_replace', '^', 'k3s/') | list) }}"
 
 # ---------------------------------------------------------------------------
-# k3s 與 helm：每個主機架構（bundle_host_archs）各一份，放在帶架構的路徑，兩種架構不互相覆蓋。
-# 下載後驗 sha256（官方發布的 checksum 檔；install.sh 跟架構無關，用固定的雜湊）
+# k3s and helm: one copy per host architecture (bundle_host_archs), in a path that carries the architecture, so the two architectures do not
+# overwrite each other.
+# Verify the sha256 after download (the official checksum file; install.sh does not depend on the architecture and uses a fixed hash)
 # ---------------------------------------------------------------------------
 
 - name: Download the k3s binary of each host architecture
@@ -58,8 +59,9 @@
     mode: "0600"
   loop: "{{ bundle_host_archs }}"
 
-# 解壓縮到帶版本的目錄：creates 的路徑不含版本的話，改了 helm_version 後舊的 helm 還在，就不會重新解壓縮，
-# helm role 會繼續裝舊版。tarball 裡的目錄是 linux-<arch>/，所以兩種架構解在同一個版本目錄下不會衝突
+# Unpack into a versioned directory: if the creates path had no version, the old helm would still be there after helm_version changes,
+# so it would not be unpacked again and the helm role would keep installing the old version. The directory inside the tarball is linux-<arch>/, so
+# the two architectures unpack under the same version directory without conflict
 - name: Create the directory for this helm version
   ansible.builtin.file:
     path: "{{ bundle_dir }}/helm/{{ helm_version }}"
@@ -78,10 +80,11 @@
   loop: "{{ bundle_host_archs }}"
 
 # ---------------------------------------------------------------------------
-# 觀測元件（Loki、Grafana、Alloy）的 helm chart：helm pull 固定版本，下載後核對 versions.yml 的 sha256
+# Helm charts of the observability stack (Loki, Grafana, Alloy): helm pull a pinned version, then check the sha256 in versions.yml after download
 # ---------------------------------------------------------------------------
 
-# 已經下載過的不重抓。下載的檔案不對（sha256 不符）時下面的核對會一直失敗，要手動刪掉那個檔案再重跑
+# Anything already downloaded is not fetched again. If a downloaded file is wrong (sha256 mismatch), the check below keeps failing, so delete that
+# file by hand and rerun
 - name: Download each LGTM chart
   ansible.builtin.command:
     argv:
@@ -97,7 +100,7 @@
     creates: "{{ bundle_dir }}/charts/{{ lgtm_charts[item].name }}-{{ lgtm_charts[item].version }}.tgz"
   loop: "{{ lgtm_releases }}"
 
-# 每次都核對，不論這次有沒有下載：不符就停（helm pull 回來的東西不能直接信）
+# Check every time, whether or not this run downloaded: stop on a mismatch (what helm pull returns cannot be trusted as is)
 - name: Verify the sha256 of each LGTM chart
   ansible.builtin.command:
     argv: [sha256sum, --check, "-"]
@@ -108,12 +111,12 @@
   check_mode: false
 
 # ---------------------------------------------------------------------------
-# 映像
+# Images
 # ---------------------------------------------------------------------------
 
-# 第三方映像照 digest 存成 OCI archive，不經過 docker daemon，也不留在本機的映像庫。
-# 清單是 images.yml 每一份的聯集（bundle_third_party_images）：每支 deploy playbook 只匯入自己的那份。
-# 先寫到 .tar.tmp，成功才改成正式檔名：中途失敗不會留下一個看起來完整的 tarball
+# Third-party images are saved as OCI archives by digest, without going through the docker daemon and without staying in the local image store.
+# The list is the union of every list in images.yml (bundle_third_party_images): each deploy playbook only imports its own.
+# Write to .tar.tmp first and rename to the final name only on success: a failure midway does not leave a tarball that looks complete
 - name: Remove a half-written OCI archive
   ansible.builtin.file:
     path: "{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar.tmp"
@@ -127,8 +130,8 @@
     argv:
       - skopeo
       - copy
-      # 不轉格式：registry 上是 Docker v2 manifest 的映像，轉成 OCI manifest 後 digest 會變，
-      # 跟 images.yml 釘的對不上。OCI archive 可以原樣裝 Docker v2 manifest，containerd 也認得
+      # Do not convert the format: for an image whose manifest on the registry is Docker v2, converting it to an OCI manifest changes the digest,
+      # which then no longer matches the one pinned in images.yml. An OCI archive can hold a Docker v2 manifest as is, and containerd understands it
       - --preserve-digests
       - "docker://{{ item.ref.rpartition(':')[0] }}@{{ item.digest }}"
       - "oci-archive:{{ bundle_dir }}/images/{{ item.ref | regex_replace('[/:@]', '_') }}.tar.tmp:{{ item.ref }}"
@@ -148,9 +151,9 @@
   loop_control:
     label: "{{ item.ref }}"
 
-# runner 映像：在本機 build 成 tarball（docker 驅動不能輸出 OCI archive），
-# 底層映像在 Dockerfile 依 digest 釘住。tag 是內容的雜湊（bundle_ci_runner_tag），名稱與 tag 寫進
-# bundle/ci-runner-image，deploy_runner.yml 從那裡讀
+# Runner image: build it locally into a tarball (the docker driver cannot output an OCI archive);
+# the base image is pinned by digest in the Dockerfile. The tag is a hash of the content (bundle_ci_runner_tag), and the name and tag are written to
+# bundle/ci-runner-image, which deploy_runner.yml reads
 - name: Remove a half-written CI runner tarball
   ansible.builtin.file:
     path: "{{ bundle_dir }}/{{ bundle_ci_runner_tarball }}.tmp"
@@ -187,8 +190,9 @@
     dest: "{{ bundle_dir }}/{{ github_runner_image_record }}"
     mode: "0600"
 
-# 共用池的工具映像（listener 與探測，原始碼在 ci-scheduler/）：做法跟 runner 映像一樣，名稱與 tag 寫進
-# bundle/ci-tools-image，roles/github_runner 從那裡讀。tag 要把 ci-scheduler/ 的內容算進去，所以先算雜湊
+# Tools image of the shared pool (listener and probe, source in ci-scheduler/): built the same way as the runner image, with the name and tag
+# written to
+# bundle/ci-tools-image, which roles/github_runner reads. The tag includes the content of ci-scheduler/, so compute the hash first
 - name: Hash the sources of the CI tools image
   ansible.builtin.shell:
     cmd: |
@@ -240,13 +244,14 @@
     dest: "{{ bundle_dir }}/{{ github_runner_tools_image_record }}"
     mode: "0600"
 
-# skopeo、docker 與 helm 依執行者的 umask 建檔：umask 002（Ubuntu 一般帳號的預設）會讓檔案 group 可寫，
-# airgap_images 匯入前的檢查就會擋下來。這裡一律拿掉 group 與 other 的權限，只列出真的改了的檔案
+# skopeo, docker and helm create files according to the user's umask: umask 002 (the default of a regular Ubuntu account) makes files group-writable,
+# and the check before airgap_images imports would block them. Here we always remove group and other permissions, and list only the files that
+# really changed
 - name: Take group and other access off every bundle file
   ansible.builtin.shell:
     cmd: |
       set -o pipefail
-      # POSIX 的寫法（GNU 的 -perm /077 在 BSD find 不能用）：group 或 other 有任何一個權限位元就改
+      # POSIX form (GNU's -perm /077 does not work with BSD find): change the file if group or other has any permission bit
       find . -type f \( -perm -g=r -o -perm -g=w -o -perm -g=x -o -perm -o=r -o -perm -o=w -o -perm -o=x \) \
         -print -exec chmod go-rwx {} +
     chdir: "{{ bundle_dir }}"
@@ -254,8 +259,10 @@
   register: bundle_private
   changed_when: bundle_private.stdout | length > 0
 
-# airgap_images 與觀測元件的 role 匯入前用它比對。路徑相對於 bundle_dir，不含 .tmp 與 SHA256SUMS 自己。
-# 先算到 SHA256SUMS.new，跟現有的內容一樣就丟掉：內容沒變時不換檔、不回報 changed
+# airgap_images and the observability role compare against it before importing. Paths are relative to bundle_dir and exclude .tmp files and
+# SHA256SUMS itself.
+# Compute into SHA256SUMS.new first and discard it if it equals the current content: when nothing changed, the file is not replaced and changed is
+# not reported
 - name: Write SHA256SUMS for the whole bundle
   ansible.builtin.shell:
     cmd: |

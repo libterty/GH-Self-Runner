@@ -1,5 +1,6 @@
-# 覆寫 k3s_config_file.dest 之前：算出新內容、跟現有的比對，不一樣就備份並印出（遮蔽過的）差異。
-# 參數：k3s_config_file（name、template、dest）。
+# Before overwriting k3s_config_file.dest: render the new content, compare it with the current file, and if they differ, back it up and print the
+# (masked) diff.
+# Parameter: k3s_config_file (name, template, dest).
 - name: Look for the current file
   ansible.builtin.stat:
     path: "{{ k3s_config_file.dest }}"
@@ -16,8 +17,8 @@
     mode: "0600"
   when: k3s_current.stat.exists
 
-# diff 結束碼 1 代表不一樣。原始輸出可能帶 cluster token，不進 log（no_log）；
-# 給人看的版本在下面，值已經遮蔽
+# diff exit code 1 means the files differ. The raw output may carry the cluster token, so it stays out of the log (no_log);
+# the human-readable version is below, with values masked
 - name: Diff the current file against the new one
   ansible.builtin.command:
     argv: [diff, -u, "{{ k3s_config_file.dest }}", "{{ infra_deploy_dir }}/manifests/k3s-{{ k3s_config_file.name }}.new"]
@@ -41,8 +42,8 @@
 - name: Show what will change
   ansible.builtin.debug:
     msg: >-
-      {{ k3s_config_file.dest }} 會被改寫，原檔已備份成 .bak-{{ ansible_date_time.iso8601_basic_short }}。
+      {{ k3s_config_file.dest }} will be rewritten; the original was backed up as .bak-{{ ansible_date_time.iso8601_basic_short }}.
       {{ k3s_config_diff.stdout_lines
-         | map('regex_replace', '(?i)^([+-].*(token|secret|password|psk|key)[^:=]*[:=]).*$', '\\1 <已遮蔽>')
+         | map('regex_replace', '(?i)^([+-].*(token|secret|password|psk|key)[^:=]*[:=]).*$', '\\1 <masked>')
          | join('\n') }}
   when: k3s_config_diff.rc | default(0) == 1

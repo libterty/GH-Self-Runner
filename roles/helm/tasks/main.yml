@@ -1,5 +1,5 @@
-# 這個 repo 自己的 helm（infra_helm_path），觀測元件的 chart 用它裝。不放進主機共用的 PATH。
-# bin/ 由 deploy_k3s.yml 的 pre_tasks 建好（只有 root 進得去）。
+# This repo's own helm (infra_helm_path), used to install the observability charts. It is not put on the host's shared PATH.
+# bin/ is created by the pre_tasks of deploy_k3s.yml (root-only).
 - name: Install helm for GH-Self-Runner
   ansible.builtin.copy:
     src: "{{ bundle_dir }}/helm/{{ helm_version }}/linux-{{ host_arch }}/helm"
