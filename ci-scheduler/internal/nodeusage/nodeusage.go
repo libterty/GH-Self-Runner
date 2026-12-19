@@ -1,17 +1,17 @@
-// Package nodeusage 讀節點的記憶體與 CPU 使用率，給 listener 決定名額上限。
+// Package nodeusage reads the node's memory and CPU usage so the listener can decide the slot limit.
 //
-// 用量來自 kubelet 的 summary API：listener 用自己的 ServiceAccount token 打
-// https://<節點 IP>:10250/stats/summary，這支 API 由 "nodes/stats" 的 "get" 授權，
-// 不需要 nodes/proxy。取 node.memory.availableBytes 與 node.cpu.usageNanoCores
-// （k8s.io/kubelet pkg/apis/stats/v1alpha1/types.go 的 NodeStats）。
+// Usage comes from the kubelet summary API: the listener calls
+// https://<node IP>:10250/stats/summary with its own ServiceAccount token. The API is authorized by "get" on "nodes/stats",
+// so nodes/proxy is not needed. It uses node.memory.availableBytes and node.cpu.usageNanoCores
+// (NodeStats in k8s.io/kubelet pkg/apis/stats/v1alpha1/types.go).
 //
-// 分母是 Node 物件的 status.capacity（整台機器），不是 allocatable：kubelet 算
-// availableBytes 時用的是整台機器的記憶體減掉 workingSet，usageNanoCores 也是整台
-// 機器（含系統程序）的用量，分母要跟分子同一個範圍。用 allocatable 會把比例算高，
-// CPU 甚至會超過 100%。讀 Node 物件用 "nodes" 的 "get"，listener 的 ClusterRole 已經有。
+// The denominator is the Node object's status.capacity (the whole machine), not allocatable: kubelet computes
+// availableBytes as whole-machine memory minus workingSet, and usageNanoCores is also whole-machine
+// usage (system processes included), so the denominator must cover the same scope as the numerator. Using allocatable inflates the ratio,
+// and CPU can even exceed 100%. Reading the Node object needs "get" on "nodes", which the listener's ClusterRole already has.
 //
-// 不用 PSI：不是每個核心都有（OrbStack 沒有），而且核心沒有 PSI 時 kubelet 照樣回
-// psi 欄位但全是 0，看起來跟「完全沒有壓力」一樣。
+// PSI is not used: not every kernel has it (OrbStack does not), and when the kernel lacks PSI kubelet still returns
+// the psi fields, all zero, which looks the same as "no pressure at all".
 package nodeusage
 
 import (
@@ -33,58 +33,58 @@ import (
 )
 
 const (
-	// DefaultTokenPath 是 Pod 裡的 ServiceAccount token。
+	// DefaultTokenPath is the ServiceAccount token inside the Pod.
 	DefaultTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
-	// DefaultCAPath 是 Pod 裡的叢集 CA。
+	// DefaultCAPath is the cluster CA inside the Pod.
 	DefaultCAPath = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
-	// DefaultTimeout 是一次讀取（kubelet 加 Node 物件）的上限。
+	// DefaultTimeout bounds one read (kubelet plus the Node object).
 	DefaultTimeout = 5 * time.Second
 
 	summaryPath = "/stats/summary"
-	// maxBody 限制回應最多解析多少位元組。
+	// maxBody limits how many bytes of a response are parsed.
 	maxBody = 16 << 20
 )
 
-// Sample 是一次讀值，單位是百分比。Err 不是 nil 時其他欄位不能用。
+// Sample is one reading, in percent. When Err is non-nil the other fields must not be used.
 type Sample struct {
-	// MemoryAvailablePercent = memory.availableBytes ÷ 節點記憶體容量 × 100。
+	// MemoryAvailablePercent = memory.availableBytes ÷ node memory capacity × 100.
 	MemoryAvailablePercent float64
-	// CPUUsedPercent = cpu.usageNanoCores ÷（節點 CPU 容量 × 1e9）× 100。
+	// CPUUsedPercent = cpu.usageNanoCores ÷ (node CPU capacity × 1e9) × 100.
 	CPUUsedPercent float64
 	At             time.Time
 	Err            error
 }
 
-// Capacity 是節點的容量（Node 物件的 status.capacity）。
+// Capacity is the node's capacity (the Node object's status.capacity).
 type Capacity struct {
 	MilliCPU    int64
 	MemoryBytes int64
 }
 
-// NodeCapacity 依節點名稱讀容量。
+// NodeCapacity reads capacity by node name.
 type NodeCapacity interface {
 	Capacity(ctx context.Context, nodeName string) (Capacity, error)
 }
 
-// Config 說明 kubelet 在哪裡、怎麼連，以及去哪裡讀節點容量。
+// Config says where kubelet is, how to connect to it, and where to read node capacity.
 type Config struct {
-	// BaseURL 是 kubelet 的位址，例如 https://10.0.0.5:10250。
+	// BaseURL is the kubelet address, for example https://10.0.0.5:10250.
 	BaseURL string
-	// TokenPath 與 CAPath 預設是 Pod 裡的 ServiceAccount 檔案。
+	// TokenPath and CAPath default to the ServiceAccount files inside the Pod.
 	TokenPath string
 	CAPath    string
-	// Timeout 預設 DefaultTimeout。
+	// Timeout defaults to DefaultTimeout.
 	Timeout time.Duration
-	// Nodes 讀節點容量，必填。
+	// Nodes reads node capacity; required.
 	Nodes NodeCapacity
 }
 
-// Reader 從一個 kubelet 讀節點使用率。
+// Reader reads node usage from one kubelet.
 type Reader struct {
 	cfg Config
 }
 
-// New 回傳 Reader，沒填的欄位用預設值。
+// New returns a Reader, using defaults for unset fields.
 func New(cfg Config) *Reader {
 	if cfg.TokenPath == "" {
 		cfg.TokenPath = DefaultTokenPath
@@ -98,7 +98,7 @@ func New(cfg Config) *Reader {
 	return &Reader{cfg: cfg}
 }
 
-// Stats 是 summary 裡用得到的節點欄位；缺的欄位是 nil。
+// Stats holds the node fields used from the summary; missing fields are nil.
 type Stats struct {
 	NodeName       string
 	UsageNanoCores *uint64
@@ -117,7 +117,7 @@ type summary struct {
 	} `json:"node"`
 }
 
-// Read 讀一次。不會 panic；所有失敗都放在 Sample.Err，錯誤訊息不含 token 與回應內容。
+// Read reads once. It does not panic; every failure goes into Sample.Err, and error messages contain neither the token nor response content.
 func (r *Reader) Read(ctx context.Context) Sample {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
 	defer cancel()
@@ -142,8 +142,8 @@ func (r *Reader) Read(ctx context.Context) Sample {
 	return Sample{MemoryAvailablePercent: mem, CPUUsedPercent: cpu, At: time.Now()}
 }
 
-// Compute 把用量與容量換成百分比。缺欄位、容量是 0 或負數、結果不是有限數字，
-// 一律回錯誤（當成讀不到），不會除以 0。
+// Compute converts usage and capacity to percentages. A missing field, zero or negative capacity, or a non-finite result
+// always returns an error (treated as a failed reading); it never divides by zero.
 func Compute(s Stats, c Capacity) (memAvailablePercent, cpuUsedPercent float64, err error) {
 	if s.AvailableBytes == nil {
 		return 0, 0, errors.New("nodeusage: node.memory.availableBytes missing")
@@ -158,7 +158,7 @@ func Compute(s Stats, c Capacity) (memAvailablePercent, cpuUsedPercent float64, 
 		return 0, 0, fmt.Errorf("nodeusage: node cpu capacity %dm is not positive", c.MilliCPU)
 	}
 	mem := float64(*s.AvailableBytes) / float64(c.MemoryBytes) * 100
-	// 1 core = 1000m = 1e9 nanocores，所以 nanocores ÷ (milliCPU × 1e6)。
+	// 1 core = 1000m = 1e9 nanocores，so nanocores ÷ (milliCPU × 1e6).
 	cpu := float64(*s.UsageNanoCores) / (float64(c.MilliCPU) * 1e6) * 100
 	if math.IsNaN(mem) || math.IsInf(mem, 0) || math.IsNaN(cpu) || math.IsInf(cpu, 0) {
 		return 0, 0, errors.New("nodeusage: usage is not a finite number")
@@ -167,7 +167,7 @@ func Compute(s Stats, c Capacity) (memAvailablePercent, cpuUsedPercent float64, 
 }
 
 func (r *Reader) fetch(ctx context.Context) (Stats, error) {
-	// token 由 kubelet 投射並輪替，每次都重讀。
+	// The token is projected and rotated by kubelet, so re-read it every time.
 	tokenBytes, err := os.ReadFile(r.cfg.TokenPath)
 	if err != nil {
 		return Stats{}, fmt.Errorf("nodeusage: read token file: %w", err)
@@ -220,12 +220,12 @@ func (r *Reader) fetch(ctx context.Context) (Stats, error) {
 	return out, nil
 }
 
-// KubeNodes 從 Kubernetes API 讀 Node 物件的 status.capacity。
+// KubeNodes reads the Node object's status.capacity from the Kubernetes API.
 type KubeNodes struct {
 	Client kubernetes.Interface
 }
 
-// Capacity 實作 NodeCapacity。
+// Capacity implements NodeCapacity.
 func (k KubeNodes) Capacity(ctx context.Context, nodeName string) (Capacity, error) {
 	node, err := k.Client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 	if err != nil {
@@ -234,7 +234,7 @@ func (k KubeNodes) Capacity(ctx context.Context, nodeName string) (Capacity, err
 	return CapacityOf(node), nil
 }
 
-// CapacityOf 取 Node 的 status.capacity；沒有的欄位是 0（Compute 會當成讀不到）。
+// CapacityOf takes the Node's status.capacity; missing fields are 0 (Compute treats them as a failed reading).
 func CapacityOf(node *corev1.Node) Capacity {
 	var c Capacity
 	if q, ok := node.Status.Capacity[corev1.ResourceCPU]; ok {

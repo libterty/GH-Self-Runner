@@ -75,7 +75,7 @@ func TestStartedJobEmitsQueueTimeWithPriorityAndIdentity(t *testing.T) {
 		name, event, branch string
 		priority            float64
 	}{
-		// 兩級：push 與手動執行優先，其他事件（PR、每天的完整 run）在後；分支不影響
+		// Two tiers: push and manual runs first, other events (PR, the daily full run) after; the branch does not matter
 		{"push main", "push", "main", 0},
 		{"push release", "push", "release/1.2", 0},
 		{"push feature", "push", "feat/x", 0},
@@ -306,14 +306,14 @@ func TestOnlyJobsOnTheReposPoolScaleSetsAreReported(t *testing.T) {
 		return j
 	}
 	api.jobs[10] = []ghrest.Job{
-		with(1, "ci-a-push"),                // 共用池的 push scale set
-		with(2, "ci-a-pr"),                  // 共用池的 pr scale set
+		with(1, "ci-a-push"),                // shared pool's push scale set
+		with(2, "ci-a-pr"),                  // shared pool's pr scale set
 		with(3, "ubuntu-latest"),            // GitHub-hosted
-		with(4, "self-hosted", "linux"),     // 不是共用池
-		with(5, "ci-b-push"),                // 別的 repo 的 scale set
-		with(6, "a-push"),                   // 沒有 prefix 的名字不是這個池
-		with(7),                             // 沒有 label
-		with(8, "ubuntu-latest", "ci-a-pr"), // 混用時只要有池的 label 就算
+		with(4, "self-hosted", "linux"),     // not the shared pool
+		with(5, "ci-b-push"),                // another repo's scale set
+		with(6, "a-push"),                   // a name without the prefix is not this pool
+		with(7),                             // no label
+		with(8, "ubuntu-latest", "ci-a-pr"), // mixed labels count as long as one is a pool label
 	}
 
 	r.Reconcile(context.Background(), Window{Since: t0})
@@ -339,7 +339,7 @@ func TestPoolNameFollowsRepoNameAndPrefix(t *testing.T) {
 	api.runs["o/My_Repo.CI"] = []ghrest.Run{run(10, "pull_request", "x")}
 	ok := started(1, 10, "j", time.Second)
 	ok.Labels = []string{"pool-my-repo-ci-pr"}
-	other := started(2, 10, "j", time.Second) // 預設 label 是 ci-a-push
+	other := started(2, 10, "j", time.Second) // default label is ci-a-push
 	api.jobs[10] = []ghrest.Job{ok, other}
 
 	r.Reconcile(context.Background(), Window{Since: t0})

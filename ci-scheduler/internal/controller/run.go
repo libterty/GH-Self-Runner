@@ -13,7 +13,7 @@ import (
 // Intervals are how often the loop re-reads the outside world.
 type Intervals struct {
 	Demand time.Duration // GitHub job queue
-	Usage  time.Duration // 節點使用率
+	Usage  time.Duration // node usage
 }
 
 type pollEvent struct {

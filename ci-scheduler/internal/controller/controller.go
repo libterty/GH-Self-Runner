@@ -79,7 +79,7 @@ type Config struct {
 	RepoMax map[string]int
 }
 
-// UsageReader 讀節點的記憶體與 CPU 使用率。
+// UsageReader reads the node's memory and CPU usage.
 type UsageReader interface {
 	Read(ctx context.Context) nodeusage.Sample
 }
@@ -330,7 +330,7 @@ func (c *Controller) refreshPods(ctx context.Context) error {
 	return nil
 }
 
-// RefreshLimit 讀節點使用率並調整整池的名額上限。降上限不刪 Pod，只停止分新的名額。
+// RefreshLimit reads node usage and adjusts the pool-wide slot limit. Lowering the limit does not delete Pods; it only stops handing out new slots.
 func (c *Controller) RefreshLimit(ctx context.Context) {
 	s := c.deps.Usage.Read(ctx)
 	next := capacity.Next(c.limit, capacity.Sample{

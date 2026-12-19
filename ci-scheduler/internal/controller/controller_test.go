@@ -28,15 +28,15 @@ const ns = "ci-runners"
 
 var t0 = time.Date(2026, 12, 14, 1, 0, 0, 0, time.UTC)
 
-// fakeUsage 是節點使用率的假讀值。零值是沒有壓力的節點（可用記憶體 100%、CPU 0%）。
+// fakeUsage is a fake node-usage reading. The zero value is a node with no pressure (100% memory available, 0% CPU).
 type fakeUsage struct {
 	mu   sync.Mutex
 	s    nodeusage.Sample
-	busy bool // set 被呼叫過：之後照 s 回傳
+	busy bool // set was called: return s from then on
 	err  error
 }
 
-// set 設定可用記憶體與 CPU 使用率（百分比）。
+// set sets available memory and CPU usage (percent).
 func (f *fakeUsage) set(memAvailable, cpuUsed float64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -44,7 +44,7 @@ func (f *fakeUsage) set(memAvailable, cpuUsed float64) {
 	f.busy = true
 }
 
-// fail 讓之後的讀取都失敗（nil 恢復）。
+// fail makes later reads fail (nil restores).
 func (f *fakeUsage) fail(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -248,7 +248,7 @@ func TestLowMemoryLowersTheLimitWithoutDeletingPodsOrGranting(t *testing.T) {
 		t.Fatalf("pods = %d, want 3", n)
 	}
 
-	e.usage.set(5, 0) // 可用記憶體 5%：上限直接降到 Min = 2
+	e.usage.set(5, 0) // 5% memory available: limit drops straight to Min = 2
 	e.src.SetQueued("o/a", []source.QueuedJob{queued("o/a", 9, "a-pr", t0)})
 	e.settle()
 	if e.c.Limit() != 2 {
@@ -278,7 +278,7 @@ func TestBusyCPUStepsTheLimitDownOneAtATime(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		e.settle()
 	}
-	e.usage.set(50, 95) // 記憶體夠、CPU 95%：每讀一次減 1
+	e.usage.set(50, 95) // enough memory, CPU 95%: minus 1 per reading
 	e.c.RefreshLimit(context.Background())
 	if e.c.Limit() != 4 {
 		t.Fatalf("limit = %d, want 4", e.c.Limit())
@@ -287,7 +287,7 @@ func TestBusyCPUStepsTheLimitDownOneAtATime(t *testing.T) {
 	if e.c.Limit() != 3 {
 		t.Fatalf("limit = %d, want 3", e.c.Limit())
 	}
-	e.usage.set(50, 10) // 恢復：每讀一次加 1
+	e.usage.set(50, 10) // recovered: plus 1 per reading
 	e.c.RefreshLimit(context.Background())
 	if e.c.Limit() != 4 {
 		t.Fatalf("limit = %d, want 4", e.c.Limit())
