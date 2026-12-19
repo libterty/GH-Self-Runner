@@ -140,15 +140,15 @@ dashboard JSON 的寫法：
 
 | uid | 標題 | 狀態 | 什麼時候 Firing |
 |---|---|---|---|
-| `ci-runner-probe-failing` | runner 不能接 job | 啟用 | 每個 repo 各自判斷：15 分鐘內（約 3 輪探測）沒有任何一筆 `probe_sample` 的 `result` 是 `success` 或 `covered`。這個 repo 完全沒有樣本也算，即使其他 repo 正常：規則替 `github_runner_repos` 的每個 repo 各補一條值為 0 的 series，不靠 No Data |
-| `ci-runner-probe-cycle-missing` | 探測程式沒有出現 | 啟用 | 20 分鐘內沒有任何 `probe_cycle`：CronJob 沒跑、映像沒匯入，或 log 沒進 Loki |
-| `ci-runner-job-stuck` | job 可能卡住（未實作） | 暫停 | 10 分鐘內出現 `job_stuck`。沒有程式印這個事件 |
-| `ci-runner-pod-unschedulable` | runner Pod 一直排不上節點 | 啟用 | 15 分鐘內出現 `pod_unschedulable`：有 runner Pod 因為節點放不下停在 Pending 超過 30 分鐘。沒有事件時查詢回 0 |
-| `ci-runner-queue-slo` | 排隊時間超出 SLO | 暫停 | `job_queue_time` 的 1 小時 p95（依 repo、事件類型、優先級）超過門檻。門檻要等累積兩週的資料才訂，現在的 0 只是占位，取消暫停前一定要改 |
+| `ci-runner-probe-failing` | Runner cannot pick up jobs | 啟用 | 每個 repo 各自判斷：15 分鐘內（約 3 輪探測）沒有任何一筆 `probe_sample` 的 `result` 是 `success` 或 `covered`。這個 repo 完全沒有樣本也算，即使其他 repo 正常：規則替 `github_runner_repos` 的每個 repo 各補一條值為 0 的 series，不靠 No Data |
+| `ci-runner-probe-cycle-missing` | Probe is not running | 啟用 | 20 分鐘內沒有任何 `probe_cycle`：CronJob 沒跑、映像沒匯入，或 log 沒進 Loki |
+| `ci-runner-job-stuck` | Job may be stuck (not implemented) | 暫停 | 10 分鐘內出現 `job_stuck`。沒有程式印這個事件 |
+| `ci-runner-pod-unschedulable` | Runner Pod cannot be scheduled | 啟用 | 15 分鐘內出現 `pod_unschedulable`：有 runner Pod 因為節點放不下停在 Pending 超過 30 分鐘。沒有事件時查詢回 0 |
+| `ci-runner-queue-slo` | Queue time exceeds SLO | 暫停 | `job_queue_time` 的 1 小時 p95（依 repo、事件類型、優先級）超過門檻。門檻要等累積兩週的資料才訂，現在的 0 只是占位，取消暫停前一定要改 |
 
 > **加減被服務的 repo 時，`ci-runner-probe-failing` 補 0 的 repo 清單要一起改：清單寫死在規則裡，少了某個 repo 的話，那個 repo 沒有樣本時 series 直接消失，告警不會響，而且不會有任何錯誤。** `tests/test_ci_runner_alerts.py` 比對規則與 `github_runner_repos`。
 
-「runner 不能接 job」的 15 分鐘與「探測程式沒有出現」的 20 分鐘是暫定值。
+「Runner cannot pick up jobs」的 15 分鐘與「Probe is not running」的 20 分鐘是暫定值。
 
 dashboard `ci-runner`（`roles/github_runner/files/ci-runner-dashboard.json`）只查 Loki：job 排隊時間的 p95 與 p50（依 repo、事件類型、優先級）、選定時間範圍內的 p95 與 job 數、探測成功率（`success` 加 `covered` 占全部樣本的比例；分子用同一個 repo 的全部樣本乘 0 補齊，全部失敗時顯示 0%，那段時間沒有任何探測樣本才是無資料）、探測的 `queue_seconds`（只算 `success`）、探測失敗數（依結果，不含 `success` 與 `covered`）、`job_cancelled_before_start` 數量、每個 repo 的名額（`repo_slots` 的佔用與上限）與因 repo 上限沒分到名額的次數（`slot_repo_capped`），加告警清單。
 

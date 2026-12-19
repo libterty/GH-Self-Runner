@@ -1,9 +1,11 @@
-# 部署 CI 的 dashboard 與告警規則：兩份帶 label 的 ConfigMap 放進 monitoring namespace，Grafana 的 sidecar 收進去
-# （present.yml 在共用池都部署完之後 include；grafana_check.yml 已經確認 Grafana 有 sidecar）。
-# 升級既有的安裝：observability 先升級（helm upgrade 之後 values 不再帶 dashboard 與告警），
-# sidecar 認領同名、同 label 的 dashboard ConfigMap，不會多出第二份；舊 values 建的規則還在 Grafana 的資料庫裡，
-# 這裡套用的規則用相同的 uid，就地更新，不會重複。
-# 先 render 成變數再交給 kube 的 apply.yml（include_role 的 vars 是延遲求值，lookup 會跑到 kube 找模板）。
+# Deploy the CI dashboard and alert rules: two labelled ConfigMaps go into the monitoring namespace and Grafana's sidecars load them
+# (present.yml includes this after the whole pool is deployed; grafana_check.yml has already confirmed that Grafana has the sidecars).
+# Upgrading an existing install: observability is upgraded first (after helm upgrade the values no longer carry the dashboard and alerts),
+# and the sidecar adopts the dashboard ConfigMap with the same name and label, so no second copy appears. Rules created by the old values are
+# still in Grafana's database;
+# the rules applied here use the same uids and are updated in place, with no duplicates.
+# Render into a variable first and then hand it to kube's apply.yml (include_role vars are evaluated lazily, and lookup would go looking for
+# the template in kube).
 - name: Render the Grafana dashboard and alert ConfigMaps
   ansible.builtin.set_fact:
     github_runner_grafana_manifest: "{{ lookup('ansible.builtin.template', 'ci-grafana.yaml.j2') }}"

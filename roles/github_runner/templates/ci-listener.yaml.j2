@@ -1,19 +1,19 @@
-{# 共用池的 listener（docs/spec/ci-runner.md〈權限分開〉〈共用一池與 listener〉〈叢集裡的物件〉）。
-   參數：github_runner_tools_image（bundle/ci-tools-image 的內容，名稱加 tag）、github_runner_image（runner 映像）、
-   github_runner_node_ip（kubelet 的位址）、github_runner_listener_pat_sha256（PAT 的雜湊值）。
-   - ConfigMap ci-listener-config：listener 的 JSON 設定（CI_LISTENER_CONFIG 指到它）。鍵一定要是
-     ci-scheduler/internal/config/config.go 的欄位（載入時不接受多的鍵）。沒有 token：PAT 只放在 Secret ci-listener-pat。
-     設定的 sha256 放進 Pod 範本的 annotation，設定一改 Deployment 就重建 Pod。PAT 也一樣：present.yml 在 no_log 的 task
-     裡算好 github_runner_listener_pat_sha256 傳進來，這個模板只拿雜湊值，不碰 PAT 本身。
-   - ServiceAccount ci-listener 只給 listener 的 Deployment 用；Pod 掛 token（要連 kube API）。
-   - Role 只在 ci-runners：pods 建立與刪除（建出來的 Pod 由 admission 鎖範本）、secrets 只能 create 與 delete
-     （JIT 設定的 Secret，不給 get、list、watch，所以讀不到 namespace 裡的任何 Secret）、events create。
-     不給任何子資源：沒有 pods/exec、pods/attach、pods/log，也沒有 pods/ephemeralcontainers。
-   - ClusterRole 只讀節點使用率：nodes/stats get（kubelet 的 /stats/summary）與 nodes get（Node 的 status.capacity）。
-     不給 nodes/proxy（能通往 kubelet 執行容器命令）。
-   - Deployment：1 個副本，策略 Recreate（quota 的 22 個 Pod 在 20 個 runner、listener、探測都在時是滿的，
-     RollingUpdate 多出來的那一個 Pod 會被 quota 擋住）。PAT 只從 Secret ci-listener-pat 以檔案掛載，不用環境變數。
-   - DNS 跟 runner 一樣用公網 nameserver（dnsPolicy: None），不依賴 CoreDNS；NetworkPolicy 放行那些位址的 53。 #}
+{# The shared pool's listener (docs/spec/ci-runner.md〈權限分開〉〈共用一池與 listener〉〈叢集裡的物件〉).
+      Parameters: github_runner_tools_image (the content of bundle/ci-tools-image, name plus tag), github_runner_image (the runner image),
+      github_runner_node_ip (the kubelet address), github_runner_listener_pat_sha256 (the PAT hash).
+      - ConfigMap ci-listener-config: the listener's JSON config (CI_LISTENER_CONFIG points to it). Keys must be
+          fields of ci-scheduler/internal/config/config.go (extra keys are rejected on load). There is no token: the PAT lives only in the Secret ci-listener-pat.
+          The config's sha256 goes into the Pod template annotation, so any config change recreates the Pod via the Deployment. The PAT works the same way: present.yml computes
+          github_runner_listener_pat_sha256 in a no_log task and passes it in; this template only takes the hash and never touches the PAT.
+      - ServiceAccount ci-listener is only for the listener's Deployment; the Pod mounts the token (it needs the kube API).
+      - The Role is only in ci-runners: create and delete pods (admission locks the template of the Pods it creates), secrets only create and delete
+          (the JIT config Secrets, with no get, list or watch, so it cannot read any Secret in the namespace), and events create.
+          No subresources at all: no pods/exec, pods/attach, pods/log, and no pods/ephemeralcontainers.
+      - The ClusterRole only reads node utilization: nodes/stats get (the kubelet's /stats/summary) and nodes get (the Node's status.capacity).
+          It does not get nodes/proxy (which leads to running commands in containers via the kubelet).
+      - Deployment: 1 replica, strategy Recreate (the quota's 22 Pods are full when 20 runners, the listener and the probe are all present,
+          so the extra Pod from RollingUpdate would be blocked by the quota). The PAT is mounted as a file only from the Secret ci-listener-pat, not through environment variables.
+      - Like the runner, DNS uses public nameservers (dnsPolicy: None) and does not depend on CoreDNS; the NetworkPolicy allows port 53 to those addresses. #}
 {% set res = github_runner_listener_resources %}
 {% set config = {
   'repos': github_runner_repos | map(attribute='url') | map('regex_replace', '^https://github[.]com/', '') | list,
@@ -188,7 +188,7 @@ spec:
         - name: pat
           secret:
             secretName: ci-listener-pat
-            # fsGroup 讓非 root 的 listener 讀得到；其他人讀不到
+            # fsGroup lets the non-root listener read it; nobody else can
             defaultMode: 0440
         - name: config
           configMap:

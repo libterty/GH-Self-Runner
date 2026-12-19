@@ -30,7 +30,7 @@
 | 6 | 新 repo | 跑自我檢查 | 不變 | 8 |
 | 7 | 新 repo | `CI_SELF_HOSTED=true` | 搬過去的 job 跑在共用池 | 9 |
 
-**第 2 步的 PR 一定要在第 5 步之前合併進新 repo 的預設分支。** 探測照 repo 清單 dispatch 每個 repo 的 `ci-probe.yml`，`workflow_dispatch` 只認預設分支上有的檔案；先部署的話新 repo 的探測每一輪都是 `dispatch_failed`，「runner 不能接 job」告警會一直 Firing。
+**第 2 步的 PR 一定要在第 5 步之前合併進新 repo 的預設分支。** 探測照 repo 清單 dispatch 每個 repo 的 `ci-probe.yml`，`workflow_dispatch` 只認預設分支上有的檔案；先部署的話新 repo 的探測每一輪都是 `dispatch_failed`，「Runner cannot pick up jobs」告警會一直 Firing。
 
 出事時隨時可以照〈回退〉把 `CI_SELF_HOSTED` 改回 `false`，不用開 PR。
 
@@ -242,7 +242,7 @@ listener 要在新 repo 建 scale set、查排隊，探測要在新 repo dispatc
 
 ## 8. 跑自我檢查
 
-照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈跑隔離的自我檢查〉，`-R` 換成 `$owner/$repo`。最後一行要是 `失敗 0 項`。**有任何 `[失敗]` 就不要切換**，把整段輸出給管理者。
+照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈跑隔離的自我檢查〉，`-R` 換成 `$owner/$repo`。最後一行要是 `0 failed`。**有任何 `[FAIL]` 就不要切換**，把整段輸出給管理者。
 
 **`workflow_dispatch` 只認預設分支上有的 workflow 檔。** 〈改新 repo 的 workflow〉的 PR 還沒合併時 `gh workflow run` 會說找不到這個 workflow。
 
@@ -250,7 +250,7 @@ listener 要在新 repo 建 scale set、查排隊，探測要在新 repo dispatc
 
 ## 9. 切換
 
-前提：〈跑自我檢查〉`失敗 0 項`。以下在 Mac 上做。
+前提：〈跑自我檢查〉`0 failed`。以下在 Mac 上做。
 
 1. 請那個 repo 的 admin 設 repo variable：
 
@@ -330,7 +330,7 @@ gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 
 - 〈前提檢查〉任一項不成立，或有人要讓 runner 上的 job 用 secret、`write` 權限、docker 或跑部署。
 - 有人要把共用池服務的 repo 改成 public。先照〈拿掉一個 repo〉拿掉，再改。部署時的 private 檢查只在跑 `make deploy-runner` 那一刻有效。
-- 自我檢查有任何一項 `[失敗]`，卻有人要把 `CI_SELF_HOSTED` 設成 `true`。
+- 自我檢查有任何一項 `[FAIL]`，卻有人要把 `CI_SELF_HOSTED` 設成 `true`。
 - 有人為了加 repo 要求調高 `github_runner_max_runners` 或 quota，卻沒看過主機的資源或管理者還沒同意。
 - 新 repo 的 scale set 名稱跟既有的撞名，或 GitHub 上出現不認得的 scale set 或 runner。
 - PAT 被貼到聊天室、issue 或其他留存的地方。照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈換 token〉處理。

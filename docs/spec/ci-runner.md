@@ -372,7 +372,7 @@ GIVEN 某個被服務 repo 的 `CI_SELF_HOSTED` 是 `true`，WHEN listener 起�
 
 - 那個 repo 要上共用池的 job 一直排隊。
 - 那個 repo 的 required check 不會出結果，直到 GitHub 的排隊逾時（24 小時，未對照官方文件驗證）把 job 取消。
-- 探測逾時，「runner 不能接 job」告警在 15 分鐘內 Firing（見 [`observability.md`](./observability.md)〈CI 的告警與 dashboard〉）。
+- 探測逾時，「Runner cannot pick up jobs」告警在 15 分鐘內 Firing（見 [`observability.md`](./observability.md)〈CI 的告警與 dashboard〉）。
 
 PAT 到期、被撤銷，或建立者失去 repo admin 時，listener 開不了 session、發不了 JIT 設定、REST 也查不到排隊，CI 一直排隊。
 
@@ -387,7 +387,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 - 改成 `false` 而不是刪掉：組織層級若有同名的 variable，刪掉 repo 的之後會改讀組織的值。
 - 切換是手動改變數，不會自動溢出到 GitHub-hosted。改變數不會讓已經排隊的 job 重新選 runner：已經排隊的 run 要取消，在正確的 commit 上重新觸發。rerun 保留原事件的 SHA 與 ref；rerun 仍帶舊的 scale set 標籤時改用新觸發。
 - `runner-selftest.yml` 的 `runs-on` 不看開關，回退期間不要觸發它。
-- `ci-probe.yml` 跟著開關跑到 `ubuntu-latest`：**回退期間探測量到的是 GitHub-hosted，共用池壞了「runner 不能接 job」也不會響**，而且每輪都花 GitHub-hosted 的分鐘數。
+- `ci-probe.yml` 跟著開關跑到 `ubuntu-latest`：**回退期間探測量到的是 GitHub-hosted，共用池壞了「Runner cannot pick up jobs」也不會響**，而且每輪都花 GitHub-hosted 的分鐘數。
 
 ### 移除共用池
 
@@ -436,7 +436,7 @@ GitHub 沒辦法把某個 workflow 的 run 從 Actions 列表隱藏，探測每 
 - **刪除**：`success` 的探測 run 在印完樣本之後刪掉，印 `probe_run_deleted`（`repo`、`run_id`）。刪除前重新讀那個 run：標題、workflow 路徑、事件對不上 `probe_id` 就不刪；還沒 `completed` 就每 10 秒再看一次，最多 1 分鐘，仍未結束就不刪；結束了但 `conclusion` 不是 `success` 也不刪，留下 log。不刪或刪除失敗都印 `probe_delete_failed`（`repo`、`run_id`，加上 `reason`：`not_owned`、`not_completed`、`not_success`，或 `http_status`；刪除回 404 代表已經不在，一樣只記事件），樣本仍是 `success`，不重試。
 - `timeout`、`dispatch_failed`、`poll_failed`、`id_mismatch` 的 run 不刪，留在 GitHub 上查 log。
 - 探測真的觸發時，run 從開始到被刪的幾十秒內仍會出現在列表上。
-- **偵測延遲**：剛有真實 job 之後 runner 才壞掉，最多再 10 分鐘才會重新探測，探測又要等 15 分鐘逾時才算失敗，「runner 不能接 job」最慢約 25 分鐘才響；沒有真實 job 的時段是 15 到 20 分鐘。
+- **偵測延遲**：剛有真實 job 之後 runner 才壞掉，最多再 10 分鐘才會重新探測，探測又要等 15 分鐘逾時才算失敗，「Runner cannot pick up jobs」最慢約 25 分鐘才響；沒有真實 job 的時段是 15 到 20 分鐘。
 - 被服務的 repo 各有一支 `ci-probe.yml`（範本在 `examples/consumer-workflows/ci-probe.yml`），`permissions: {}`，job 只印出 `probe_id`，`timeout-minutes: 2`。檔名、`run-name`、`probe_id` 輸入是探測程式認的合約。
 
 **真實 job 的排隊時間（對帳）**

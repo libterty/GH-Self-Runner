@@ -1,13 +1,14 @@
-# 套用 CI 的 dashboard 與告警規則之前，唯讀確認 Grafana 已經帶著兩個 sidecar（present.yml 在改任何東西之前 include）。
-# 沒有 sidecar 的 Grafana（observability 還沒裝，或還是舊版的 release）不會收 ConfigMap，
-# 套用了也沒有 dashboard、沒有告警，而且不會有任何錯誤。所以先停下，請先跑 make deploy-observability。
-# Deployment 與 sidecar 的名稱在 group_vars/all/github_runner.yml（tests/test_lgtm_charts.py 對照 chart render 的結果）。
+# Before applying the CI dashboard and alert rules, check read-only that Grafana already has both sidecars (present.yml includes this before
+# changing anything).
+# A Grafana without the sidecars (observability not installed yet, or still an old release) does not load ConfigMaps,
+# so applying them yields no dashboard and no alerts, and no error at all. Stop first and ask to run make deploy-observability.
+# The Deployment and sidecar names are in group_vars/all/github_runner.yml (tests/test_lgtm_charts.py checks them against the rendered chart).
 - name: Find out whether the cluster can be read
   ansible.builtin.include_role:
     name: kube
     tasks_from: detect.yml
 
-# 輸出：Deployment 名稱、後面接 init container 的名稱（原生 sidecar 在 initContainers）；Deployment 不在就是空的
+# Output: the Deployment name followed by the init container names (native sidecars are in initContainers); empty if the Deployment does not exist
 - name: Read the sidecars of the Grafana Deployment
   ansible.builtin.command:
     argv:
@@ -29,15 +30,16 @@
 - name: Warn that Grafana was not looked at in this dry-run
   ansible.builtin.debug:
     msg: >-
-      [WARNING] --check：叢集還不存在（k3s 沒裝或 API 沒回應），沒有確認 Grafana 有沒有 dashboard 與告警的 sidecar；
-      正式跑時沒有的話會停下，請先跑 make deploy-observability ENV=<環境>。
+      [WARNING] --check: the cluster does not exist yet (k3s is not installed or the API does not respond), so it was not confirmed whether
+      Grafana has the dashboard and alert sidecars;
+      a real run stops if they are missing, so run make deploy-observability ENV=<env> first.
   when: not (kube_cluster_reachable | bool)
 
 - name: Warn that Grafana is not ready in this dry-run
   ansible.builtin.debug:
     msg: >-
-      [WARNING] --check：{{ lgtm_namespace }} 裡的 Grafana 還沒有 dashboard 與告警的 sidecar
-      （observability 還沒裝，或這次 site.yml 才會裝）；正式跑時沒有的話會停下。
+      [WARNING] --check: Grafana in {{ lgtm_namespace }} does not have the dashboard and alert sidecars yet
+      (observability is not installed, or only this site.yml run will install it); a real run stops if they are still missing.
   when:
     - kube_cluster_reachable | bool
     - ansible_check_mode
@@ -52,10 +54,10 @@
          and github_runner_grafana_alerts_sidecar in github_runner_grafana_read.stdout.split())
         or ansible_check_mode
     fail_msg: >-
-      {{ lgtm_namespace }} 沒有帶 dashboard 與告警 sidecar（{{ github_runner_grafana_dashboard_sidecar }}、
-      {{ github_runner_grafana_alerts_sidecar }}）的 Grafana（Deployment {{ github_runner_grafana_deployment }}
-      的 init container 是「{{ github_runner_grafana_read.stdout | default('') }}」）。
-      沒有 sidecar，CI 的 dashboard 與告警規則放了也不會進 Grafana。共用池什麼都還沒部署；
-      先跑 make deploy-observability ENV=<環境>，再重跑。
+      {{ lgtm_namespace }} has no Grafana with the dashboard and alert sidecars ({{ github_runner_grafana_dashboard_sidecar }},
+      {{ github_runner_grafana_alerts_sidecar }}) (the init containers of Deployment {{ github_runner_grafana_deployment }}
+      are "{{ github_runner_grafana_read.stdout | default('') }}").
+      Without the sidecars, the CI dashboard and alert rules would never reach Grafana. Nothing of the shared pool has been deployed;
+      run make deploy-observability ENV=<env> first, then rerun.
     quiet: true
   when: kube_cluster_reachable | bool

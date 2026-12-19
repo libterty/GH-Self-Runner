@@ -1,12 +1,12 @@
-{# ci-runners 的 namespace 與在 listener 之前就要擋好的東西（docs/spec/ci-runner.md〈部署與註冊〉）：
-   - Namespace：Pod Security enforce restricted（warn、audit 也是），少了非 root、不提權、seccomp 的 Pod 建不起來。
-   - ResourceQuota：所有 Pod 的 limits 合計與 Pod 數（〈資源上限〉）。有了它，沒寫 requests 與 limits 的 Pod 會被拒絕。
-   - ServiceAccount ci-runner：listener 建的 runner Pod 用（admission 只允許它），不綁任何 Role，也不掛 token。
-   - NetworkPolicy：只選 runner Pod（component: runner）。之後在這個 namespace 加要連 k3s API 的 Pod 時不能被它選中。
-     podSelector 的每個 label 都要由 ci-runner-admission.yaml.j2 鎖住，否則 listener 能建出不受它限制的 Pod。
-     不接受任何 ingress；egress 只放行 0.0.0.0/0 扣掉私有與本機網段（〈runner Pod 的網路〉）。
-   - PriorityClass：cluster 層級，runner Pod 用。比預設低、不搶佔（〈資源上限〉）。
-     Namespace 一定要留在第一份文件：present.yml 先單獨套用第一份。 #}
+{# The ci-runners namespace and what must be blocked before the listener starts (docs/spec/ci-runner.md〈部署與註冊〉):
+      - Namespace: Pod Security enforce restricted (warn and audit too); a Pod missing non-root, no privilege escalation or seccomp cannot be created.
+      - ResourceQuota: the sum of all Pods' limits and the Pod count (〈資源上限〉). With it, a Pod without requests and limits is rejected.
+      - ServiceAccount ci-runner: used by the runner Pods the listener creates (admission only allows it), bound to no Role, no token mounted.
+      - NetworkPolicy: selects runner Pods only (component: runner). A Pod added to this namespace later that needs the k3s API must not be selected by it.
+          Every label in the podSelector must be locked by ci-runner-admission.yaml.j2, or the listener could create a Pod this policy does not restrict.
+          No ingress is accepted; egress only allows 0.0.0.0/0 minus private and local ranges (〈runner Pod 的網路〉).
+      - PriorityClass: cluster-scoped, used by runner Pods. Lower than the default and non-preempting (〈資源上限〉).
+          The Namespace must stay in the first document: present.yml applies the first document alone first. #}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -54,8 +54,8 @@ spec:
       app.kubernetes.io/name: ci-runner
       app.kubernetes.io/component: runner
   policyTypes: [Ingress, Egress]
-  # 不寫 ingress：policyTypes 有 Ingress 又沒有規則就是全擋。寫成 ingress: [] 時 API server 會把它拿掉，
-  # kubectl diff 每次都看到差異，重跑就不會是 changed=0
+    # No ingress: policyTypes has Ingress with no rules, which blocks everything. When written as ingress: [], the API server drops it,
+    # kubectl diff then shows a difference every time, and a rerun would not be changed=0
   egress:
     - to:
         - ipBlock:
@@ -74,4 +74,4 @@ metadata:
 value: {{ github_runner_priority_value }}
 preemptionPolicy: Never
 globalDefault: false
-description: CI runner 的 Pod：比預設低、不搶佔，資源不夠時先讓給其他服務
+description: Pods of the CI runner, lower than the default and non-preempting, so other services get resources first when they run short

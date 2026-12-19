@@ -1,61 +1,65 @@
-# self-hosted CI runner 的共用池（roles/github_runner，deploy_runner.yml）：k3s 裡 ci-runners namespace 的
-# listener 與它依需求建出來的 runner Pod。規格見 docs/spec/ci-runner.md，操作見 docs/runbook/runbook-ci-runner.md。
-# runner 版本在 versions.yml。
+# Shared pool of self-hosted CI runners (roles/github_runner, deploy_runner.yml): the listener in the ci-runners namespace of k3s
+# and the runner Pods it creates on demand. See docs/spec/ci-runner.md for the spec and docs/runbook/runbook-ci-runner.md for operations.
+# The runner version is in versions.yml.
 
-# present 部署共用池；absent 刪掉 namespace 與 cluster 層級的物件。
-# 全部移除：make remove-runner ENV=<環境>（不要 PAT，不讀加密檔）
+# present deploys the shared pool; absent deletes the namespace and the cluster-scoped objects.
+# Remove everything: make remove-runner ENV=<env> (no PAT, does not read the encrypted files)
 github_runner_state: present
 
-# deploy_runner.yml 只接受這些環境的 inventory（inventories/<環境>/ 的目錄名稱），其他環境一律停
+# deploy_runner.yml only accepts the inventories of these environments (directory names under inventories/<env>/); any other environment stops
 github_runner_environments: [local]
 
-# runner 的 namespace（Pod Security restricted）
+# Namespace of the runners (Pod Security restricted)
 github_runner_namespace: ci-runners
 
-# 共用池服務的 repo。每筆：
-#   name：跟 GitHub 上的 repo 名稱相同（小寫英數與連字號），listener 的 scale set 名稱是 <name>-push 與 <name>-pr
-#   url：repo 的網址 https://github.com/<owner>/<repo>（repo 層級，不是組織層級）
-# 沒有 Pod 數：同時最多幾個 runner 由 github_runner_max_runners 與 listener 的降載決定。
-# repo 一定要是 private：部署前不帶憑證查 GitHub API，回 404 才部署。
-# 加減 repo 時，roles/github_runner/files/ci-runner-alerts.yaml 的 ci-runner-probe-failing 要一起改（測試會擋）。
+# The repos the shared pool serves. Each entry:
+#   name: the same as the repo name on GitHub (lowercase letters, digits and hyphens); the listener's scale set names are <name>-push and <name>-pr
+#   url: the repo URL https://github.com/<owner>/<repo> (repo level, not organization level)
+# There is no Pod count: how many runners may run at once is decided by github_runner_max_runners and the listener's throttling.
+# A repo must be private: before deployment the GitHub API is queried without credentials, and only a 404 lets the deployment proceed.
+# When adding or removing a repo, also change ci-runner-probe-failing in roles/github_runner/files/ci-runner-alerts.yaml (a test enforces this).
 github_runner_repos:
   - name: floci-bedrock-cli-demo-ci
     url: https://github.com/libterty/floci-bedrock-cli-demo-ci
 
-# ci-runners 的 ResourceQuota：namespace 裡所有 Pod（runner、listener、探測）的 limits 合計與 Pod 數上限。
-# playbook 套用前先算合計，放不進就停下。值是 20 個 runner 加 listener 與探測剛好的合計；quota 不擋超賣，
-# 節點放不下時靠 Guaranteed、PriorityClass、Memory QoS 與 listener 的降載保護。
-# Pod 數上限是為了不吃掉節點的 max pods（k3s 預設 110）。各環境的實際值在 inventory 的主機層覆寫
+# ResourceQuota of ci-runners: the sum of the limits of all Pods in the namespace (runner, listener, probe) and the Pod count limit.
+# The playbook calculates the sum before applying and stops if it does not fit. The values are exactly the sum for 20 runners plus the
+# listener and probe; the quota does not stop overcommit,
+# and when the node cannot fit them, Guaranteed QoS, the PriorityClass, Memory QoS and the listener's throttling protect it.
+# The Pod count limit keeps the node's max pods (k3s default 110) from being used up. The actual value per environment is overridden at the
+# host level in the inventory
 github_runner_quota_cpu_millicores: 40500
 github_runner_quota_memory_mib: 41472
 github_runner_quota_pods: 22
-# ephemeral-storage 的總額：20 個 runner、listener、探測的 requests 與 limits 各自加總
-# （tests/test_github_runner.py 驗證加總）。有了這兩項，沒寫 ephemeral-storage 的 Pod 會被拒絕
+# The ephemeral-storage totals: the requests and limits of 20 runners, the listener and the probe, each summed
+# (tests/test_github_runner.py verifies the sums). With these two entries, a Pod without ephemeral-storage is rejected
 github_runner_quota_ephemeral_storage_requests_mib: 41040
 github_runner_quota_ephemeral_storage_limits_mib: 512192
-# 每個 runner Pod 的 requests 與 limits。2026-12-11 依實測調整：在 1 核上限下有 21% 的時間被節流，
-# 記憶體尖峰 886Mi。記憶體 requests 貼近尖峰：節點的記憶體 limits 超賣時，
-# kubelet 記憶體吃緊時先趕「用量超過 requests 最多」的 Pod。節點的 requests 放不下的 runner Pod 停在 Pending 等
+# Requests and limits of each runner Pod. Adjusted on 2026-12-11 from measurements: under a 1-core limit it was throttled 21% of the time,
+# and memory peaked at 886Mi. Memory requests are close to the peak: when the node's memory limits are overcommitted,
+# the kubelet under memory pressure evicts the Pods that exceed their requests the most first. A runner Pod whose requests do not fit on the
+# node stays Pending and waits
 github_runner_pod_resources:
   requests: {cpu_millicores: 500, memory_mib: 1024, ephemeral_storage_mib: 2048}
   limits: {cpu_millicores: 2000, memory_mib: 2048, ephemeral_storage_mib: 25600}
-# runner Pod 用的 PriorityClass：比預設（0）低，而且不搶佔。
-# 資源不夠時 runner 排不上就等；kubelet 因記憶體吃緊要趕 Pod 時，同樣超用 requests 的情況下先趕 runner。
-# kernel 的 OOM killer 不看 PriorityClass，看的是 QoS 與 requests。
-# value 建立後不能改：要改就換一個 name，並手動刪掉舊的 PriorityClass
+# PriorityClass for runner Pods: lower than the default (0) and non-preempting.
+# When resources run short, a runner that cannot be scheduled waits; when the kubelet must evict Pods because of memory pressure, runners go
+# first among Pods equally over their requests.
+# The kernel OOM killer ignores the PriorityClass and looks at QoS and requests.
+# The value cannot be changed after creation: to change it, use a new name and delete the old PriorityClass by hand
 github_runner_priority_class: ci-runner-low
 github_runner_priority_value: -100
 
-# runner Pod 的 DNS：dnsPolicy: None，只用這些公網 nameserver，不走叢集的 CoreDNS。
-# 一定要是公網位址（tests/test_github_runner.py 會擋私有、本機、link-local）：私有位址會被下面的
-# NetworkPolicy 擋掉，也不能為了它開例外。代價是 job 查不到內網的主機名稱。
+# DNS of runner Pods: dnsPolicy: None, using only these public nameservers and not the cluster's CoreDNS.
+# They must be public addresses (tests/test_github_runner.py rejects private, local and link-local ones): private addresses would be blocked by the
+# NetworkPolicy below, and no exception should be opened for them. The cost is that jobs cannot resolve internal hostnames.
 github_runner_nameservers:
   - 1.1.1.1
   - 8.8.8.8
 
-# NetworkPolicy 的 egress 只放行公網：0.0.0.0/0 扣掉這些網段。涵蓋叢集（k3s_cluster_cidr 與
-# k3s_service_cidr 都在 10.0.0.0/8，tests/test_github_runner.py 會確認）、主機與內網、本機、
-# link-local 與 CGNAT。叢集只有 IPv4，Pod 沒有 IPv6 位址，不列 IPv6
+# The NetworkPolicy egress only allows the public internet: 0.0.0.0/0 minus these ranges. They cover the cluster (k3s_cluster_cidr and
+# k3s_service_cidr are both in 10.0.0.0/8, which tests/test_github_runner.py confirms), the host and internal networks, loopback,
+# link-local and CGNAT. The cluster is IPv4 only and Pods have no IPv6 address, so IPv6 is not listed
 github_runner_denied_networks:
   - 10.0.0.0/8
   - 172.16.0.0/12
@@ -64,33 +68,36 @@ github_runner_denied_networks:
   - 127.0.0.0/8
   - 100.64.0.0/10
 
-# runner Pod 的 ephemeral-storage 上限 25Gi = _work 20Gi + 快取 5Gi + /tmp 1Gi 以內，跟
-# ci-scheduler/internal/kube/pod.go 的暫定值一致；Pod 範本由 listener 建，不在這個 role 裡
+# ephemeral-storage limit of a runner Pod: 25Gi = _work 20Gi + cache 5Gi + /tmp 1Gi at most, the same as
+# the provisional value in ci-scheduler/internal/kube/pod.go; the Pod template is created by the listener and is not in this role
 
-# runner 映像（images/ci-runner/，bundle.yml 建置）。tag 是 runner 版本加上 Dockerfile 與進入點腳本內容的
-# sha256 前 12 碼：改了任何一個檔案就是新的 tag。bundle.yml 把名稱與 tag 寫進 bundle/ci-runner-image，
-# deploy_runner.yml 從那裡讀，不自己算。
+# The runner image (images/ci-runner/, built by bundle.yml). The tag is the runner version plus the first 12 characters of the sha256 of
+# the Dockerfile and entrypoint script contents: changing either file gives a new tag. bundle.yml writes the name and tag into bundle/ci-runner-image,
+# and deploy_runner.yml reads it from there instead of computing it.
 github_runner_image_name: gh-self-runner-runner
 github_runner_image_dir: "{{ playbook_dir }}/images/ci-runner"
 github_runner_image_record: ci-runner-image
-# runner 映像裡的 runner 帳號（官方映像的 uid 與 gid）。映像的 USER 是 runner 這個名稱時
-# kubelet 無法確認不是 root，所以 Pod 一定要寫數字
+# The runner user inside the runner image (uid and gid of the official image). When the image's USER is the name runner,
+# the kubelet cannot confirm it is not root, so the Pod must use the numeric value
 github_runner_uid: 1001
 
-# --- 共用池的 listener（docs/spec/ci-runner.md〈共用一池與 listener〉，templates/ci-listener.yaml.j2）---
-# 工具映像（ci-scheduler/，打成 /listener 與 /probe 兩支 binary）：名稱與 bundle 紀錄檔比照 runner 映像，
-# 部署時（present.yml）從 bundle/ci-tools-image 讀出「名稱:tag」，以 github_runner_tools_image 傳給模板
+# --- Listener of the shared pool (docs/spec/ci-runner.md〈共用一池與 listener〉, templates/ci-listener.yaml.j2) ---
+# The tools image (ci-scheduler/, built into two binaries, /listener and /probe): the name and the bundle record file follow the runner image;
+# at deployment (present.yml) "name:tag" is read from bundle/ci-tools-image and passed to the template as github_runner_tools_image
 github_runner_tools_image_name: gh-self-runner-tools
 github_runner_tools_image_record: ci-tools-image
-# 工具映像（distroless static nonroot）的使用者
+# The user of the tools image (distroless static nonroot)
 github_runner_listener_uid: 65532
-# 共用池同時最多幾個 runner Pod（listener 的 hardMax，程式不另設上限）：20 個 runner 的 limits 是 40 核、
-# 40960Mi，quota 剩下的 500m、512Mi 留給 listener 與探測 Pod（validate.yml 與 tests/test_ci_listener_templates.py
-# 算加總）。節點的 requests 放不下的 runner Pod 停在 Pending 等，不算失敗
+# The maximum number of runner Pods in the shared pool at once (the listener's hardMax; the program sets no other limit): the limits of 20
+# runners are 40 cores
+# and 40960Mi, and the 500m and 512Mi left in the quota go to the listener and probe Pods (validate.yml and tests/test_ci_listener_templates.py
+# compute the sums). A runner Pod whose requests do not fit on the node stays Pending and waits; that is not a failure
 github_runner_max_runners: 20
-# listener 的 JSON 設定（ConfigMap ci-listener-config，ci-scheduler/internal/config/config.go）。暫定值，
-# 依部署環境的實測再調：名額上限最小 2；節點可用記憶體低於 15% 直接降到最小值、CPU 使用率高於 80% 減一個步距，
-# 都沒超過就加一個步距（步距 1）；需求輪詢 15 秒、節點使用率輪詢 30 秒、PR 排隊超過 15 分鐘就不再讓路
+# The listener's JSON config (ConfigMap ci-listener-config, ci-scheduler/internal/config/config.go). Provisional values,
+# to be tuned from measurements in the deployment environment: the slot limit has a minimum of 2; if node available memory is below 15% it
+# drops straight to the minimum, if CPU usage is above 80% it drops one step,
+# and if neither is exceeded it adds one step (step size 1); demand is polled every 15 seconds and node utilization every 30 seconds; a PR
+# that has queued over 15 minutes stops yielding
 github_runner_listener_settings:
   scaleSetPrefix: ""
   capacityMin: 2
@@ -100,54 +107,58 @@ github_runner_listener_settings:
   demandInterval: 15s
   usageInterval: 30s
   maxWait: 15m
-  # 每個 repo 同時最多幾個名額（push 與 PR 兩個 scale set 合計），repoMax 逐 repo 覆寫，鍵是 owner/name。
-  # 上限是嚴格的：用滿時就算池裡有空名額也不分給它
+  # Maximum slots per repo at once (push and PR scale sets combined); repoMax overrides per repo, keyed by owner/name.
+  # The limit is strict: when it is used up, no slot is given to the repo even if the pool has free slots
   perRepoMax: 3
   repoMax: {}
-# listener 的 requests 與 limits。探測 Pod 的 limits 要放進 quota 剩下的部分（300m、256Mi）
+# The listener's requests and limits. The probe Pod's limits must fit in what is left of the quota (300m, 256Mi)
 github_runner_listener_resources:
   requests: {cpu_millicores: 100, memory_mib: 128, ephemeral_storage_mib: 64}
   limits: {cpu_millicores: 200, memory_mib: 256, ephemeral_storage_mib: 128}
 
-# --- 探測 CronJob（templates/ci-probe.yaml.j2，tasks/probe.yml；探測程式見 ci-scheduler/cmd/probe）---
-# 探測 Pod 的 requests 與 limits。limits 是 quota 扣掉 20 個 runner 與 listener 之後剩下的預算（300m、256Mi），
-# validate.yml 把它算進 quota 加總
+# --- Probe CronJob (templates/ci-probe.yaml.j2, tasks/probe.yml; see ci-scheduler/cmd/probe for the probe program) ---
+# Requests and limits of the probe Pod. The limits are the budget left after the quota minus 20 runners and the listener (300m, 256Mi),
+# and validate.yml adds them into the quota sum
 github_runner_probe_resources:
   requests: {cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}
   limits: {cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}
-# 每個 repo 的探測最久等幾分鐘（PROBE_TIMEOUT）。一輪依序探每個 repo，Job 的 activeDeadlineSeconds
-# 是「repo 數 × (這個值 + 1) + 5 分鐘收尾」
+# How many minutes the probe waits for each repo at most (PROBE_TIMEOUT). A round probes the repos in turn, and the Job's activeDeadlineSeconds
+# is "number of repos × (this value + 1) + 5 minutes for wrap-up"
 github_runner_probe_timeout_minutes: 15
-# 某個 repo 在這幾分鐘內有真實 job 在共用池開始跑，就不探測它，印 result covered（那個 job 已經走過整條路）。
-# 0 每輪都探測。成功的探測 run 印完樣本就刪掉
+# If a real job started on the shared pool for a repo within this many minutes, it is not probed and the result covered is printed (that job
+# already went the whole way).
+# 0 probes every round. A successful probe run is deleted as soon as its sample is printed
 github_runner_probe_skip_window_minutes: 10
-# 探測 workflow_dispatch 用的分支：repo 名稱 -> 預設分支，沒列的用 github_runner_probe_default_ref。
-# 不對時探測會回 dispatch_failed
+# The branch used for the probe's workflow_dispatch: repo name -> default branch; repos not listed use github_runner_probe_default_ref.
+# If it is wrong, the probe reports dispatch_failed
 github_runner_probe_refs: {}
 github_runner_probe_default_ref: main
 
-# --- CI 的 Grafana dashboard 與告警規則（roles/github_runner/tasks/grafana_*.yml）---
-# 內容是 roles/github_runner/files/ 的 ci-runner-dashboard.json 與 ci-runner-alerts.yaml，放進 monitoring namespace 的
-# ConfigMap，由 Grafana 的 sidecar 收進去（label 與資料夾的 annotation 名稱在 group_vars/all/lgtm.yml）。
-# ConfigMap 的名稱：dashboard 沿用以前 observability 建的那份，升級時不會多出第二份。
+# --- CI Grafana dashboard and alert rules (roles/github_runner/tasks/grafana_*.yml) ---
+# The content is ci-runner-dashboard.json and ci-runner-alerts.yaml in roles/github_runner/files/, put into ConfigMaps in the monitoring namespace
+# and loaded by Grafana's sidecars (the label and the folder annotation names are in group_vars/all/lgtm.yml).
+# ConfigMap names: the dashboard keeps the name of the one observability used to create, so no second copy appears on upgrade.
 github_runner_grafana_dashboard_configmap: grafana-dashboard-ci-runner
-# CI 的 dashboard 與告警規則放進的 Grafana 資料夾：dashboard 的 ConfigMap 用 lgtm_grafana_folder_annotation 帶這個標題，
-# 告警規則檔（files/ci-runner-alerts.yaml）的 folder 也寫這個（Grafana 依標題找或建，兩邊落在同一個）。
-# 移除共用池時依標題刪掉它（空的才刪）
+# The Grafana folder the CI dashboard and alert rules go into: the dashboard ConfigMap carries this title through lgtm_grafana_folder_annotation,
+# and the folder in the alert rules file (files/ci-runner-alerts.yaml) uses it too (Grafana finds or creates it by title, so both land in the
+# same one).
+# On removal of the shared pool it is deleted by title (only if empty)
 github_runner_grafana_folder: CI
 github_runner_grafana_alerts_configmap: grafana-alert-ci-runner
-# ConfigMap 的 key 就是 sidecar 寫進 Grafana 目錄的檔名。移除時換成只有 deleteRules 的那一份，要用同一個 key，
-# sidecar 才是把同一個檔案換掉，不是多放一個檔案（兩個檔案的規則會互相衝突）
+# The ConfigMap key is the file name the sidecar writes into Grafana's directory. On removal it is replaced by the deleteRules-only one, which
+# must use the same key,
+# so the sidecar replaces the same file instead of adding another (rules in two files would conflict)
 github_runner_grafana_dashboard_key: ci-runner.json
 github_runner_grafana_alerts_key: ci-runner.yaml
-# Grafana 的 Deployment 與 chart 替兩個 sidecar 取的名稱（tests/test_lgtm_charts.py 對照 render 出來的）。
-# 套用前確認它們在，才知道 observability 已經是帶 sidecar 的版本
+# The names of Grafana's Deployment and of the two sidecars the chart gives them (tests/test_lgtm_charts.py checks them against the rendered output).
+# Confirming they exist before applying tells us observability is already a version with the sidecars
 github_runner_grafana_deployment: grafana
 github_runner_grafana_dashboard_sidecar: grafana-init-sc-dashboard
 github_runner_grafana_alerts_sidecar: grafana-init-sc-alerts
-# 移除時等 Grafana 刪掉規則與 dashboard：每 delay 秒問一次，最多 retries 次，之後失敗。
-# 規則：sidecar 寫檔、reload、Grafana 套用 deleteRules，幾秒內；dashboard：sidecar 刪檔並 reload，
-# 沒有 reload 時 provider 每 30 秒掃一次。2 分鐘與 1 分鐘是推測值，沒有在部署環境量過
+# On removal, wait for Grafana to delete the rules and dashboard: ask every delay seconds, at most retries times, and fail after that.
+# Rules: the sidecar writes the file, reloads, and Grafana applies deleteRules, within seconds; dashboard: the sidecar deletes the file and reloads,
+# and without a reload the provider scans every 30 seconds. The 2 minutes and 1 minute are guesses and have not been measured in a deployment
+# environment
 github_runner_grafana_wait_delay_seconds: 5
 github_runner_grafana_alerts_wait_retries: 24
 github_runner_grafana_dashboard_wait_retries: 12

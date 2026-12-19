@@ -1,18 +1,18 @@
-{#- 鎖住 listener 建的 Pod 與它寫的 Secret（docs/spec/ci-runner.md〈權限分開〉）。參數：github_runner_image（runner 映像，名稱加 tag）。
-   兩組 policy 加 binding：ci-runner-pod-template 管 Pod，ci-listener-secrets 管 Secret（說明在那一組的上方）。
+{#- Lock down the Pods the listener creates and the Secrets it writes (docs/spec/ci-runner.md〈權限分開〉). Parameter: github_runner_image (the runner image, name plus tag).
+      Two policies plus bindings: ci-runner-pod-template governs Pods, ci-listener-secrets governs Secrets (explained above that one).
 
-   listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret、用任何 ServiceAccount、要 GPU、
-   用 system-* 優先級搶佔同機的服務，
-   所以只准它建出「範本」的樣子。只對 system:serviceaccount:<namespace>:ci-listener 建的 Pod 生效
-   （matchConditions）；其他身分建的 Pod（管理者、其他 controller）完全不經過這些規則。
+      A listener that can create Pods can have a Pod mount any Secret in the same namespace, use any ServiceAccount, request a GPU,
+      or preempt services on the same machine with a system-* priority,
+      so it may only create Pods that look like the template. This only applies to Pods created by system:serviceaccount:<namespace>:ci-listener
+      (matchConditions); Pods created by other identities (admins, other controllers) never go through these rules.
 
-   CEL 的寫法：可省略的欄位一律先 has() 再讀；failurePolicy: Fail 會把運算式出錯當成拒絕，
-   但 matchConditions 擋在前面，出錯也只會連累 listener。
-   不拼接 containers 與 initContainers 兩個 list（型別在真的 apiserver 上不一定對得起來），兩個各自檢查。
-   seccomp 只准 RuntimeDefault：Pod Security restricted 也接受 Localhost，但 Localhost 能指向主機上任何設定檔，
-   runner Pod 不用 AppArmor，seccomp 是唯一的系統呼叫限制，所以鎖死成 containerd 的預設。
-   ephemeralContainers 不檢查：只能經 pods/ephemeralcontainers 子資源加，Pod CREATE 帶不進來，
-   而 listener 的 Role 沒有那個子資源。 -#}
+      CEL style: always check optional fields with has() before reading them; failurePolicy: Fail treats an expression error as a denial,
+      but matchConditions guard the front, so an error only affects the listener.
+      The containers and initContainers lists are not concatenated (the types do not always line up on a real apiserver); each is checked separately.
+      seccomp may only be RuntimeDefault: Pod Security restricted also accepts Localhost, but Localhost can point to any profile on the host,
+      and runner Pods use no AppArmor, so seccomp is the only syscall restriction, which is why it is locked to containerd's default.
+      ephemeralContainers are not checked: they can only be added through the pods/ephemeralcontainers subresource, which a Pod CREATE cannot carry,
+      and the listener's Role has no such subresource. -#}
 {%- macro every_container(predicate) -%}
 (object.spec.containers.all(c, {{ predicate }})
 && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, {{ predicate }})))
@@ -25,8 +25,8 @@
 (has({{ resources }}.limits) && 'nvidia.com/gpu' in {{ resources }}.limits)
 || (has({{ resources }}.requests) && 'nvidia.com/gpu' in {{ resources }}.requests)
 {%- endmacro -%}
-{#- runner NetworkPolicy（ci-runner-namespace.yaml.j2）的 podSelector 選的 label。admission 要鎖住每一個鍵與值：
-   少鎖一個，listener 就能建出 NetworkPolicy 選不到的 Pod，而 namespace 沒有預設拒絕，那個 Pod 的網路完全不受限。 -#}
+{#- The labels selected by the podSelector of the runner NetworkPolicy (ci-runner-namespace.yaml.j2). Admission must lock every key and value:
+      if one is left unlocked, the listener can create a Pod the NetworkPolicy does not select, and since the namespace has no default deny, that Pod's network is not restricted at all. -#}
 {%- set runner_labels = {'app.kubernetes.io/name': 'ci-runner', 'app.kubernetes.io/component': 'runner'} -%}
 {%- set runner_label_checks = [] -%}
 {%- for key, value in runner_labels.items() -%}
@@ -83,26 +83,26 @@ spec:
     - name: jitSecretName
       expression: {{ ("has(object.metadata.name) ? 'jit-' + object.metadata.name : ''") | to_json }}
   validations:
-{{ rule('noHostNetwork', 'listener 建的 Pod 不能用 hostNetwork') }}
-{{ rule('noHostPID', 'listener 建的 Pod 不能用 hostPID') }}
-{{ rule('noHostIPC', 'listener 建的 Pod 不能用 hostIPC') }}
-{{ rule('onlyEmptyDirVolumes', 'listener 建的 Pod 的 volume 只能是 emptyDir（不能是 hostPath、Secret 或其他）') }}
-{{ rule('noHostPath', 'listener 建的 Pod 不能掛 hostPath') }}
-{{ rule('noSecretVolume', 'listener 建的 Pod 不能掛任何 Secret volume') }}
-{{ rule('defaultServiceAccount', 'listener 建的 Pod 的 ServiceAccount 只能是 ci-runner（不綁 Role、不掛 token）') }}
-{{ rule('noTokenMount', 'listener 建的 Pod 一定要明寫 automountServiceAccountToken: false') }}
-{{ rule('runnerImageOnly', 'listener 建的 Pod 的映像只能是 runner 映像 ' ~ github_runner_image) }}
-{{ rule('noGpu', 'listener 建的 Pod 不能要 nvidia.com/gpu') }}
-{{ rule('noRuntimeClass', 'listener 建的 Pod 不能設 runtimeClassName') }}
-{{ rule('runnerPriorityClass', 'listener 建的 Pod 的 priorityClassName 只能是 ' ~ github_runner_priority_class ~ '（不能用 system-* 之類能搶佔的優先級）') }}
-{{ rule('noImagePullSecrets', 'listener 建的 Pod 不能用 imagePullSecrets（runner 映像從 bundle 匯入，不拉 registry）') }}
-{{ rule('notPrivileged', 'listener 建的 Pod 不能是 privileged') }}
-{{ rule('noPrivilegeEscalation', 'listener 建的 Pod 不能 allowPrivilegeEscalation') }}
-{{ rule('podSeccompRuntimeDefault', 'listener 建的 Pod 一定要明寫 Pod 層級的 seccompProfile.type: RuntimeDefault（不能是 Unconfined 或 Localhost）') }}
-{{ rule('containerSeccompRuntimeDefault', 'listener 建的 Pod 的容器若設 seccompProfile，只能是 RuntimeDefault（不能是 Unconfined 或 Localhost）') }}
-{{ rule('noEnvFrom', 'listener 建的 Pod 不能用 envFrom') }}
-{{ rule('secretRefsOwnJit', 'listener 建的 Pod 的 secretKeyRef 只能指向 jit-<Pod 名稱>') }}
-{{ rule('runnerLabels', 'listener 建的 Pod 一定要有 label app.kubernetes.io/name: ci-runner 與 app.kubernetes.io/component: runner（runner 的 NetworkPolicy 靠這兩個 label 選中它）') }}
+{{ rule('noHostNetwork', 'Pods created by the listener must not use hostNetwork') }}
+{{ rule('noHostPID', 'Pods created by the listener must not use hostPID') }}
+{{ rule('noHostIPC', 'Pods created by the listener must not use hostIPC') }}
+{{ rule('onlyEmptyDirVolumes', 'Volumes of Pods created by the listener must be emptyDir only (no hostPath, Secret or anything else)') }}
+{{ rule('noHostPath', 'Pods created by the listener must not mount hostPath') }}
+{{ rule('noSecretVolume', 'Pods created by the listener must not mount any Secret volume') }}
+{{ rule('defaultServiceAccount', 'The ServiceAccount of Pods created by the listener must be ci-runner (no Role bound, no token mounted)') }}
+{{ rule('noTokenMount', 'Pods created by the listener must explicitly set automountServiceAccountToken: false') }}
+{{ rule('runnerImageOnly', 'The image of Pods created by the listener must be the runner image ' ~ github_runner_image) }}
+{{ rule('noGpu', 'Pods created by the listener must not request nvidia.com/gpu') }}
+{{ rule('noRuntimeClass', 'Pods created by the listener must not set runtimeClassName') }}
+{{ rule('runnerPriorityClass', 'The priorityClassName of Pods created by the listener must be ' ~ github_runner_priority_class ~ ' (no preempting priority such as system-*)') }}
+{{ rule('noImagePullSecrets', 'Pods created by the listener must not use imagePullSecrets (the runner image is imported from the bundle, not pulled from a registry)') }}
+{{ rule('notPrivileged', 'Pods created by the listener must not be privileged') }}
+{{ rule('noPrivilegeEscalation', 'Pods created by the listener must not set allowPrivilegeEscalation') }}
+{{ rule('podSeccompRuntimeDefault', 'Pods created by the listener must explicitly set Pod-level seccompProfile.type: RuntimeDefault (not Unconfined or Localhost)') }}
+{{ rule('containerSeccompRuntimeDefault', 'If a container of a Pod created by the listener sets seccompProfile, it must be RuntimeDefault (not Unconfined or Localhost)') }}
+{{ rule('noEnvFrom', 'Pods created by the listener must not use envFrom') }}
+{{ rule('secretRefsOwnJit', 'secretKeyRef of Pods created by the listener may only point to jit-<Pod name>') }}
+{{ rule('runnerLabels', 'Pods created by the listener must have the labels app.kubernetes.io/name: ci-runner and app.kubernetes.io/component: runner (the runner NetworkPolicy selects them by these two labels)') }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -113,14 +113,14 @@ metadata:
 spec:
   policyName: ci-runner-pod-template
   validationActions: [Deny]
-{# listener 的 Role 有 secrets 的 create 與 delete，名稱是動態的 jit-<Pod 名稱>，不能用 resourceNames 限制。
-   沒有這組 policy 時，listener 能刪掉 ci-listener-pat、ci-probe-pat 再用自己的內容重建，或建一個
-   kubernetes.io/service-account-token 的 Secret 讓叢集替別的 ServiceAccount 簽 token。所以只准它寫
-   名稱 jit- 開頭、型別 Opaque 的 Secret（ci-scheduler/internal/kube/pod.go 的 RunnerPod 建的就是這種）。
-   DELETE 時 object 是 null，要看 oldObject。jit Secret 平常由 garbage collector 隨 Pod 刪掉，
-   那是別的身分，不經過這組規則；管理者的 playbook 建 PAT 的 Secret 也一樣。
-   Role 沒有 update 與 patch，仍把 UPDATE 列進來：以後 Role 改了也不會讓它改寫 PAT 的 Secret。
-   apiserver 在 admission 之前就把空的 type 補成 Opaque；這裡照慣例仍先 has()，沒有 type 就拒絕。 #}
+{# The listener's Role has secrets create and delete, and the name is dynamic (jit-<Pod name>), so resourceNames cannot restrict it.
+      Without this policy, the listener could delete ci-listener-pat and ci-probe-pat and recreate them with its own content, or create a
+      kubernetes.io/service-account-token Secret to make the cluster sign a token for another ServiceAccount. So it may only write
+      Secrets whose name starts with jit- and whose type is Opaque (this is what RunnerPod in ci-scheduler/internal/kube/pod.go creates).
+      On DELETE, object is null, so look at oldObject. The jit Secret is normally deleted by the garbage collector along with the Pod,
+      which is a different identity and does not go through this policy; the admin playbook creating the PAT Secrets likewise.
+      The Role has no update or patch, but UPDATE is still listed: if the Role changes later, it still cannot rewrite the PAT Secrets.
+      The apiserver fills an empty type with Opaque before admission; by convention has() is still checked first here, and a missing type is denied. #}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -144,9 +144,9 @@ spec:
       expression: {{ "request.operation == 'DELETE' ? oldObject : object" | to_json }}
   validations:
     - expression: {{ "has(variables.secret.metadata.name) && variables.secret.metadata.name.startsWith('jit-')" | to_json }}
-      message: {{ 'listener 只能建立與刪除名稱 jit- 開頭的 Secret（不能碰 ci-listener-pat、ci-probe-pat 或其他 Secret）' | to_json }}
+      message: {{ 'The listener may only create and delete Secrets whose name starts with jit- (it must not touch ci-listener-pat, ci-probe-pat or other Secrets)' | to_json }}
     - expression: {{ "has(variables.secret.type) && variables.secret.type == 'Opaque'" | to_json }}
-      message: {{ 'listener 只能寫 type: Opaque 的 Secret（不能建 service-account-token 之類的型別）' | to_json }}
+      message: {{ 'The listener may only write Secrets of type: Opaque (not types such as service-account-token)' | to_json }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

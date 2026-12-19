@@ -1,7 +1,7 @@
-{# 移除共用池時換上的告警 ConfigMap：只有 deleteRules，列出 ci-runner-alerts.yaml 的每一個 uid。
-   Grafana 在檔案消失時不會刪 provisioning 建的規則，只有 deleteRules 會刪（刪不存在的規則不會失敗）。
-   所以先換成這一份、等 Grafana 確認規則都沒了，才刪 ConfigMap（grafana_remove.yml）。
-   名稱、label、key 跟 ci-grafana.yaml.j2 的告警那份一樣：sidecar 把同一個檔案換掉，不是多放一個檔案。 #}
+{# The alert ConfigMap swapped in when the shared pool is removed: only deleteRules, listing every uid in ci-runner-alerts.yaml.
+      Grafana does not delete provisioned rules when the file disappears; only deleteRules does (deleting a rule that does not exist does not fail).
+      So swap in this one first, wait until Grafana confirms the rules are gone, and only then delete the ConfigMap (grafana_remove.yml).
+      Name, label and key are the same as the alert ConfigMap in ci-grafana.yaml.j2: the sidecar replaces the same file instead of adding another one. #}
 {% set rules = [] %}
 {% for uid in github_runner_alert_uids %}
 {% set _ = rules.append({'orgId': 1, 'uid': uid}) %}

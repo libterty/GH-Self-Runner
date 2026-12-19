@@ -225,7 +225,7 @@ sudo k3s kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admi
 | 看什麼 | 正常 |
 | --- | --- |
 | **Dashboards → CI** | 一份「CI runner」，標 provisioned |
-| **Alerting → Alert rules** 的 `CI` 資料夾 | 「runner 不能接 job」「探測程式沒有出現」「runner Pod 一直排不上節點」是 Normal；「job 可能卡住（未實作）」「排隊時間超出 SLO」是 Paused |
+| **Alerting → Alert rules** 的 `CI` 資料夾 | 「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」是 Normal；「Job may be stuck (not implemented)」「Queue time exceeds SLO」是 Paused |
 | **Explore** 選 Loki，查 `{namespace="ci-runners"}` | 列得出 listener 與探測的 JSON 事件 |
 
 Grafana 的 admin 密碼由 playbook 第一次部署時在叢集裡產生，不經過 Mac、不進 repo。Secret 被刪掉時下次部署會產生一個新的。

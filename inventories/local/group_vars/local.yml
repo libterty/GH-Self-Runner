@@ -52,7 +52,7 @@ github_runner_listener_settings:
   perRepoMax: 2
   repoMax: {}
 # The probe timeout stays at the default 15 minutes: Rosetta slows runner startup and job runs, but only by tens of seconds to a few minutes,
-# so 15 minutes is wide enough. Making it longer would let one probe cycle exceed 20 minutes and cause false alarms from the "probe is missing"
+# so 15 minutes is wide enough. Making it longer would let one probe cycle exceed 20 minutes and cause false alarms from the "Probe is not running"
 # alert (no probe_cycle for 20 minutes)
 
 # --- Observability ---
