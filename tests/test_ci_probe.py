@@ -21,6 +21,7 @@ from helpers import (
     jinja_env,
     module_of,
     playbook_plays,
+    pool_vars,
     render_docs,
     tasks_in,
     when_holds,
@@ -39,7 +40,7 @@ def _vars(**overrides: Any) -> dict[str, Any]:
     values: dict[str, Any] = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "github_runner_tools_image": TOOLS_IMAGE,
     }
     values.update(overrides)
@@ -133,7 +134,7 @@ def test_a_failed_round_is_not_retried_and_cannot_run_longer_than_the_worst_case
     job = _cronjob()["spec"]["jobTemplate"]["spec"]
     assert job["backoffLimit"] == 0
     # 每個 repo 最壞 15 分鐘逾時加 1 分鐘等刪除；要放得下，再留幾分鐘收尾
-    repos = len(group_vars("github_runner.yml")["github_runner_repos"])
+    repos = len(pool_vars()["github_runner_repos"])
     assert job["activeDeadlineSeconds"] >= repos * 16 * 60
     assert job["activeDeadlineSeconds"] <= (repos * 16 + 10) * 60
     # 三個 repo 時同樣放得下（加 repo 不用改這裡）
@@ -251,7 +252,7 @@ def test_the_timeout_env_matches_the_variable() -> None:
 
 def test_probe_repos_lists_every_repo_with_its_default_branch() -> None:
     repos = _env(_container())["PROBE_REPOS"].split(",")
-    assert repos == ["libterty/floci-bedrock-cli-demo-ci@main"]
+    assert repos == ["example-org/example-repo@main"]
 
 
 def test_probe_repos_uses_the_ref_variable_and_falls_back_to_the_default() -> None:
@@ -275,7 +276,7 @@ def test_probe_repos_uses_the_ref_variable_and_falls_back_to_the_default() -> No
 
 def test_probe_repos_has_one_entry_per_runner_repo_and_no_stray_characters() -> None:
     value = _env(_container())["PROBE_REPOS"]
-    repos = group_vars("github_runner.yml")["github_runner_repos"]
+    repos = pool_vars()["github_runner_repos"]
     assert len(value.split(",")) == len(repos)
     assert re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[A-Za-z0-9_./-]+(,\S+)*", value)
     assert not re.search(r"\s", value)

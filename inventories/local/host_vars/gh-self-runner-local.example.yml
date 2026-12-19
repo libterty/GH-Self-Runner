@@ -1,6 +1,12 @@
 # Copy to gh-self-runner-local.yml (not tracked by git) and fill it in. All values below are examples.
 #
-# This host currently has no required values. The settings shared by local (host architecture, resources) are in ../group_vars/local.yml and are
+# Required: the private repos the shared pool serves (deployment stops while the list is empty). The real list stays in the untracked copy of
+# this file. name = the repo name on GitHub (lowercase); url = https://github.com/<owner>/<repo>.
+github_runner_repos:
+  - name: example-repo
+    url: https://github.com/example-org/example-repo
+#
+# Nothing else is required. The settings shared by local (host architecture, resources) are in ../group_vars/local.yml and are
 # version-controlled;
 # only overrides that belong to this host alone and should not be version-controlled go here, for example the k3s Memory QoS:
 # k3s_memory_throttling_factor: 0.9

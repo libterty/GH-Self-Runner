@@ -11,7 +11,7 @@ import (
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 var minimal = map[string]string{
-	"CI_LISTENER_REPOS":        "example/repo, libterty/floci-bedrock-cli-demo-ci",
+	"CI_LISTENER_REPOS":        "example/repo, example-org/example-repo",
 	"CI_LISTENER_RUNNER_IMAGE": "gh-self-runner-runner:1",
 	"CI_LISTENER_KUBELET_URL":  "https://10.0.0.5:10250",
 	"CI_LISTENER_HARD_MAX":     "20",
@@ -22,7 +22,7 @@ func TestLoadFromEnvAppliesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Repos) != 2 || c.Repos[1] != "libterty/floci-bedrock-cli-demo-ci" {
+	if len(c.Repos) != 2 || c.Repos[1] != "example-org/example-repo" {
 		t.Errorf("repos = %v", c.Repos)
 	}
 	if c.HardMax != 20 || c.PerRepoMax != 3 || len(c.RepoMax) != 0 || c.CapacityMin != 2 || c.CapacityStep != 1 || c.MemAvailableMinPercent != 15 || c.CPUMaxPercent != 80 || c.UsageInterval.D() != 30*time.Second || c.MaxWait.D() != 15*time.Minute || c.DemandInterval.D() != 15*time.Second || c.TokenFile != "/run/ci-listener-pat/token" {

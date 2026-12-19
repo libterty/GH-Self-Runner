@@ -258,6 +258,10 @@ def _local_values() -> dict[str, Any]:
     for path in sorted((ROOT / "group_vars" / "all").glob("*.yml")):
         values.update(load_yaml(path))
     values.update(load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml"))
+    # 服務的 repo 清單只在（不進版控的）host_vars；這裡用範例檔的，等於操作員照範例填完的樣子
+    values.update(
+        load_yaml(INVENTORIES / "local" / "host_vars" / "gh-self-runner-local.example.yml")
+    )
     return values
 
 
