@@ -1,0 +1,3 @@
+# The field manager apply.yml uses for both kubectl diff and kubectl apply (server-side apply).
+# It must not be `kubectl`: see the header of tasks/apply.yml.
+kube_field_manager: gh-self-runner

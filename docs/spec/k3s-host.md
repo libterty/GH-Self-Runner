@@ -157,10 +157,17 @@ The observability stack and the shared pool share one host. When the host runs s
 Every manifest is applied through `roles/kube/tasks/apply.yml`:
 
 1. Write the rendered content to `infra_deploy_dir/manifests/<name>.yaml` (0600).
-2. Compare the content of this run with `k3s kubectl diff --filename -` over stdin. Exit code 0 means no difference, 1 means a difference, and anything above 1 is a failure.
-3. Run `kubectl apply` and report changed only when the exit code is 1.
+2. Compare the content of this run with `k3s kubectl diff --server-side --force-conflicts --field-manager=gh-self-runner --filename -` over stdin. Exit code 0 means no difference, 1 means a difference, and anything above 1 is a failure.
+3. Run `kubectl apply` with the same three flags and report changed only when the exit code is 1.
 
-Changed is not decided from the apply output: client-side apply prints `configured` every time for objects whose defaults the server fills in, such as a ValidatingAdmissionPolicy, even when nothing changed.
+Changed is decided from the diff, not from the apply output.
+
+- **Server-side apply.** The server compares the object with the field owners it records, so defaults the server fills in (a ValidatingAdmissionPolicy, a PV's `claimRef`) do not show up as a difference.
+- **One fixed field manager**, `kube_field_manager: gh-self-runner` in `roles/kube/defaults/main.yml`, used by both diff and apply. It must not be the default `kubectl`: with that manager, `diff --server-side` reports a difference on every run for objects that still carry the client-side `last-applied-configuration` annotation, because the API server keeps syncing that annotation.
+- **`--force-conflicts`.** Fields first written by `kubectl-client-side-apply` (for example `.spec.matchConstraints` of the `ci-runner-admission` policy) would otherwise make the diff fail with a conflict. This role is the only owner of these objects, so taking the fields over is intended.
+- **Size.** Server-side apply stores `managedFields` next to the object. `tests/test_kube_apply.py` checks that every rendered object (dashboard, alerts, admission and the rest) is below 200,000 bytes of JSON.
+- **Migration.** Objects created by the earlier client-side apply change owner on the first deploy, so expect `changed` on the first one or two runs. How kubectl hands over the old field ownership and what happens to the last-applied annotation are verified on `local` separately (see Verification status).
+- The two PAT Secrets are not applied through kube; they already use server-side apply with the default manager and always report changed.
 
 - **Secrets are never applied through kube**, because the manifest is written to a file on the host. Secrets always go to `kubectl` over stdin instead.
 - The caller MUST render the template into a string with `set_fact` and pass that in. Writing `lookup('template')` in the vars of `include_role` is evaluated lazily, so it looks for the template in the `kube` role and picks up the wrong one when names collide (`tests/test_include_role.py` locks this with a real ansible-core).
@@ -253,4 +260,5 @@ A dry-run on a host without k3s still needs a built `bundle/`. `tests/test_check
 
 - **Locked by tests**: every `make check` runs syntax-check, ansible-lint (production profile) and pytest. pytest renders the templates and evaluates the conditions with jinja2 without connecting to a host; `tests/test_check_mode.py` runs a real ansible-core `--check` with no cluster. CI runs the same set.
 - **Verified on `local`** (the arm64 OrbStack machine; there is no production host yet): on 2026-12-18 `make deploy-site ENV=local` ran from a clean machine to `failed=0`, and a second run changed only the two PAT Secrets (recorded in [`ci-runner.md`](ci-runner.md#verification-status)). Checked by hand before that: the system Pods of arm64 k3s v1.37.3+k3s1 come up; an arm64 node can import and run amd64 images (Rosetta); the kubelet's `/stats/summary` reports the node's memory and CPU usage; the kernel has no AppArmor and no PSI, and has cgroup v2.
+- **To be confirmed**: server-side apply in `roles/kube/tasks/apply.yml` on `local`: that the first deploy takes over the fields from `kubectl-client-side-apply`, what happens to the last-applied annotation, and that the following run reports no change.
 - **Not yet verified**: Memory QoS giving runner Pod cgroups `memory.high` on a host; the observability Pods' `.status.qosClass` being `Guaranteed`; any deployment on a native amd64 host.

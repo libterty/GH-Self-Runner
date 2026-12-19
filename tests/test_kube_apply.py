@@ -7,19 +7,32 @@ written to infra_deploy_dir/manifests.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from helpers import (
     ROLES,
     argv_text,
+    group_vars,
     include_role_args,
     jinja_env,
+    load_yaml,
     module_of,
+    pool_vars,
+    render_docs,
+    render_template,
     tasks_in,
     when_holds,
 )
 
 APPLY = ROLES / "kube" / "tasks" / "apply.yml"
+DEFAULTS = ROLES / "kube" / "defaults" / "main.yml"
+# The three flags diff and apply must share (server-side apply, see docs/spec/k3s-host.md)
+SSA_FLAGS = "--server-side --force-conflicts --field-manager={{ kube_field_manager }}"
+# The API server rejects a single object above roughly this many bytes of JSON (etcd request
+# limit is 1.5 MiB; server-side apply also stores managedFields), so stay well below it
+MAX_OBJECT_BYTES = 200_000
 Task = dict[str, Any]
 
 
@@ -43,7 +56,7 @@ def test_apply_writes_the_manifest_under_infra_deploy_dir_then_applies_that_file
     # A manifest may carry configuration content, so only root can read it
     assert (copy["owner"], copy["group"], copy["mode"]) == ("root", "root", "0600")
     assert argv_text(apply_task) == (
-        "k3s kubectl apply --filename "
+        f"k3s kubectl apply {SSA_FLAGS} --filename "
         "{{ infra_deploy_dir }}/manifests/{{ kube_manifest_name }}.yaml"
     )
 
@@ -62,7 +75,7 @@ def test_apply_runs_and_reports_changed_only_when_kubectl_diff_finds_a_differenc
     assert names.index(diff["name"]) < names.index(apply_task["name"])
     # Compare this run's rendered content through stdin: under --check the file is not written, so
     # what is compared is never the old file
-    assert argv_text(diff) == "k3s kubectl diff --filename -"
+    assert argv_text(diff) == f"k3s kubectl diff {SSA_FLAGS} --filename -"
     assert diff["ansible.builtin.command"]["stdin"] == "{{ kube_manifest }}"
     assert diff["check_mode"] is False
     assert diff["changed_when"] is False
@@ -164,3 +177,66 @@ def test_a_dry_run_says_which_manifest_waits_for_its_namespace_or_crd() -> None:
     assert when_holds(warn, **reachable, kube_diff={"rc": 2, "stderr": NS_MISSING}) is True
     assert when_holds(warn, **reachable, kube_diff={"rc": 1, "stderr": ""}) is False
     assert when_holds(warn, kube_cluster_reachable=False, kube_diff={"skipped": True}) is False
+
+
+def test_diff_and_apply_share_one_field_manager_that_is_not_kubectl() -> None:
+    """With the default manager `kubectl`, `diff --server-side` reports a difference forever on
+    objects that still carry the client-side last-applied annotation (the API server keeps
+    syncing it), so every run would apply and report changed. A dedicated manager does not."""
+    manager = load_yaml(DEFAULTS)["kube_field_manager"]
+    assert manager == "gh-self-runner"
+    assert manager not in {"kubectl", "kubectl-client-side-apply"}
+    for task in (_named("Compare with the cluster the manifest"), _named("Apply the manifest")):
+        assert argv_text(task).count("--field-manager={{ kube_field_manager }}") == 1
+        # Without --force-conflicts the diff fails on fields kubectl-client-side-apply still owns
+        assert "--server-side" in argv_text(task) and "--force-conflicts" in argv_text(task)
+    assert jinja_env().from_string("{{ kube_field_manager }}").render(kube_field_manager=manager)
+
+
+def _manifest_vars() -> dict[str, Any]:
+    return {
+        **group_vars("main.yml"),
+        **group_vars("versions.yml"),
+        **group_vars("images.yml"),
+        **group_vars("lgtm.yml"),
+        **pool_vars(),
+        "github_runner_alert_uids": ["a"],
+        "github_runner_tools_image": "gh-self-runner-tools:t",
+        "github_runner_image": "gh-self-runner-runner:2.338.2-0123456789ab",
+        "github_runner_node_ip": "192.0.2.10",
+        "github_runner_listener_pat_sha256": "0" * 64,
+        "role_path": str(ROLES / "github_runner"),
+    }
+
+
+def test_every_rendered_manifest_object_stays_below_the_size_limit() -> None:
+    """Server-side apply stores managedFields next to the object, so a large ConfigMap (the
+    dashboard) is the one that would hit the limit first. Complements MAX_DASHBOARD_BYTES."""
+    variables = _manifest_vars()
+
+    def lookup(kind: str, path: str) -> str:
+        if kind == "ansible.builtin.template":
+            return render_template("github_runner", path, **variables).rstrip("\n")
+        return Path(path).read_text(encoding="utf-8").rstrip("\n")
+
+    templates = [
+        (role, template.name)
+        for role in ("github_runner", "observability_fs")
+        for template in sorted((ROLES / role / "templates").glob("*.yaml.j2"))
+        # Helm values and Grafana provisioning (the alerts travel inside the ConfigMap), not
+        # applied manifests
+        if template.name
+        not in {"alloy.yaml.j2", "grafana.yaml.j2", "loki.yaml.j2", "ci-runner-alerts.yaml.j2"}
+    ]
+    sizes: dict[str, int] = {}
+    for role, name in templates:
+        for doc in render_docs(role, name, **variables, lookup=lookup):
+            key = f"{name}:{doc['kind']}/{doc['metadata']['name']}"
+            sizes[key] = len(json.dumps(doc).encode("utf-8"))
+    largest = max(sizes, key=lambda k: sizes[k])
+    print(f"manifest objects checked: {len(sizes)}, largest: {largest} = {sizes[largest]} bytes")
+    assert len(sizes) > 0
+    assert any(k.startswith("ci-grafana.yaml.j2:ConfigMap") for k in sizes), "dashboard and alerts"
+    assert any(k.startswith("ci-runner-admission") for k in sizes), "admission"
+    too_big = {k: v for k, v in sizes.items() if v >= MAX_OBJECT_BYTES}
+    assert too_big == {}

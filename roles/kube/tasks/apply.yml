@@ -2,9 +2,14 @@
 # The caller must render the template into a variable with set_fact first and pass it in; do not write
 # lookup('template') in vars (lazy evaluation would look for the template in this role, see
 # tests/test_include_role.py).
-# Compare with kubectl diff first and apply only when there is a difference. Do not decide changed from
-# the apply output: client-side apply prints configured every time for objects whose defaults the server
-# fills in, such as a PV's claimRef or a ValidatingAdmissionPolicy, even when the result is identical.
+# Server-side apply with one fixed field manager (kube_field_manager), for both diff and apply.
+# - Not the default manager `kubectl`: with it, `diff --server-side` reports a difference on every run
+#   for objects that still carry the client-side last-applied annotation, which the API server keeps syncing.
+# - --force-conflicts: fields first written by kubectl-client-side-apply (for example the
+#   ValidatingAdmissionPolicy's .spec.matchConstraints) would otherwise make the diff fail with a conflict.
+#   This role is the only owner of these objects, so taking the fields over is intended.
+# Compare with kubectl diff first and apply only when there is a difference; changed is decided from the
+# diff, not from the apply output.
 # Do not use it for a Secret: the manifest is written to a file on the host.
 - name: Write the manifest file for {{ kube_manifest_name }}
   ansible.builtin.copy:
@@ -23,7 +28,15 @@
 # cannot be compared, so it only warns; a real run still fails.
 - name: Compare with the cluster the manifest {{ kube_manifest_name }}
   ansible.builtin.command:
-    argv: [k3s, kubectl, diff, --filename, "-"]
+    argv:
+      - k3s
+      - kubectl
+      - diff
+      - --server-side
+      - --force-conflicts
+      - --field-manager={{ kube_field_manager }}
+      - --filename
+      - "-"
     stdin: "{{ kube_manifest }}"
   register: kube_diff
   changed_when: false
@@ -55,6 +68,9 @@
       - k3s
       - kubectl
       - apply
+      - --server-side
+      - --force-conflicts
+      - --field-manager={{ kube_field_manager }}
       - --filename
       - "{{ infra_deploy_dir }}/manifests/{{ kube_manifest_name }}.yaml"
   changed_when: true

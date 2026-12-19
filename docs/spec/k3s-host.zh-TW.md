@@ -157,10 +157,17 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 所有 manifest 都經 `roles/kube/tasks/apply.yml` 套用：
 
 1. 把 render 好的內容寫到 `infra_deploy_dir/manifests/<名稱>.yaml`（0600）。
-2. 用 `k3s kubectl diff --filename -` 從 stdin 比對這次的內容。結束碼 0 是沒差異、1 是有差異，大於 1 才算失敗。
-3. 結束碼是 1 時才跑 `kubectl apply`，並回報 changed。
+2. 用 `k3s kubectl diff --server-side --force-conflicts --field-manager=gh-self-runner --filename -` 從 stdin 比對這次的內容。結束碼 0 是沒差異、1 是有差異，大於 1 才算失敗。
+3. 結束碼是 1 時才跑帶同樣三個旗標的 `kubectl apply`，並回報 changed。
 
-changed 不看 apply 的輸出判斷：對 ValidatingAdmissionPolicy 這類會由 server 補預設值的物件，client-side apply 每次都印 `configured`，即使結果完全一樣。
+changed 看 diff 判斷，不看 apply 的輸出。
+
+- **Server-side apply。** 由 server 依它記錄的欄位擁有者比對，server 補的預設值（ValidatingAdmissionPolicy、PV 的 `claimRef`）不會被當成差異。
+- **固定一個 field manager**：`roles/kube/defaults/main.yml` 的 `kube_field_manager: gh-self-runner`，diff 與 apply 共用。不能用預設的 `kubectl`：用那個 manager 時，只要物件還帶著 client-side 的 `last-applied-configuration` annotation，`diff --server-side` 每次都回報有差異，因為 API server 會持續同步那個 annotation。
+- **`--force-conflicts`。** 最初由 `kubectl-client-side-apply` 寫入的欄位（例如 `ci-runner-admission` 政策的 `.spec.matchConstraints`）沒有它，diff 會因為衝突而失敗。這些物件只由這個 role 管，接手欄位是預期行為。
+- **大小。** Server-side apply 會把 `managedFields` 存在物件旁邊。`tests/test_kube_apply.py` 檢查每個 render 出來的物件（dashboard、告警、admission 與其他）的 JSON 都小於 200,000 bytes。
+- **遷移。** 先前用 client-side apply 建的物件，第一次部署時換擁有者，前一兩次 run 會是 changed。kubectl 如何接手舊的欄位擁有權、last-applied annotation 會怎麼變，另外在 `local` 驗證（見驗證到哪裡）。
+- 兩個 PAT Secret 不經 kube 套用；它們已經用預設 manager 做 server-side apply，且一律回報 changed。
 
 - **Secret 一律不經 kube 套用**，因為 manifest 會寫成主機上的檔案。Secret 都另外經 stdin 交給 `kubectl`。
 - 呼叫端必須（MUST）先用 `set_fact` 把模板 render 成字串再傳進來。在 `include_role` 的 vars 裡寫 `lookup('template')` 會延遲求值，跑到 `kube` 這個 role 找模板，遇到同名模板就套錯（`tests/test_include_role.py` 用真的 ansible-core 鎖住）。
@@ -253,4 +260,5 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 
 - **測試鎖住的**：每次 `make check` 都跑 syntax-check、ansible-lint（production profile）與 pytest。pytest 用 jinja2 實際 render 模板、求值條件式，不連主機；`tests/test_check_mode.py` 在沒有叢集的情況下用真的 ansible-core 跑 `--check`。CI 跑同一套。
 - **在 `local` 驗過的**（arm64 的 OrbStack 機器；正式主機還沒有）：2026-12-18 `make deploy-site ENV=local` 從乾淨的機器跑到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)）。在那之前手動確認過：arm64 的 k3s v1.37.3+k3s1 的系統 Pod 起得來；arm64 節點能匯入並執行 amd64 映像（Rosetta）；kubelet 的 `/stats/summary` 有節點的記憶體與 CPU 用量；核心沒有 AppArmor 與 PSI，有 cgroup v2。
+- **待確認**：`roles/kube/tasks/apply.yml` 的 server-side apply 在 `local` 的行為：第一次部署是否從 `kubectl-client-side-apply` 接手欄位、last-applied annotation 的下場，以及下一次 run 是否回報無變更。
 - **還沒驗的**：Memory QoS 在主機上讓 runner Pod 的 cgroup 有 `memory.high`；觀測元件 Pod 的 `.status.qosClass` 是 `Guaranteed`；在原生 amd64 主機上的任何部署。
