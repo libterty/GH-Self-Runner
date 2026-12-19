@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""ci.yml 的 ci-ok：彙總每個 job 的結果。branch protection 只要求這一個 check。
+"""ci-ok in ci.yml: aggregate the result of every job.
 
-允許清單：changes 必須 success；其他 job 必須 success，唯一能接受的 skipped 是 PR 上
-path filter 判定沒變（changes 的輸出是 'false'）。其他結果（failure、cancelled、沒有理由的 skipped）
-一律不通過，印出原因並以 1 結束。
-讀環境變數 NEEDS_JSON（workflow 的 toJSON(needs)）與 EVENT_NAME（github.event_name）。
-判斷在 ci_ok()（純函式，tests/test_ci_workflow.py 直接 import 測）。
+Branch protection requires only this one check.
+
+Allow list: changes must be success. Every other job must be success; the only acceptable
+skipped is a pull request where the path filter found no change (the changes output is
+'false'). Any other result (failure, cancelled, skipped without a reason) fails: print the
+reason and exit 1.
+Reads the NEEDS_JSON (the workflow's toJSON(needs)) and EVENT_NAME (github.event_name)
+environment variables.
+The decision lives in ci_ok(), a pure function that tests/test_ci_workflow.py imports directly.
 """
 
 from __future__ import annotations
@@ -14,16 +18,17 @@ import json
 import os
 import sys
 
-# 有 path filter 的 job，跟 ci.yml 裡 changes 的 filter 名稱一一對應
-# （tests/test_ci_workflow.py 鎖住）。
-# 只有這些 job 能因為「PR 沒碰到它的路徑」而合法跳過；test、hygiene 每次都要跑。
+# Jobs that have a path filter; each maps one-to-one to a filter name under changes in ci.yml
+# (locked by tests/test_ci_workflow.py).
+# Only these jobs may be skipped legitimately because the PR did not touch their paths;
+# test and hygiene always run.
 PATH_FILTERED = frozenset({"ansible", "docs", "agent-config", "shell", "go"})
 
 
 def ci_ok(needs: object, event: str) -> list[str]:
-    """回傳不通過的原因，空清單代表通過。"""
+    """Return the reasons the check fails; an empty list means it passes."""
     if not isinstance(needs, dict) or not needs:
-        return ["needs 不是物件或是空的"]
+        return ["needs is not an object or is empty"]
     problems: list[str] = []
 
     def entry(name: str) -> dict:
@@ -32,7 +37,7 @@ def ci_ok(needs: object, event: str) -> list[str]:
 
     changes_ok = entry("changes").get("result") == "success"
     if not changes_ok:
-        problems.append(f"changes 沒有成功（{entry('changes').get('result')!r}）")
+        problems.append(f"changes did not succeed ({entry('changes').get('result')!r})")
     filters = entry("changes").get("outputs")
     filters = filters if isinstance(filters, dict) else {}
 
@@ -44,9 +49,9 @@ def ci_ok(needs: object, event: str) -> list[str]:
             by_path = job in PATH_FILTERED and filters.get(job) == "false"
             if changes_ok and event == "pull_request" and by_path:
                 continue
-            problems.append(f"{job} 被跳過，但這一次沒有合法的理由")
+            problems.append(f"{job} was skipped without a valid reason")
             continue
-        problems.append(f"{job} 的結果是 {result!r}")
+        problems.append(f"{job} result is {result!r}")
     return problems
 
 
@@ -54,14 +59,14 @@ def main() -> int:
     try:
         needs = json.loads(os.environ.get("NEEDS_JSON", ""))
     except json.JSONDecodeError as error:
-        print(f"ci-ok：NEEDS_JSON 不是 JSON（{error}）")
+        print(f"ci-ok: NEEDS_JSON is not JSON ({error})")
         return 1
     problems = ci_ok(needs, os.environ.get("EVENT_NAME", ""))
     for problem in problems:
-        print(f"ci-ok：{problem}")
+        print(f"ci-ok: {problem}")
     if problems:
         return 1
-    print(f"ci-ok：{len(needs)} 個 job 全部通過或依 path filter 合法跳過")
+    print(f"ci-ok: all {len(needs)} jobs passed or were legitimately skipped by the path filter")
     return 0
 
 
