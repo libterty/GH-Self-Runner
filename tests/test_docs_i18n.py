@@ -260,3 +260,115 @@ def test_rulesync_sources_are_skipped(tmp_path):
     _write(tmp_path, {".rulesync/rules/a.md": "[x](./missing.md)\n", "b.md": "# B\n"})
     code, _, counts = _run(tmp_path)
     assert (code, counts) == (0, (1, 0, 0))
+
+
+def test_parentheses_and_escapes_in_targets(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "a.md": "[x](guide(v2).md) [y](a\\_b.md) [z](guide(v3).md)\n",
+            "guide(v2).md": "# G\n",
+            "a_b.md": "# AB\n",
+        },
+    )
+    code, failures, counts = _run(tmp_path)
+    assert code == 1
+    assert len(failures) == 1
+    assert "guide(v3).md" in failures[0]
+    assert counts[1] == 3
+
+
+def test_duplicate_suffix_skips_slugs_already_taken(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "a.md": "[1](b.md#foo-1-1) [2](b.md#foo-2)\n",
+            "b.md": "# Foo\n# Foo\n# Foo-1\n",
+        },
+    )
+    _, failures, _ = _run(tmp_path)
+    assert len(failures) == 1
+    assert "#foo-2" in failures[0]
+
+
+def test_setext_headings_define_anchors(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "a.md": "Top\n===\n\n[1](#top) [2](b.md#install) [3](b.md#usage-notes)\n",
+            "b.md": "Install\n=======\n\nUsage notes\n---\n",
+        },
+    )
+    code, failures, _ = _run(tmp_path)
+    assert (code, failures) == (0, [])
+
+
+def test_html_entities_in_headings(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "a.md": "[ok](b.md#a--b) [bad](b.md#a-amp-b)\n",
+            "b.md": "# A &amp; B\n",
+        },
+    )
+    _, failures, _ = _run(tmp_path)
+    assert len(failures) == 1
+    assert "#a-amp-b" in failures[0]
+
+
+def test_fences_inside_blockquotes_and_lists_are_ignored(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "a.md": (
+                "> ```\n> [x](missing.md)\n> ```\n\n"
+                "1. step\n\n    ```bash\n    [y](missing2.md)\n    ```\n"
+            ),
+        },
+    )
+    code, failures, counts = _run(tmp_path)
+    assert (code, failures) == (0, [])
+    assert counts == (1, 0, 0)
+
+
+def test_code_spans_across_lines_are_ignored(tmp_path):
+    _write(tmp_path, {"a.md": "`example\n[x](missing.md)` and [y](gone.md)\n"})
+    _, failures, counts = _run(tmp_path)
+    assert len(failures) == 1
+    assert "gone.md" in failures[0]
+    assert counts[1] == 1
+
+
+def test_reference_definition_target_on_next_line(tmp_path):
+    _write(tmp_path, {"a.md": "[x][ref]\n\n[ref]:\n  missing.md\n"})
+    code, failures, counts = _run(tmp_path)
+    assert code == 1
+    assert len(failures) == 1
+    assert failures[0].startswith("a.md:3:")
+    assert counts[1] == 1
+
+
+def test_encoded_separators_stay_in_the_path(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "a.md": "[x](guide%23old.md) [y](q%3Fa.md#t)\n",
+            "guide#old.md": "# Old\n",
+            "q?a.md": "# T\n",
+        },
+    )
+    code, failures, _ = _run(tmp_path)
+    assert (code, failures) == (0, [])
+
+
+def test_explicit_html_anchors_are_case_sensitive(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "a.md": "[ok](b.md#Custom) [bad](b.md#custom)\n",
+            "b.md": '# B\n\n<a id="Custom"></a>\n',
+        },
+    )
+    _, failures, _ = _run(tmp_path)
+    assert len(failures) == 1
+    assert "#custom" in failures[0]
