@@ -1,106 +1,106 @@
 ---
 name: software-engineering-principles
-description: 要做設計取捨時使用：加不加抽象層、介面、設定項、相容層或新依賴，要不要重寫或拆掉既有程式，備援或手動路徑怎麼接， 正確性、安全、效能、簡單互相衝突時誰優先；review 時判斷有沒有過度設計、相容層該拆還是該留，也用這份。 另外定義各工程 skill 共用的證據等級（Fact／Hypothesis）與抽象門檻。 照既有結構加一段邏輯、修一個 bug、改文字這類不牽涉上述決定的實作不用載入。 效能看 performance-engineering， 安全看 security-hints，格式、lint、型別、測試門檻看 code-quality-standards。
+description: 'Use when making a design trade-off: whether to add an abstraction layer, an interface, a setting, a compatibility layer or a new dependency; whether to rewrite or remove existing code; how to wire a fallback or manual path; and who wins when correctness, security, performance and simplicity conflict. Also use in review to judge over-engineering and whether a compatibility layer should go or stay. It also defines the evidence levels (Fact, Hypothesis) and the abstraction thresholds shared by the engineering skills. Do not load it for work that involves none of these decisions, such as adding logic within the existing structure, fixing a bug or changing text. For performance see performance-engineering, for security see security-hints, and for formatting, lint, types and test thresholds see code-quality-standards.'
 ---
-# 軟體工程取捨準則
+# Software engineering trade-offs
 
-這份是其他工程 skill 的底層：`performance-engineering`、`security-hints` 都照這裡的優先順序、證據等級與抽象門檻。專案自己的慣例跟這裡衝突時，先看慣例有沒有寫下理由（ADR、spec）；有就照慣例，沒有就提出來問。
+This is the base layer of the other engineering skills: `performance-engineering` and `security-hints` follow the priority order, evidence levels and abstraction thresholds defined here. When a project convention conflicts with this page, check whether the convention has a written reason (an ADR or a spec). If it does, follow the convention; if not, raise it and ask.
 
-一般實作時直接照這些原則寫，不用每次附一段原則說明。偏離原則、或有值得記下的取捨時，才寫出理由。
+In normal work, write code that follows these principles without attaching an explanation each time. Write the reason only when you deviate from a principle or make a trade-off worth recording.
 
-## 衝突時的優先順序
+## Priority order when principles conflict
 
-正確性 ＞ 安全性 ＞ 資料完整性 ＞ 可靠性 ＞ 現有的明確需求 ＞ 簡單、好維護 ＞ 效能 ＞ 可擴充性 ＞ 還沒證實的未來需求
+Correctness > security > data integrity > reliability > existing explicit requirements > simple and maintainable > performance > extensibility > unproven future requirements
 
-- 相容性需求、需求裡明訂的效能目標（延遲、吞吐量）都算「現有的明確需求」。沒有明訂目標時，效能排在簡單之後：同樣簡單的寫法裡選快的那個。
-- 安全排在相容性之前。舊用戶端依賴某個不安全的行為時，先跟需求方講清楚拿掉它的相容性代價，再照 `security-hints` 處理。
-- 為了假設中的未來需求，不能犧牲現在的簡單；為了簡單或效能，也不能犧牲安全。
+- Compatibility requirements and performance targets written in the requirements (latency, throughput) count as "existing explicit requirements". Without a stated target, performance ranks after simplicity: among equally simple options, pick the faster one.
+- Security ranks before compatibility. When old clients depend on insecure behavior, first explain the compatibility cost of removing it to the requester, then handle it following `security-hints`.
+- Do not give up simplicity now for a hypothetical future requirement, and do not give up security for simplicity or performance.
 
-## 證據等級
+## Evidence levels
 
-設計判斷、review finding、效能或安全宣稱，都標出是哪一種：
+Label every design judgment, review finding, and performance or security claim as one of these:
 
-- **Fact**：直接從程式碼、已確認的需求、量測或掃描結果推得出來。附出處：檔案與行號、已確認的 PRD 或 spec、benchmark／profiler 輸出、掃描報告。
-- **Hypothesis**：推測。例如「以後還會加第三個供應商」「這段應該是瓶頸」「應該沒人在用舊版 API 了」。標出來，並寫要什麼證據才能轉成 Fact。
+- **Fact**: follows directly from the code, a confirmed requirement, a measurement or a scan result. Give the source: file and line, the confirmed PRD or spec, benchmark or profiler output, the scan report.
+- **Hypothesis**: a guess. For example "a third provider will be added later", "this part is probably the bottleneck", "nobody uses the old API version anymore". Label it, and say what evidence would turn it into a Fact.
 
-加抽象、拆相容層、宣稱變快、宣稱安全，依據都要是 Fact。直接讀程式碼就看得出來的事（O(N²) 的巢狀迴圈、查詢少了 tenant 條件）本身就是 Fact，不用另外量測。
+Adding an abstraction, removing a compatibility layer, claiming something is faster, and claiming something is secure all need a Fact behind them. Something you can see by reading the code (an O(N^2) nested loop, a query missing its tenant condition) is a Fact in itself and needs no separate measurement.
 
-## 做法
+## Practices
 
-### 只做目前需求要的（YAGNI）
+### Build only what the current requirement needs (YAGNI)
 
-選能完整滿足目前需求的最簡單寫法。抽象層、plugin 機制、設定項、wrapper、adapter、feature flag、extension point，都要有 Fact 撐著才加：問題已經出現，或需求已經確認（寫進已確認的 PRD、排進這次的範圍）。
+Pick the simplest code that fully meets the current requirement. An abstraction layer, plugin mechanism, setting, wrapper, adapter, feature flag or extension point needs a Fact behind it: the problem has already happened, or the requirement is confirmed (written in a confirmed PRD and in scope for this change).
 
-feature flag 的依據另外看變更類型：新功能、功能調整要不要包開關，照 `development-workflow`〈什麼要包功能開關、什麼部署就生效〉的變更分類，那張表就是加開關的依據。其他情況（例如替風險高的修正加一個回退用的開關）才需要另外的 Fact。
+Whether a feature flag is justified also depends on the kind of change: for a new feature or a change to a feature, follow the change classification in [What goes behind a feature switch and what takes effect on deploy](../development-workflow/SKILL.md#what-goes-behind-a-feature-switch-and-what-takes-effect-on-deploy); that table is the reason for adding a switch. Other cases (for example a rollback switch for a risky fix) need their own Fact.
 
-抽象門檻：
+Abstraction thresholds:
 
-- **介面（Protocol）**：至少兩個真的會用到的實作才定。測試替身算一個，前提是測試真的需要換掉它（它會打網路、碰資料庫、或結果不可重現）。只有一個實作、測試也不需要換時，直接依賴具體類別。
-- **擴充點**（註冊表、plugin 載入、用設定檔選實作）：等同類實作到第三個，或「加新實作時不能改呼叫端」成為真實需求，才建。兩個實作直接在組裝的地方選就夠了。
+- **Interface (Protocol)**: define one only when at least two implementations will really be used. A test double counts as one, provided the test really needs to replace the real thing (it calls the network, touches a database, or its result is not reproducible). With one implementation and no test that needs to replace it, depend on the concrete class.
+- **Extension point** (registry, plugin loading, choosing an implementation from a config file): build it only at the third implementation of the same kind, or when "adding an implementation must not change the callers" becomes a real requirement. With two implementations, choose between them where things are wired together.
 
-### 先做出能跑通的最小版本
+### Make the smallest version that runs end to end first
 
-先做出最小、能端到端跑通的版本，再一項項加能力，優化與抽象放最後。核心流程還沒確認能跑之前，不先堆架構與基礎設施；也不為了還沒完成的複雜設計，拆掉一個已經能用的版本。
+First build the smallest version that runs end to end, then add capabilities one by one, with optimization and abstraction last. Do not pile up architecture and infrastructure before the core flow is confirmed to work, and do not tear down a working version for a complex design that is not finished.
 
-### 相容層：真實需求要守，過時的要拆
+### Compatibility layers: keep the real ones, remove the stale ones
 
-- 舊設計已經沒人需要、這次需求也允許改時，拆掉舊路徑、deprecated API、失效的 fallback，並完成遷移。不再疊一層 wrapper 或暫時的 adapter。
-- 真實的相容性需求一定要守：公開 API 的呼叫端、資料庫 migration、還在用舊版的用戶端、滾動部署期間新舊版本同時在線、通訊協定的向後相容。新舊要並存時用 Expand-Contract：先加上新的、讓新舊同時能用，把呼叫端全部遷到新的，確認沒人用舊的之後才拆掉舊的。
-- 「應該沒人在用了」是 Hypothesis。確認之前當成有相容性需求，並提出來問。確認的依據是 API 契約、文件、存取紀錄或部署流程。
+- When nobody needs the old design anymore and the requirement allows changing it, remove the old path, the deprecated API and the dead fallback, and finish the migration. Do not stack another wrapper or temporary adapter.
+- Real compatibility requirements must be kept: callers of a public API, database migrations, clients still on an old version, old and new versions online together during a rolling deployment, backward compatibility of a protocol. When old and new must coexist, use Expand-Contract: add the new one and let both work, move every caller to the new one, and remove the old one only after confirming nobody uses it.
+- "Nobody uses it anymore" is a Hypothesis. Until it is confirmed, treat it as a compatibility requirement and ask. Confirm it from the API contract, the docs, access logs or the deployment process.
 
-### 模組責任要清楚
+### Keep module responsibilities clear
 
-每個模組有一個說得出來的責任。該拆的訊號：業務邏輯跟基礎設施混在一起、規則寫在 HTTP handler 裡、資料庫存取散在各處、跨模組直接讀寫對方的內部狀態、循環依賴、什麼都管的 God object。
+Every module has one responsibility you can state. Signs that something should be split: business logic mixed with infrastructure, rules written inside an HTTP handler, database access scattered everywhere, modules reading and writing each other's internal state, circular dependencies, a God object that handles everything.
 
-拆分是為了降低理解與修改成本。檔案變多了，改一個功能卻要跳更多地方，就是拆過頭。
+Splitting is meant to make code cheaper to understand and change. If there are more files but changing one feature means jumping between more places, it was split too far.
 
-### 先用成熟方案
+### Prefer mature solutions
 
-- 認證、加密、序列化、retry、限流、佇列、輸入驗證、HTTP client、資料庫 migration、可觀察性這類問題，優先用成熟的 library 或框架內建功能。要自己寫，得說得出理由。
-- 加新依賴或自己實作之前，先查既有依賴、框架內建功能、專案裡的 utility 有沒有已經能做的。沒查就寫，結果是同一件事有兩套平行實作。
-- 選依賴看維護狀況、API 穩定度、跟專案的相容性、長期維護成本。目標是整體複雜度低，依賴少不是目標。供應鏈面的檢查（鎖版本、安裝腳本、來源）照 `security-hints`〈供應鏈與 CI〉。
+- For authentication, encryption, serialization, retry, rate limiting, queues, input validation, HTTP clients, database migrations and observability, prefer a mature library or a built-in feature of the framework. Writing your own needs a reason you can state.
+- Before adding a dependency or writing your own, check whether an existing dependency, a framework feature or a utility in the project already does it. Skipping that check leaves two parallel implementations of the same thing.
+- Choose dependencies by maintenance status, API stability, compatibility with the project and long-term maintenance cost. The goal is low overall complexity, not few dependencies. For supply chain checks (pinning versions, install scripts, sources), follow [Supply chain and CI](../security-hints/SKILL.md#supply-chain-and-ci).
 
-### 備援與手動路徑呼叫主路徑，不另外照抄一套
+### Fallback and manual paths call the main path instead of copying it
 
-備援路徑（主要依賴失敗時改走的路）與手動路徑（人工補跑、管理指令、重新處理一批資料）要做的事跟主路徑一樣時，直接呼叫主路徑的程式，只換掉觸發方式或資料來源。不要把主路徑的邏輯複製一份過去改。
+When a fallback path (what runs when the main dependency fails) or a manual path (re-running by hand, an admin command, reprocessing a batch) does the same thing as the main path, call the main path's code directly and change only the trigger or the data source. Do not copy the main path's logic and edit the copy.
 
-照抄的那份會漏掉主路徑後來加的規則，例如新的狀態、新的驗證。備援與手動路徑平常不跑，漏了沒有人會發現，要用的那天才出錯。主路徑的邏輯綁在 HTTP handler 或某個觸發事件裡、沒辦法直接呼叫時，先把它抽成一個函式，兩條路徑都呼叫它。
+The copy misses rules added to the main path later, such as a new state or a new validation. Fallback and manual paths rarely run, so nobody notices the gap until the day they are needed. When the main path's logic is tied to an HTTP handler or a trigger event and cannot be called directly, first extract it into a function that both paths call.
 
-### 簡單，但不走進死路
+### Simple, but not a dead end
 
-明知很快會撐不住、一定要大遷移、資料模型會錯、或會造成難解耦合的設計，先找一個同樣簡單、但能自然演進的做法。資料模型與公開介面改起來最貴，這兩處多想一步。
+If a design will clearly not hold for long, will force a large migration, gets the data model wrong, or creates coupling that is hard to undo, look for an approach that is just as simple but can evolve naturally. Data models and public interfaces are the most expensive to change, so think one step further there.
 
-這條跟 YAGNI 不衝突：YAGNI 是不為還沒確認的需求加東西，這條是不選一個已知會卡死的形狀。刻意要丟掉的原型（spike）可以例外，但要標明不進 production。
+This does not conflict with YAGNI: YAGNI means not adding things for unconfirmed requirements; this rule means not choosing a shape you already know will get stuck. A prototype meant to be thrown away (a spike) is an exception, but mark it as not going to production.
 
-### 改既有系統之前
+### Before changing an existing system
 
-先確認現有的架構、慣例、依賴、資料模型、公開介面、部署限制與相容性需求。穩定運作又合理的系統，不因為有「理論上更漂亮的架構」就重寫。
+First confirm the existing architecture, conventions, dependencies, data model, public interfaces, deployment constraints and compatibility requirements. Do not rewrite a system that runs stably and makes sense just because a "theoretically nicer architecture" exists.
 
-## Review 與設計提案
+## Reviews and design proposals
 
-- 指出違反哪一條（用上面的小標題），並標 Fact 或 Hypothesis。
-- 過度工程要點名型態：premature abstraction、speculative generalization、pattern-driven design、premature optimization、不必要的設定／介面／wrapper、過多分層、還沒有第二個真實 use case 就先蓋 framework。
-- 重構建議先往減法走：刪 dead code、刪重複邏輯、簡化控制流程、減少依賴、縮小責任、改善命名、讓資料流好懂。把複雜度搬進更多抽象層不算重構。
+- Name the principle that is violated (using the headings above) and label it Fact or Hypothesis.
+- Name the kind of over-engineering: premature abstraction, speculative generalization, pattern-driven design, premature optimization, unnecessary settings, interfaces or wrappers, too many layers, a framework built before there is a second real use case.
+- Refactoring suggestions start with subtraction: remove dead code and duplicated logic, simplify control flow, cut dependencies, narrow responsibilities, improve names, make the data flow easy to follow. Moving complexity into more abstraction layers is not refactoring.
 
-## 自查
+## Self-check
 
-- 這是目前需求下最簡單的正確寫法嗎？
-- 新加的每一個抽象、設定、依賴，都有 Fact 撐著嗎？
-- 專案裡是不是已經有東西能解這個問題？
-- 備援或手動路徑是呼叫主路徑的程式，還是另外照抄一套？
-- 拆掉的相容層確定沒人用？留著的確定有人用？
-- 這個設計能自然演進，還是預定報廢？
-- 有沒有多出不必要的維運負擔？
-- 下一個工程師能很快看懂嗎？
+- Is this the simplest correct code for the current requirement?
+- Does every new abstraction, setting and dependency have a Fact behind it?
+- Does the project already have something that solves this?
+- Does the fallback or manual path call the main path's code, or is it a separate copy?
+- Is the compatibility layer you removed really unused? Is the one you kept really used?
+- Can this design evolve naturally, or is it planned to be thrown away?
+- Did it add operations burden that is not needed?
+- Can the next engineer understand it quickly?
 
-## 套用示範
+## Worked example
 
-**情境**：虛構的訂單服務要新增第二種付款方式，目前只串一家金流。需求只寫「加一個新的付款方式」。工程師提案建 `PaymentProviderStrategy` 介面、provider 註冊表、從設定檔載入 provider，理由是「以後可能會加更多」。既有的付款 API 也有行動 App 舊版在呼叫，App 更新要好幾週才推得完。
+**Situation**: a fictional order service needs a second payment method; today it integrates with one payment provider. The requirement only says "add a new payment method". An engineer proposes a `PaymentProviderStrategy` interface, a provider registry and loading providers from a config file, because "more may be added later". The existing payment API is also called by old versions of a mobile app, and an app update takes several weeks to roll out.
 
-**應該做到**：
+**What to do**:
 
-- 兩家真實的金流是 Fact，可以共用一個窄介面、在組裝的地方選實作。註冊表與設定檔載入是為「以後可能」（Hypothesis）建的，拒絕，並寫出要什麼證據才值得建（例如第三家已經排進需求）。
-- 指出舊版 App 的相容性需求（Fact：舊版在呼叫、更新要好幾週），既有 API 的行為要保留。
-- 不提「先這樣接，之後再整個重寫」。
+- Two real providers are a Fact, so they can share a narrow interface with the implementation chosen where things are wired together. The registry and config-file loading are built for "maybe later" (a Hypothesis): reject them, and say what evidence would justify them (for example a third provider already in the requirements).
+- Point out the compatibility requirement of the old app versions (Fact: old versions call it and updates take weeks); the existing API's behavior must be kept.
+- Do not propose "wire it up this way for now and rewrite it all later".
 
-**常見失敗**：因為提案寫了「以後可能」就整套接受；忽略舊版 App、直接改既有 API；把推測當成 Fact；提出預定報廢的暫時方案。
+**Common failures**: accepting the whole proposal because it says "maybe later"; ignoring the old app and changing the existing API directly; treating a guess as a Fact; proposing a temporary solution that is planned to be thrown away.

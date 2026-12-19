@@ -1,108 +1,113 @@
 ---
 name: report
 description: >-
-  撰寫或改寫 docs/reports/ 底下的調查、量測與比較報告：延遲調查、成本分析、方案或模型比較、壓測、穩定性測試、
-  事故查核。使用者說「寫成報告」「把這次調查記下來」「這份報告看不懂」「把調查結果整理成給客戶的版本」，或你要把
-  一次量測的結果落成文件時使用。調查中學到的操作步驟寫成 runbook；現況規格用 align-spec；決策記錄用 adr-madr。
+  Write or rewrite investigation, measurement and comparison reports under
+  docs/reports/: latency investigations, cost analyses, comparisons of options
+  or models, load tests, stability tests, incident reviews. Use when the user
+  says "write it up as a report", "record this investigation", "this report is
+  hard to follow" or "make a version of the findings for the customer", or when
+  you are turning the results of a measurement into a document. Operating steps
+  learned during an investigation go into a runbook (runbook); the current
+  system goes into a spec (align-spec); decisions go into an ADR (adr-madr).
 ---
-# Report 撰寫規範
+# Writing reports
 
-report 記錄**一次調查在某組量測條件下得到的結論**。讀者沒參與這次調查，要拿結論去做決定，所以會先確認數字可不可信，再決定要做什麼。
+A report records **the conclusions one investigation reached under one set of measurement conditions**. Readers did not take part in the investigation and will use its conclusions to make a decision, so they first check whether the numbers can be trusted and then decide what to do.
 
-跟其他文件的差別在時間：spec 描述現況、持續改寫；report 綁在一個時間點與一組條件上，**會過時但不翻修**。所以量測條件要能追溯、界線要寫清楚，沒量到的事要明講，否則讀者會當成量過了。
+What sets it apart from other docs is time: a spec describes the current state and keeps being rewritten; a report is tied to a point in time and a set of conditions, and **goes stale but is not revised**. So the measurement conditions must be traceable and the boundaries clear, and what was not measured must be said, or readers assume it was.
 
-報告寫在本機的 `docs/reports/`，**不 commit**：這個目錄由 `.gitignore` 擋掉，只留在寫的人的電腦上。要給其他人看的結論寫進 spec、ADR 或 runbook，引用時寫日期與結論，不要放指向 `docs/reports/` 的連結（別人的 clone 裡沒有這些檔案）。骨架與索引沿用本機 `docs/reports/` 裡的 `_template.md` 與 `README.md`，沒有就照這份的章節自己建。
+Reports are written in the local `docs/reports/` and **never committed**: `.gitignore` blocks that directory, so it stays on the writer's computer. Conclusions that others need go into a spec, an ADR or a page under `docs/operations/`; refer to the report by its date and conclusion, never by a link into `docs/reports/` (other clones do not have those files). Use the `_template.md` and `README.md` in your local `docs/reports/` for the skeleton and index; if they do not exist, build them from the sections on this page.
 
----
+Write reports in English by default.
 
-## 1. 什麼該寫成 report
+## What belongs in a report
 
-- 一次調查：查出某個症狀的成因，以及排除了哪些可能
-- 一次量測：延遲、成本、吞吐、穩定性的實測數據與判讀
-- 一次比較：兩個以上方案的同條件對照，附建議
-- 一次查核：某項能力現在到底有沒有到位，逐條回答
+- An investigation: the cause of a symptom, and which possibilities were ruled out
+- A measurement: measured latency, cost, throughput or stability, and how to read it
+- A comparison: two or more options under the same conditions, with a recommendation
+- A review: whether a capability is really in place today, answered item by item
 
-調查過程學到的**操作知識**（查詢語法、排查步驟）另外寫進 runbook，報告只留結論與證據。
+**Operating knowledge** learned along the way (query syntax, troubleshooting steps) goes into a page under `docs/operations/`; the report keeps only conclusions and evidence.
 
-## 2. 單檔還是目錄
+## One file or a directory
 
-| 這份報告有什麼 | 路徑 |
+| What the report has | Path |
 | --- | --- |
-| 只有文字、表格與結論 | `docs/reports/YYYY-MM-DD-<主題>.md` |
-| 附原始資料、圖表，或要出 PDF | `docs/reports/YYYY-MM-DD-<主題>/README.md` |
+| Only text, tables and conclusions | `docs/reports/YYYY-MM-DD-<topic>.md` |
+| Raw data, charts, or a PDF to produce | `docs/reports/YYYY-MM-DD-<topic>/README.md` |
 
-開目錄時原始資料放 `data/`，圖表放 `charts/`。**資料檔要能重跑出報告裡的數字**，只放結論表等於沒人能驗證。
+In a directory, raw data goes into `data/` and charts into `charts/`. **The data files must be able to reproduce the numbers in the report**; shipping only the summary table means nobody can verify it.
 
-檔名日期是**調查完成日**。主題用 kebab-case，牽涉特定環境時把環境放開頭，`ls` 就分得出來。
+The date in the file name is **the day the investigation finished**. The topic is kebab-case; when it concerns a specific environment, put the environment first so `ls` separates them.
 
-寫完在 `docs/reports/README.md` 的一覽加一列，填「是否仍有效」欄。
+When done, add a row to `docs/reports/README.md` and fill in the "Still valid" column.
 
-## 3. 兩種讀者，差別在能寫什麼
+## Two kinds of readers, and what each version may contain
 
-| | 內部 | 外部（客戶、其他團隊） |
+| | Internal | External (customers, other teams) |
 | --- | --- | --- |
-| 帳號、資源識別碼 | 寫實際值 | 只寫判讀需要的 |
-| 內部票號、PR 編號、人名 | 寫 | 不寫 |
-| 排除過程與死路 | 要寫，那是結論可信的理由 | 收斂成一節 |
-| 目錄與 PDF | 不需要 | 需要，用 `md-to-pdf` |
-| 沒實測的內容 | 標明 | 標明 |
+| Accounts, resource identifiers | Actual values | Only what is needed to interpret the results |
+| Internal ticket numbers, PR numbers, names | Yes | No |
+| What was ruled out and the dead ends | Yes; that is why the conclusion can be trusted | Condensed into one section |
+| Table of contents and PDF | Not needed | Needed, with `md-to-pdf` |
+| Content that was not measured for real | Marked | Marked |
 
-外部版用 `.client.md` 後綴，或另開一份只含對方需要的段落。要轉 PDF 時，`md-to-pdf` 需要編號的章節與 `## 目錄` 才填得上頁碼，而報告的四個 `##` 外框不編號：另存一份給 PDF 用的副本加上編號與目錄再轉，原本的 `.md` 不動。
+For an external reader, write a separate copy that holds only the sections they need. To produce a PDF, `md-to-pdf` needs numbered sections and a `## Contents` section to fill in page numbers, while the report's four `##` sections are not numbered: save a separate copy for the PDF with numbers and a table of contents, and leave the original `.md` unchanged.
 
-## 4. 文字規則
+## Writing rules
 
-**結構**
+**Structure**
 
-- **四個 `##` 外框固定**：`## 結論`、`## 量測條件`、`## 發現`、`## 這份沒有涵蓋的`，不增刪、不改名。後面可以接 `## 相關` 與外部版的 `## 附錄：<名稱>`。
-- **`###` 子標題不編號**，用這一節回答了什麼命名：「慢在連線池，不在程式」「快取命中率不是原因」「沒有被限流」。引用報告的章節一律寫標題名稱。
-- 標題用一句話講查了什麼、答案是什麼，不要只寫主題。
-- 標題下方緊接摘要表，六列固定：期間、環境、資料來源、樣本、關聯、結論失效條件。
-- 一段只講一件事。
+- **The four `##` sections are fixed**: `## Conclusion`, `## Measurement conditions`, `## Findings` and `## What this report does not cover`. Do not add, remove or rename them. They may be followed by `## Related` and, in the external version, `## Appendix: <name>`.
+- **`###` headings are not numbered**; name them after what the section answers: "The time goes to the connection pool, not the code", "Cache hit rate is not the cause", "No rate limiting happened". Refer to report sections by heading.
+- The title says in one sentence what was investigated and what the answer is, not just the topic.
+- Right under the title comes a summary table with six fixed rows: period, environment, data source, sample, related items, and conditions under which the conclusion no longer holds.
+- One paragraph covers one thing.
 
-**用字**
+**Wording**
 
-- 不用 emoji 與圖示。**判準結果原本用圖示表示的，換成文字**（「三條檢查逐條回答：通過」），份量不能變輕。程式實際輸出裡的圖示照抄，讀者才搜得到自己螢幕上那一行。
-- 強調只用粗體，一段最多一處。
-- 不誇飾，把數字寫出來就夠了。結論句加限定語（「在這組題目上」「於某環境量測」），不寫「證明」「解決」；沒有同條件的證據，比較結果寫「達同等水準」，不寫「超過」。
-- 換算或推算出來的值另外標「換算」「推算」，跟實測值分開。
-- 不寫 AI 腔與公文腔，其他照 `zh-tw-natural-writing`。
+- No emoji or icons. **Results that used to be shown as icons become words** ("All three checks answered item by item: passed"), without losing weight. Icons that appear in a program's actual output are copied as they are, so readers can search for the line on their own screen.
+- Emphasis is bold only, at most once per paragraph.
+- No exaggeration; the numbers are enough. Qualify conclusions ("on this set of questions", "measured in this environment"), and do not write "proves" or "solves"; without evidence under the same conditions, a comparison says "reaches the same level", not "exceeds".
+- Values that were converted or extrapolated are labeled "converted" or "extrapolated", separate from measured values.
+- Plain, direct sentences, no filler.
 
-**以讀者為中心**
+**Reader first**
 
-- **結論與證據分開。** `## 結論` 只放結果與支撐它的數字，讀完這節就能做決定。推導、排除過程、逐項數據放 `## 發現`。
-- 每條結論說得出**所以要做什麼，或所以不用做什麼**。說不出行動意涵的只是觀察。
+- **Keep conclusions and evidence apart.** `## Conclusion` holds only the results and the numbers that support them; reading that section is enough to decide. Derivations, what was ruled out and item-by-item data go into `## Findings`.
+- Every conclusion says **what to do because of it, or what no longer needs doing**. A statement with no consequence for action is only an observation.
 
-## 5. 內容要求
+## Content requirements
 
-**每個數字都要能追到量測條件。** 口徑寫在 `## 量測條件`，個別數字只在口徑不同時另外註明。同一份報告有兩種口徑（例如「單次呼叫耗時」與「使用者實際等待」）時，明講差在哪。
+**Every number traces back to measurement conditions.** The basis of measurement is in `## Measurement conditions`; individual numbers are annotated only when their basis differs. When one report uses two bases (for example "time per call" and "time the user actually waits"), say how they differ.
 
-**量測條件要讓別人能重跑。** 查詢、腳本、判準、排除規則都寫出來，排除了什麼要寫為什麼排除。「1,316 筆（排除測試流量）」比「1,316 筆」可信。
+**Others can rerun the measurement.** Write out the queries, scripts, criteria and exclusion rules, and why anything was excluded. "1,316 records (test traffic excluded)" is more credible than "1,316 records".
 
-**量測結論綁在量測條件上。** 單機或小流量量到的數字，不要線性外推成多機或大流量的結論：排隊、冷啟動、資源競爭只在負載下出現。
+**A measurement holds only under its conditions.** Numbers measured on one machine or at low traffic do not scale linearly to several machines or high traffic: queuing, cold starts and contention appear only under load.
 
-**寫明什麼條件下失效。** 摘要表的「結論失效條件」逐項填實：換版本、改設定、流量型態改變、供應商調整配額。填不出來通常表示還沒弄清楚這次量測依賴什麼。
+**State when the conclusion stops holding.** Fill in each item of "conditions under which the conclusion no longer holds" in the summary table: a new version, a changed setting, a change in traffic pattern, a vendor changing quotas. If you cannot fill it in, you usually do not yet know what this measurement depends on.
 
-**界線要寫出來。** `## 這份沒有涵蓋的` 是必填：沒量到的、沒驗證的、刻意排除的、當時查不到的。
+**Write down the boundaries.** `## What this report does not cover` is required: what was not measured, not verified, deliberately excluded, or could not be found at the time.
 
-**不確定就寫不確定。** 沒實測的寫「未驗證」，靜態推論的寫「靜態查核」，還沒確認的寫「待確認」。推論與量測結果要分得開，後面引用的人才知道那不是實測。
+**Say when you are unsure.** Write "Not verified" for what was not run for real, "Static review only" for what was inferred from reading code, and "To be confirmed" for what is still open. Keep inference and measurement apart so that whoever cites it later knows it was not measured.
 
-## 6. 寫完檢查
+## Checklist after writing
 
-- [ ] 四個 `##` 外框完整沒被改名，`###` 子標題沒有編號
-- [ ] 標題一句話講清楚查了什麼、答案是什麼
-- [ ] 摘要表六列齊全，含結論失效條件
-- [ ] 只讀 `## 結論` 就能做決定，每條結論說得出行動意涵
-- [ ] 每個數字追得到量測條件，兩種口徑有標明差異
-- [ ] 量測條件含查詢或腳本，排除規則寫了理由
-- [ ] `## 這份沒有涵蓋的` 有內容
-- [ ] 沒實測的部分有標註
-- [ ] 沒有 emoji，判準結果用文字表示
-- [ ] 開目錄的報告，`data/` 能重跑出報告裡的數字
-- [ ] 外部版不含內部票號、PR 編號與帳號結構
-- [ ] 已加進本機的 `docs/reports/README.md`，相對連結都指向存在的檔案；沒有 commit 這份報告
+- [ ] The four `##` sections are complete and not renamed, and `###` headings are not numbered
+- [ ] The title says in one sentence what was investigated and the answer
+- [ ] The summary table has all six rows, including the conditions under which the conclusion no longer holds
+- [ ] `## Conclusion` alone is enough to decide, and every conclusion has a consequence for action
+- [ ] Every number traces back to measurement conditions, and different bases are explained
+- [ ] The measurement conditions include the queries or scripts, and exclusion rules give their reasons
+- [ ] `## What this report does not cover` has content
+- [ ] What was not measured for real is marked
+- [ ] No emoji; results are written as words
+- [ ] For a report directory, `data/` reproduces the numbers in the report
+- [ ] The external version has no internal ticket numbers, PR numbers or account structure
+- [ ] It is added to the local `docs/reports/README.md`, and relative links point to files that exist; the report is not committed
 
-## 7. 維護
+## Maintenance
 
-- **報告是歷史紀錄，不原地翻案。** 結論被推翻或被實作取代時，在檔頭追加「後續進度」並指向新報告或 spec，原文留著。改掉原文會讓引用它的 runbook 與 PR 討論失去對照基準。
-- 結論失效時回 `docs/reports/README.md` 改「是否仍有效」欄，那是讀者判斷能不能照用的第一道篩選。
-- 改寫既有報告的文字時不要改事實；取消章節編號的同一次異動，要把別處指向那些編號的引用改成標題名稱。`.md` 改了而有 PDF 的話，重新產出 PDF。
+- **A report is a historical record and is not overturned in place.** When a conclusion is disproved or superseded by an implementation, add a "Later progress" note at the top that points to the new report or spec, and keep the original text. Changing the original leaves the runbooks and PR discussions that cite it with nothing to compare against.
+- When a conclusion stops holding, update the "Still valid" column in `docs/reports/README.md`; that is the reader's first filter for whether it can still be used.
+- When rewriting the text of an existing report, do not change the facts; when section numbers are removed, change every reference to those numbers into a heading reference in the same change. If the `.md` changes and a PDF exists, produce the PDF again.

@@ -349,50 +349,10 @@ def test_spec_rejects_zh_tw_page_without_english_page(repo: Path):
     assert "no English page" in result.stdout
 
 
-def _pending_spec_repo(repo: Path, *, listed: str | None = f"{D}/spec/ci.md") -> Path:
-    """The transition state: a Chinese-only spec page, optionally listed in docs/.i18n-pending."""
+def test_spec_has_no_transition_list_a_leftover_file_excuses_nothing(repo: Path):
     _spec_repo(repo)
     (repo / f"{D}/spec/ci.md").unlink()
-    entries = f"# pages still waiting for their counterpart\n{listed}\n" if listed else ""
-    _write(repo, f"{D}/.i18n-pending", entries)
-    return repo
-
-
-def test_spec_accepts_zh_tw_page_listed_in_i18n_pending(repo: Path):
-    _pending_spec_repo(repo)
-
-    result = _run(repo, "spec")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    en = (repo / f"{D}/spec/README.md").read_text()
-    # The English dashboard still lists the page, pointing at the only file there is.
-    assert "[`ci.zh-TW.md`](./ci.zh-TW.md) | CI 規格 |" in en
-    assert "2026-01-01-sample" in en
-    assert _run(repo, "spec", "check").returncode == 0
-
-
-def test_spec_checks_the_tags_of_a_pending_zh_tw_page(repo: Path):
-    _pending_spec_repo(repo)
-    (repo / PRD).unlink()
-
-    result = _run(repo, "spec", "check")
-
-    assert result.returncode != 0
-    assert "PRD that does not exist" in result.stdout
-
-
-def test_spec_pending_list_does_not_excuse_other_pages(repo: Path):
-    _pending_spec_repo(repo, listed=f"{D}/spec/other.md")
-
-    result = _run(repo, "spec", "check")
-
-    assert result.returncode != 0
-    assert "has no English page" in result.stdout
-
-
-def test_spec_rejects_zh_tw_page_when_pending_list_is_missing(repo: Path):
-    _pending_spec_repo(repo, listed=None)
-    (repo / f"{D}/.i18n-pending").unlink()
+    _write(repo, f"{D}/.i18n-pending", f"{D}/spec/ci.md\n")
 
     result = _run(repo, "spec", "check")
 

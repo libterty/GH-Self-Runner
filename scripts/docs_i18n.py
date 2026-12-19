@@ -330,7 +330,6 @@ def run_links(root: Path) -> int:
 # ---- check: bilingual page pairs ----
 
 ZH_SUFFIX = ".zh-TW.md"
-PENDING_FILE = "docs/.i18n-pending"
 ROOT_PAGES = ("README", "CONTRIBUTING", "examples/consumer-workflows/README")
 # README and playbook under docs/prd/ are documentation pages; everything else there is a PRD.
 PRD_PAGES = ("README", "playbook")
@@ -366,18 +365,6 @@ def _read_index(root: Path, name: str) -> str | None:
     """Content of `name` as staged, or None when the index has no such file."""
     proc = subprocess.run(["git", "show", f":{name}"], cwd=root, capture_output=True, check=False)
     return proc.stdout.decode("utf-8") if proc.returncode == 0 else None
-
-
-def read_pending(root: Path, staged: bool = False) -> set[str]:
-    if staged:
-        text = _read_index(root, PENDING_FILE)
-    else:
-        path = root / PENDING_FILE
-        text = path.read_text(encoding="utf-8") if path.is_file() else None
-    if text is None:
-        return set()
-    lines = (ln.strip() for ln in text.splitlines())
-    return {ln for ln in lines if ln and not ln.startswith("#")}
 
 
 def split_frontmatter(text: str) -> tuple[dict[str, str], list[str], int]:
@@ -475,8 +462,8 @@ def _switch_failure(name: str, key: str, text: str) -> str | None:
 def _link_failures(root: Path, name: str, text: str, exists: Callable[[Path], bool]) -> list[str]:
     """English pages link English pages; zh-TW pages link .zh-TW.md wherever it exists.
 
-    A page that has no English version yet (the transition list) can only be reached through its
-    .zh-TW.md file, so an English page may link that one.
+    A link is only flagged when the other language's sibling exists, so a link to a page that is
+    exempt from pairing is fine.
     """
     zh = name.endswith(ZH_SUFFIX)
     _, _, start = split_frontmatter(text)
@@ -548,10 +535,9 @@ class CheckResult:
 
 
 def check_pairs(root: Path, changed: set[str] | None, staged: bool = False) -> CheckResult:
-    """staged: read existence, contents and the pending list from the index, not the disk."""
+    """staged: read existence, and contents from the index, not the disk."""
     pages = list_pages(root, staged)
     present = set(pages)
-    pending = read_pending(root, staged)
     failures: list[str] = []
     if staged:
         index = set(list_markdown(root, staged=True))
@@ -568,7 +554,6 @@ def check_pairs(root: Path, changed: set[str] | None, staged: bool = False) -> C
     for key in keys:
         sides = [n for n in (key, _zh_of(key)) if n in present]
         both = len(sides) == 2
-        is_pending = key in pending
         problems: list[str] = []
         if both:
             problems += filter(None, (_switch_failure(n, key, texts[n]) for n in sides))
@@ -576,28 +561,23 @@ def check_pairs(root: Path, changed: set[str] | None, staged: bool = False) -> C
             shape_problems = _shape_differences(
                 _zh_of(key), shape_of(texts[key]), shape_of(texts[_zh_of(key)])
             )
-            if is_pending and not problems and not shape_problems:
-                failures.append(f"{PENDING_FILE}: {key}: pair is complete, remove it from the list")
-            if not is_pending:
-                problems += shape_problems
-        elif not is_pending:
+            problems += shape_problems
+        else:
             missing = _zh_of(key) if sides == [key] else key
             problems.append(f"{sides[0]}: missing counterpart {missing}")
         for name in sides:
             problems += _link_failures(root, name, texts[name], exists)
         failures += problems
-    for entry in sorted(pending - {page_key(n) for n in pages}):
-        failures.append(f"{PENDING_FILE}: {entry}: names no existing page")
     if changed is not None:
-        failures += _sync_failures(changed, present, pending)
+        failures += _sync_failures(changed, present)
     return CheckResult(len(pages), checked, failures)
 
 
-def _sync_failures(changed: set[str], present: set[str], pending: set[str]) -> list[str]:
+def _sync_failures(changed: set[str], present: set[str]) -> list[str]:
     """One-sided changes: only pairs that still have both files (a missing side is reported)."""
     sides: dict[str, set[str]] = {}
     for path in changed:
-        if needs_pair(path) and page_key(path) not in pending:
+        if needs_pair(path):
             sides.setdefault(page_key(path), set()).add(path)
     out = []
     for key in sorted(sides):

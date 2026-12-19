@@ -1,61 +1,61 @@
 ---
 name: writing-agent-instructions
-description: 寫或改給 coding agent 讀的指示：CLAUDE.md（.rulesync/rules/overview.md）、.rulesync/rules/ 的規則、 .rulesync/skills/ 的 skill，以及要不要把一條回饋寫成規則、該寫在哪一層。使用者說「把這條記進 CLAUDE.md」 「寫一個 skill」「這個 skill 要改」「規則太長了」時使用。給人讀的文件見 runbook、align-spec、report。
+description: 'Write or change instructions that coding agents read: CLAUDE.md and AGENTS.md (source .rulesync/rules/overview.md), the rules in .rulesync/rules/, the skills in .rulesync/skills/, and whether a piece of feedback should become a rule and at which layer. Use when the user says "put this in CLAUDE.md", "write a skill", "this skill needs changing" or "the rules are too long". For docs that people read, see runbook, align-spec and report.'
 ---
-# 寫給 agent 的指示
+# Writing instructions for agents
 
-## 放在哪一層
+## Which layer
 
-| 載體 | 什麼時候被讀 | 放什麼 |
+| Where | When it is read | What goes there |
 |---|---|---|
-| `CLAUDE.md`（來源 `.rulesync/rules/overview.md`） | 每次對話都載入 | 每個任務都用得到的：文件權威順序、開發流程骨架、錯了不會報錯的陷阱、文件地圖 |
-| `.rulesync/rules/<主題>.md` | 每次對話都載入（分檔） | 跨任務的主題規則，例如協作慣例 |
-| `.rulesync/skills/<名稱>/` | 依 description 被叫出來時 | 某一類任務的完整做法：流程、規則、檢查清單 |
-| `docs/` | 被指過去時 | 給人讀的現況、步驟、決策；指示裡用連結指過去，不要複製內容 |
-| 個人 memory（`~/.claude/`） | 自動載入 | 個人偏好、跨專案的事實；不進 repo |
+| `CLAUDE.md` and `AGENTS.md` (source `.rulesync/rules/overview.md`) | Loaded in every conversation | What every task needs: which docs are authoritative, the outline of the development flow, traps that fail silently, the doc map |
+| `.rulesync/rules/<topic>.md` | Loaded in every conversation (separate files) | Topic rules that span tasks, such as the working agreements |
+| `.rulesync/skills/<name>/` | When called up by its description | The full method for one kind of task: flow, rules, checklist |
+| `docs/` | When pointed to | Current state, steps and decisions for people; instructions link to them instead of copying |
+| Personal memory (`~/.claude/`) | Loaded automatically | Personal preferences and cross-project facts; never in the repository |
 
-每次都載入的那兩層會佔用每一次對話的 context，所以只放「不知道就會做錯」的事，細節移到 skill。同一件事只寫在一個地方，其他地方指過去；寫兩份，改的時候一定會漏一份。
+The two always-loaded layers take context in every conversation, so they hold only what an agent would get wrong without knowing; details move into skills. Write each thing in one place and point to it from elsewhere; with two copies, one is always missed when it changes.
 
-## 規則怎麼寫
+## How to write a rule
 
-- **只寫做法。** 每條直接寫要怎麼做：「stage 時列出具體路徑，不要 `git add -A`」。不引用使用者原話、不寫日期、不寫「曾被退件」「某次事故」的經過。需要理由時寫一句技術原因。
-- **錯了不會報錯的事要寫出症狀。** 用「注意：」開頭，句子裡寫做錯時看起來是什麼樣子：「CI 顯示通過，但那幾個 job 其實被跳過」。最關鍵、違反就會出事的用「關鍵：」。
-- **陷阱寫成症狀 → 原因 → 怎麼修。** 讀的人是從症狀反查的。
-- **值寫實際的。** 檔名、指令、設定鍵寫真的，不寫 `<your-config>`；真的因環境而異就寫查出那個值的指令。引用的檔案要確定存在。
-- **寫明不適用的範圍。** 一條規則只在某個目錄、某個環境、某種任務成立時講清楚，否則會被套到不該套的地方。
-- **引用用標題名稱**，不用章節編號；編號一改，引用就全部失效。
-- **用詞跟 `docs/concepts/glossary.zh-TW.md` 一致**，那份的 `_Avoid_` 清單列的詞不要用。
-- 不用 emoji，中文照 `zh-tw-natural-writing`。
+- **Write only the practice.** Each rule says directly what to do: "Stage explicit paths; do not use `git add -A`." Do not quote the user, give dates, or tell the story of a rejected PR or an incident. When a reason is needed, give one technical sentence.
+- **For things that fail silently, write the symptom.** Start with "Note:" and say in the sentence what doing it wrong looks like: "CI shows as passed, but those jobs were actually skipped." Use "Key:" for the most critical ones that cause damage when broken.
+- **Write traps as symptom, cause, fix.** Readers search from the symptom.
+- **Write real values.** File names, commands and settings keys are the real ones, not `<your-config>`; when a value truly depends on the environment, give the command that finds it. Make sure every referenced file exists.
+- **Say where a rule does not apply.** When a rule holds only in one directory, environment or kind of task, say so, or it gets applied where it should not.
+- **Refer to sections by heading or anchor**, not by section number; when the numbers change, every reference breaks.
+- **Use the terms in `docs/concepts/glossary.md`**, and avoid the words in its _Avoid_ lists.
+- Write in English, without emoji. The only Chinese allowed under `.rulesync/` is the examples in the `zh-tw-translation` skill.
 
-## 一條回饋要不要寫成規則
+## Whether feedback becomes a rule
 
-| 這條回饋 | 寫到哪 |
+| The feedback | Where it goes |
 |---|---|
-| 只跟這次任務有關 | 不寫，或寫進交接文件（`handoff`） |
-| 使用者個人的偏好，換專案也成立 | 個人 memory |
-| 這個專案的人都要遵守，而且每次都可能碰到 | `.rulesync/rules/` 或 CLAUDE.md |
-| 只在某一類任務碰到 | 那一類任務的 skill |
-| repo 裡已經有程式或 CI 擋住 | 不寫；程式擋得住就不要靠文字 |
+| Concerns only this task | Nowhere, or into a handoff (`handoff`) |
+| A personal preference of the user that holds across projects | Personal memory |
+| Everyone on this project must follow it, and it can come up at any time | `.rulesync/rules/` or CLAUDE.md |
+| Comes up only in one kind of task | That kind of task's skill |
+| Code or CI in the repository already blocks it | Nowhere; if code can block it, do not rely on text |
 
-能用程式或 CI 擋的，優先寫成檢查，文字規則只是補洞。
+Whatever code or CI can block is better written as a check; text rules only fill the gaps.
 
-## Skill 怎麼寫
+## How to write a skill
 
-**description 決定它會不會被叫出來。** 寫三件事：
+**The description decides whether it gets called up.** It says three things:
 
-1. 這支 skill 做什麼（一句話）
-2. 什麼時候用：使用者會講的話（「寫 changelog」「這份報告看不懂」）、會碰到的檔案或目錄
-3. 什麼時候不用，以及該改用哪一支
+1. What the skill does (one sentence)
+2. When to use it: what the user would say ("write the changelog", "this report is hard to read"), and the files or directories involved
+3. When not to use it, and which skill to use instead
 
-**本文的順序**：目的一兩句 → 流程（編號步驟，每步可執行）→ 規則 → 寫完檢查清單。檢查清單的每一項都要能回答是或否。
+**Order of the body**: one or two sentences of purpose, the flow (numbered steps, each actionable), the rules, then a checklist for after writing. Every checklist item can be answered yes or no.
 
-**長度**：一支 skill 超過三百行左右，把參考資料拆到同目錄的檔案（例如 `reference/`、`template.md`），本文只留流程與規則，需要時再讀。
+**Length**: when a skill grows past about three hundred lines, move reference material into files in the same directory (for example `reference/` or `template.md`), and keep only the flow and rules in the body, to be read when needed.
 
-**frontmatter** 只有 `name` 與 `description`。`name` 跟目錄名一樣，用 kebab-case。
+**Frontmatter** has only `name` and `description`. `name` matches the directory name, in kebab-case.
 
-## 改完之後
+## After changing
 
-1. 只改 `.rulesync/` 底下的來源，跑 `make rulesync`，把 `CLAUDE.md`、`.claude/`、`.cursor/` 的產出一起 commit。直接改產出會被蓋回去，CI 的 `rulesync-check` 也會擋。
-2. 搜尋其他 skill 與 rule 有沒有跟這次改動矛盾的說法：`grep -rn "<關鍵字>" .rulesync/`。改了一個做法，就把引用它的地方逐句重讀，不要只靠 grep。
-3. 敘述不成立就直接改掉，不要保留舊文再加註推翻。
-4. 新 skill 拿一個真實任務實際用一次，看 description 有沒有讓它在對的時候被叫出來、流程有沒有卡住的地方。
+1. Change only the sources under `.rulesync/`, run `make rulesync`, and commit the generated `CLAUDE.md`, `AGENTS.md`, `.agents/`, `.claude/` and `.cursor/` with them. Editing the output directly is overwritten, and `make rulesync-check` blocks it.
+2. Search the other skills and rules for statements that contradict this change: `grep -rn "<keyword>" .rulesync/`. When you change a practice, reread every place that refers to it sentence by sentence; do not rely on grep alone.
+3. When a statement no longer holds, rewrite it; do not keep the old text and add a correction.
+4. Use a new skill once on a real task to see whether its description calls it up at the right time and whether the flow gets stuck anywhere.

@@ -1,112 +1,82 @@
 <!--
-  這份骨架是「改一個設定或開關」的形狀。排查型、跑一次性任務（例如 migration）的 runbook，
-  第 4～6 節用不到就刪掉，改成「怎麼判斷是哪一種問題」「每一種怎麼修」。
+  This skeleton has the shape of "change one setting or switch". For a troubleshooting page or a
+  one-off task, delete the sections you do not need and use "Find your symptom" (Symptom | Section)
+  followed by one section per symptom: symptom, cause, how to confirm, how to fix.
+  The first line of the page is the language switch line described in
+  docs/contributing/documentation.md (heading "Keep both languages in step").
+  Write the .zh-TW.md translation in the same change with the zh-tw-translation skill.
+  Delete every HTML comment and angle-bracket placeholder before you commit.
 -->
 
-# <主題> 操作手冊
+# <Task>
 
-適用對象：<誰會讀、需要什麼背景>。
+For <who reads it and what background they need>. This page covers <which operation> and <how to undo it>. <Where the related pages are: how it works in ../spec/<page>.md, faults in ../operations/troubleshooting.md.>
 
-這份文件說明 <涵蓋什麼操作>，以及 <怎麼還原>。
-
----
-
-## 1. 這件事做什麼
-
-<一段話：做了之後會發生什麼、影響誰。>
-
-| 項目 | 說明 |
+| Item | Value |
 | --- | --- |
-| 影響範圍 | |
-| 生效位置 | |
-| 是否可逆 | |
-| 是否影響其他系統 | |
+| Affects | <who or what is affected> |
+| Takes effect | <where the change applies> |
+| Reversible | <yes, with the Roll back section; or no> |
+| Other systems affected | <none, or which> |
 
----
+## Before you start
 
-## 2. 操作的對象
+| Environment | Where | Resource name |
+| --- | --- | --- |
+| `<env>` | <host or account> | <real name> |
 
-| 環境 | 位置 | 資源名稱 |
+<One line on what is easiest to pick wrong.>
+
+## Step 1 — <Action>
+
+1. <One action per step. Labels in the UI in bold.>
+
+   ```bash
+   <command that runs as copied>
+   ```
+
+   It prints <what the output looks like when it worked>.
+
+<What to do when you are unsure halfway through.>
+
+## Step 2 — <Action>
+
+1. <Action>
+
+## Verify
+
+**First: <a check with no delay>.**
+
+<How to look.>
+
+**Second: <a real operation>.**
+
+<How to look, and how many repetitions count.>
+
+<!-- What users see and how long it takes to apply: write measured values and the environment they were measured on. Without a measurement, give the range from the official docs and mark it "Not verified". -->
+
+## Roll back
+
+1. <Action>
+
+Confirm it is rolled back: <what you see>.
+
+## What changes in another environment
+
+| Value | `<env A>` | `<env B>` |
 | --- | --- | --- |
 | | | |
 
-<一行提醒：最容易選錯的是什麼。>
+## Notes
 
----
-
-## 3. <動作>步驟
-
-1. <一步一個動作，介面上的標籤用粗體>
-2.
-3.
-
-完成後 <畫面或輸出應該是什麼>。
-
-<中途不確定時該怎麼辦。>
-
----
-
-## 4. <動作>之後會發生什麼
-
-### 使用者看到什麼
-
-<回應或畫面。沒確認過的寫明未確認。>
-
-### 多久生效
-
-<實測值，寫明在哪個環境量的。沒把握就寫官方文件的範圍。>
-
-| 項目 | 量測值 |
+| Item | Detail |
 | --- | --- |
-| | |
+| Do not | |
 
-### 什麼不受影響
+## When to stop
 
--
+Stop and contact <who> when:
 
----
+- <symptom>
 
-## 5. 確認已生效
-
-**第一順位：<沒有延遲的判準>。**
-
-<怎麼看。>
-
-**第二順位：<實際操作驗證>。**
-
-<怎麼看，要重複幾次才算數。>
-
----
-
-## 6. 還原步驟
-
-1.
-2.
-
-### 確認已還原
-
--
-
----
-
-## 7. 換環境要換什麼
-
-| 值 | 環境 A | 環境 B |
-| --- | --- | --- |
-| | | |
-
----
-
-## 8. 注意事項
-
-| 項目 | 說明 |
-| --- | --- |
-| 不要 | |
-
----
-
-## 9. 遇到這些情況請停止操作
-
-- <症狀>
-
-<聯繫窗口，以及要附上什麼資訊。>
+Bring <which output or information>.
