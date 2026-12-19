@@ -59,6 +59,10 @@ The second command shows why the previous listener ended, when it has restarted.
 | `deploy-observability` stops with "k3s is not Ready yet, or … is missing" | `deploy-k3s` has not run, or did not finish | Run `make deploy-k3s ENV=local` first, or `make deploy-site ENV=local` to run everything in order |
 | A second `deploy-site` reports `changed` for more than the two PAT Secrets | A task changes something every time, or someone changed the host by hand | Look at which tasks are `changed`. Manifests applied by `kube` go through `kubectl diff` first and are applied only when they differ, so a change there means the object in the cluster really differs from the rendered one |
 
+**Caution: do not `kubectl apply -f` the whole `/var/lib/gh-self-runner/manifests` directory.** Besides the current files it holds stale ones from earlier runs (for example a manifest with only `deleteRules` for alerts, and an old dashboard file). Applying them overwrites or deletes live objects. To apply by hand, apply one current file with `sudo k3s kubectl apply --server-side --force-conflicts --field-manager=gh-self-runner -f <file>`, using the same flags as the role.
+
+A first `deploy-site` or `deploy-observability` after the server-side apply change reports `changed` once per manifest whose objects were still client-side applied; that is the one-time migration, and the next run reports no change.
+
 ## Observability
 
 | Symptom | Cause | How to confirm and fix |

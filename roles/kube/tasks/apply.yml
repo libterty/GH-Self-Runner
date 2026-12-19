@@ -10,6 +10,11 @@
 #   This role is the only owner of these objects, so taking the fields over is intended.
 # Compare with kubectl diff first and apply only when there is a difference; changed is decided from the
 # diff, not from the apply output.
+# One exception: an object created by the earlier client-side apply has unchanged content, so the diff
+# returns 0 and would never let the apply run, and the object would stay owned by
+# kubectl-client-side-apply forever. So when the diff is clean, also read the live objects: the
+# last-applied-configuration annotation is the marker of the old state (server-side apply removes it), and
+# while any object still has it, apply once and report changed. The second run finds no annotation: changed=0.
 # Do not use it for a Secret: the manifest is written to a file on the host.
 - name: Write the manifest file for {{ kube_manifest_name }}
   ansible.builtin.copy:
@@ -61,7 +66,43 @@
       does not create it), so it was not compared with the cluster; a real run creates it first and then applies.
   when: kube_cluster_reachable | bool and kube_diff.rc > 1
 
-# When the cluster cannot be read, kube_diff is a skipped result without rc, so the condition must check kube_cluster_reachable first
+# Read-only. `get -f` returns a List for several documents and the object itself for one, so the jsonpath
+# covers both shapes; stdout is empty when no object has the annotation. Only when the diff is clean: a
+# difference applies anyway, and rc 2 (--check) means the objects do not exist yet.
+- name: Find out whether the live objects still carry client-side apply state for {{ kube_manifest_name }}
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - get
+      - --filename
+      - "-"
+      - --ignore-not-found
+      - --output
+      - >-
+        jsonpath={.items[*].metadata.annotations.kubectl\.kubernetes\.io/last-applied-configuration}{.metadata.annotations.kubectl\.kubernetes\.io/last-applied-configuration}
+    stdin: "{{ kube_manifest }}"
+  register: kube_client_side_state
+  changed_when: false
+  check_mode: false
+  when:
+    - kube_cluster_reachable | bool
+    - kube_diff.rc == 0
+
+# Under --check the apply below is skipped by Ansible, so say that a real run would migrate
+- name: Warn that the manifest still has client-side apply state {{ kube_manifest_name }}
+  ansible.builtin.debug:
+    msg: >-
+      [WARNING] --check: objects of {{ kube_manifest_name }} are still owned by kubectl-client-side-apply
+      (last-applied-configuration annotation present); a real run applies it once with server-side apply to migrate them.
+  when:
+    - ansible_check_mode
+    - kube_cluster_reachable | bool
+    - kube_diff.rc == 0
+    - (kube_client_side_state.stdout | default("") | trim) != ""
+
+# When the cluster cannot be read, kube_diff is a skipped result without rc, so the condition must check kube_cluster_reachable first.
+# kube_client_side_state is a skipped result (no stdout) whenever the diff was not clean, hence the default.
 - name: Apply the manifest {{ kube_manifest_name }}
   ansible.builtin.command:
     argv:
@@ -76,4 +117,4 @@
   changed_when: true
   when:
     - kube_cluster_reachable | bool
-    - kube_diff.rc == 1
+    - kube_diff.rc == 1 or (kube_client_side_state.stdout | default("") | trim) != ""

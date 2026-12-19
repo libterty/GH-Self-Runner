@@ -85,8 +85,10 @@ def test_apply_runs_and_reports_changed_only_when_kubectl_diff_finds_a_differenc
         failed(kube_diff={"rc": rc, "stderr": ""}, ansible_check_mode=False) for rc in (0, 1, 2)
     ]
     assert outcomes == [False, False, True]
-    assert when_holds(apply_task, kube_cluster_reachable=True, kube_diff={"rc": 1})
-    assert not when_holds(apply_task, kube_cluster_reachable=True, kube_diff={"rc": 0})
+    clean = {"stdout": ""}
+    reachable = {"kube_cluster_reachable": True, "kube_client_side_state": clean}
+    assert when_holds(apply_task, **reachable, kube_diff={"rc": 1})
+    assert not when_holds(apply_task, **reachable, kube_diff={"rc": 0})
     assert apply_task["changed_when"] is True
 
 
@@ -135,7 +137,17 @@ def test_a_dry_run_without_a_cluster_skips_the_diff_and_says_which_manifest() ->
     assert when_holds(warn, kube_cluster_reachable=False) is True
     assert when_holds(warn, kube_cluster_reachable=True) is False
     skipped = {"skipped": True}
-    assert when_holds(apply_task, kube_cluster_reachable=False, kube_diff=skipped) is False
+    state = {"skipped": True}
+    reachable = False
+    assert (
+        when_holds(
+            apply_task,
+            kube_cluster_reachable=reachable,
+            kube_diff=skipped,
+            kube_client_side_state=state,
+        )
+        is False
+    )
 
 
 NS_MISSING = 'Error from server (NotFound): namespaces "monitoring" not found'
@@ -191,6 +203,84 @@ def test_diff_and_apply_share_one_field_manager_that_is_not_kubectl() -> None:
         # Without --force-conflicts the diff fails on fields kubectl-client-side-apply still owns
         assert "--server-side" in argv_text(task) and "--force-conflicts" in argv_text(task)
     assert jinja_env().from_string("{{ kube_field_manager }}").render(kube_field_manager=manager)
+
+
+LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+
+
+def test_migration_check_reads_the_live_objects_and_only_reads() -> None:
+    """kubectl diff returns 0 for an object whose content did not change, even when the live object
+    is still owned by kubectl-client-side-apply. The migration check reads the last-applied
+    annotation instead (server-side apply removes it, so it is the marker of the old state)."""
+    names = [t["name"] for t in _tasks()]
+    diff = _named("Compare with the cluster the manifest")
+    read = _named("Find out whether the live objects still carry client-side apply state")
+    apply_task = _named("Apply the manifest")
+    assert names.index(diff["name"]) < names.index(read["name"]) < names.index(apply_task["name"])
+    jsonpath = (
+        "{.items[*].metadata.annotations.kubectl\\.kubernetes\\.io/last-applied-configuration}"
+        "{.metadata.annotations.kubectl\\.kubernetes\\.io/last-applied-configuration}"
+    )
+    # `get -f` on several documents returns a List and on one document the object itself, so the
+    # path covers both shapes; this run's content goes through stdin like the diff
+    assert argv_text(read) == (
+        f"k3s kubectl get --filename - --ignore-not-found --output jsonpath={jsonpath}"
+    )
+    assert read["ansible.builtin.command"]["stdin"] == "{{ kube_manifest }}"
+    assert read["check_mode"] is False and read["changed_when"] is False
+    # Only when the diff found nothing: a difference applies anyway, and rc 2 (--check, namespace
+    # or CRD not created yet) means the objects do not exist
+    assert when_holds(read, kube_cluster_reachable=True, kube_diff={"rc": 0})
+    assert not when_holds(read, kube_cluster_reachable=True, kube_diff={"rc": 1})
+    assert not when_holds(read, kube_cluster_reachable=True, kube_diff={"rc": 2})
+    assert not when_holds(read, kube_cluster_reachable=False, kube_diff={"skipped": True})
+
+
+def _applies(diff_rc: int | None, annotation: str | None, reachable: bool = True) -> bool:
+    """Whether the apply task runs, given the diff exit code and the migration read's stdout
+    (None: the read did not run)."""
+    apply_task = _named("Apply the manifest")
+    diff: dict[str, Any] = {"skipped": True} if diff_rc is None else {"rc": diff_rc}
+    read: dict[str, Any] = {"skipped": True} if annotation is None else {"stdout": annotation}
+    return when_holds(
+        apply_task, kube_cluster_reachable=reachable, kube_diff=diff, kube_client_side_state=read
+    )
+
+
+def test_apply_runs_when_the_diff_is_clean_but_an_object_still_has_client_side_state() -> None:
+    assert _applies(0, '{"apiVersion":"v1"}') is True
+    assert _applies(0, '{"a":1} {"b":2}') is True
+
+
+def test_apply_does_not_run_when_the_diff_is_clean_and_no_annotation_is_left() -> None:
+    """The second run after a migration: nothing to apply, so changed=0."""
+    assert _applies(0, "") is False
+    assert _applies(0, "\n") is False
+
+
+def test_apply_still_runs_on_a_difference_without_reading_the_annotation() -> None:
+    assert _applies(1, None) is True
+    assert _applies(2, None) is False
+    assert _applies(None, None, reachable=False) is False
+
+
+def test_dry_run_reports_a_pending_migration_without_applying() -> None:
+    """Under --check the apply is skipped by Ansible like any other; the migration is reported by a
+    warning naming the manifest."""
+    warn = _named("Warn that the manifest still has client-side apply state")
+    assert module_of(warn) == "ansible.builtin.debug"
+    msg = warn["ansible.builtin.debug"]["msg"]
+    assert "[WARNING] --check" in msg and "{{ kube_manifest_name }}" in msg
+    kwargs: dict[str, Any] = {"kube_cluster_reachable": True, "kube_diff": {"rc": 0}}
+    pending = {"stdout": '{"a":1}'}
+    clean = {"stdout": ""}
+    skipped = {"skipped": True}
+    run = {**kwargs, "ansible_check_mode": False}
+    assert when_holds(warn, **run, kube_client_side_state=pending) is False
+    check = {**kwargs, "ansible_check_mode": True}
+    assert when_holds(warn, **check, kube_client_side_state=pending) is True
+    assert when_holds(warn, **check, kube_client_side_state=clean) is False
+    assert when_holds(warn, **check, kube_client_side_state=skipped) is False
 
 
 def _manifest_vars() -> dict[str, Any]:
