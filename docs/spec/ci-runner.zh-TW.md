@@ -559,7 +559,8 @@ listener 與探測每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC
 | `pod_created`、`pod_create_blocked`、`pod_create_failed` | listener | `scale_set`、`pod`（blocked 另有 `reason`、`pods`；failed 另有 `quota_rejected`、`error`） | 建 runner Pod 成功、到硬上限不再建、建失敗 |
 | `pod_failed_reclaimed`、`pod_pending_reclaimed`、`pod_retries_exhausted` | listener | `scale_set`、`pod` 或 `failures` | 回收 Failed 或卡在 Pending 的 Pod；連續失敗 3 次後停建 |
 | `pod_unschedulable`、`pod_unschedulable_released` | listener | `scale_set`、`pod`（另有 `pending_seconds`） | 節點放不下的 Pod 等滿 30 分鐘，之後每 30 分鐘一筆；放不下的 Pod 因為 job 已被取消而刪掉 |
-| `pod_delete_failed`、`pod_list_failed` | listener | `pod`、`error` | 刪或列 Pod 失敗 |
+| `pod_delete_failed` | listener | `pod`、`error` | 刪 Pod 失敗 |
+| `pod_list_failed` | listener | `error` | 列 Pod 失敗 |
 | `job_started`、`job_completed` | listener | `scale_set`、`runner`、`request_id`（結束時另有 `result`） | GitHub 通知 job 開始與結束 |
 | `probe_sample`、`probe_cycle`、`probe_cancel_failed`、`probe_stale_cancelled`、`probe_stale_sweep_failed`、`probe_skip_check_failed`、`probe_run_deleted`、`probe_delete_failed` | 探測 | 見 `tests/ci_events.py` | 見[量排隊時間與 runner 能不能接 job](#量排隊時間與-runner-能不能接-job) |
 | `job_queue_time`、`job_cancelled_before_start`、`reconcile_gap` | 探測 | 見 `tests/ci_events.py` | 同上 |

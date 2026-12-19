@@ -559,7 +559,8 @@ The listener and the probe print one JSON object per line, each with `event` and
 | `pod_created`, `pod_create_blocked`, `pod_create_failed` | Listener | `scale_set`, `pod` (plus `reason` and `pods` when blocked, `quota_rejected` and `error` when failed) | A runner Pod was created, not created because the hard max was reached, or failed to be created |
 | `pod_failed_reclaimed`, `pod_pending_reclaimed`, `pod_retries_exhausted` | Listener | `scale_set`, `pod` or `failures` | A Failed or stuck Pending Pod was reclaimed; Pod creation stopped after 3 failures in a row |
 | `pod_unschedulable`, `pod_unschedulable_released` | Listener | `scale_set`, `pod` (plus `pending_seconds`) | A Pod the node cannot fit has waited 30 minutes, then one every 30 minutes; an unschedulable Pod was deleted because its job was cancelled |
-| `pod_delete_failed`, `pod_list_failed` | Listener | `pod`, `error` | Deleting or listing Pods failed |
+| `pod_delete_failed` | Listener | `pod`, `error` | Deleting a Pod failed |
+| `pod_list_failed` | Listener | `error` | Listing Pods failed |
 | `job_started`, `job_completed` | Listener | `scale_set`, `runner`, `request_id` (plus `result` on completion) | GitHub reported a job start or end |
 | `probe_sample`, `probe_cycle`, `probe_cancel_failed`, `probe_stale_cancelled`, `probe_stale_sweep_failed`, `probe_skip_check_failed`, `probe_run_deleted`, `probe_delete_failed` | Probe | See `tests/ci_events.py` | See [Queue time and availability probe](#queue-time-and-availability-probe) |
 | `job_queue_time`, `job_cancelled_before_start`, `reconcile_gap` | Probe | See `tests/ci_events.py` | Same as above |
