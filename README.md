@@ -4,7 +4,7 @@
 
 A shared pool of self-hosted GitHub Actions runners on a single Linux host. From a Mac, Ansible installs k3s on the host over SSH, deploys a listener, one-job runner Pods and an availability probe into the `ci-runners` namespace, and adds Alloy, Loki and Grafana to collect the pool's events and show its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgap-style, so the host never pulls from a registry.
 
-The listener is written in this repository (`ci-scheduler/`). It uses GitHub's official `actions/scaleset` client to register two scale sets for each served repository (`<repo>-push` and `<repo>-pr`) and hands out slots based on node usage and a cap per repository. Each job gets its own runner Pod, which runs that one job and is then deleted. Today the pool serves one repository, `libterty/floci-bedrock-cli-demo-ci`, in one environment, `local` (an arm64 OrbStack machine on a Mac); there is no production host yet. The Python in this repository is tests and tooling only; there is no application.
+The listener is written in this repository (`ci-scheduler/`). It uses GitHub's official `actions/scaleset` client to register two scale sets for each served repository (`<repo>-push` and `<repo>-pr`) and hands out slots based on node usage and a cap per repository. Each job gets its own runner Pod, which runs that one job and is then deleted. Today the pool serves one private validation repository, in one environment, `local` (an arm64 OrbStack machine on a Mac); there is no production host yet. The Python in this repository is tests and tooling only; there is no application.
 
 ## Features
 

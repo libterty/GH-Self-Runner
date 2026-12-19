@@ -2,7 +2,7 @@
 
 # Workflow templates for served repositories
 
-The two workflows here do not run in this repository. Copy them into `.github/workflows/` of a **repository served by the shared pool** (for example `libterty/floci-bedrock-cli-demo-ci`). This repository's own CI always runs on `ubuntu-latest` and never uses the pool.
+The two workflows here do not run in this repository. Copy them into `.github/workflows/` of a **repository served by the shared pool**. This repository's own CI always runs on `ubuntu-latest` and never uses the pool.
 
 | File | What it does | When it runs |
 |---|---|---|
@@ -13,7 +13,7 @@ The full onboarding steps are in [`../../docs/getting-started/onboard-a-reposito
 
 ## What to change after copying
 
-1. **The scale set names.** The templates use the validation repository as the example: `floci-bedrock-cli-demo-ci-push` and `floci-bedrock-cli-demo-ci-pr`. Replace them with `<your repository name>-push` and `<your repository name>-pr`; the name must equal the `name` of that repository's entry in `github_runner_repos` in `group_vars/all/github_runner.yml`.
+1. **The scale set names.** The templates use the placeholder repository `example-repo`: `example-repo-push` and `example-repo-pr`. Replace them with `<your repository name>-push` and `<your repository name>-pr`; the name must equal the `name` of that repository's entry in `github_runner_repos`, which is set in the untracked `inventories/<env>/host_vars/<host>.yml` of GH-Self-Runner.
 2. Nothing else. The file name `ci-probe.yml`, its `run-name` and its `probe_id` input are a contract with the probe; change them and the probe reports `dispatch_failed` or cannot find its run.
 
 ## Switch between self-hosted and GitHub-hosted

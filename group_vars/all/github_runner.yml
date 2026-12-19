@@ -135,12 +135,13 @@ github_runner_probe_refs: {}
 github_runner_probe_default_ref: main
 
 # --- CI Grafana dashboard and alert rules (roles/github_runner/tasks/grafana_*.yml) ---
-# The content is ci-runner-dashboard.json and ci-runner-alerts.yaml in roles/github_runner/files/, put into ConfigMaps in the monitoring namespace
+# The content is files/ci-runner-dashboard.json and the rendered templates/ci-runner-alerts.yaml.j2 of roles/github_runner,
+# put into ConfigMaps in the monitoring namespace
 # and loaded by Grafana's sidecars (the label and the folder annotation names are in group_vars/all/lgtm.yml).
 # ConfigMap names: the dashboard keeps the name of the one observability used to create, so no second copy appears on upgrade.
 github_runner_grafana_dashboard_configmap: grafana-dashboard-ci-runner
 # The Grafana folder the CI dashboard and alert rules go into: the dashboard ConfigMap carries this title through lgtm_grafana_folder_annotation,
-# and the folder in the alert rules file (files/ci-runner-alerts.yaml) uses it too (Grafana finds or creates it by title, so both land in the
+# and the folder in the alert rules template (templates/ci-runner-alerts.yaml.j2) uses it too (Grafana finds or creates it by title, so both land in the
 # same one).
 # On removal of the shared pool it is deleted by title (only if empty)
 github_runner_grafana_folder: CI

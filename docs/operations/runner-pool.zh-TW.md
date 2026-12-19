@@ -10,12 +10,12 @@
 
 | 項目 | 值 |
 | --- | --- |
-| 服務的 repo | `libterty/floci-bedrock-cli-demo-ci`（private） |
+| 服務的 repo | 列在 `inventories/<環境>/host_vars/<主機>.yml`（不進版控）`github_runner_repos` 的 private repo。下面的指令把被服務的 repo 寫成 `<owner>/<repo>` |
 | listener | namespace `ci-runners` 的 Deployment `ci-listener`，1 個副本，映像 `gh-self-runner-tools:<12 碼>` |
-| runner | 每個 job 一個 Pod，名稱 `<scale set>-<5 碼>`（例如 `floci-bedrock-cli-demo-ci-push-<5 碼>`），映像 `gh-self-runner-runner:<runner 版本>-<12 碼>`。同時最多 `github_runner_max_runners` 個（預設 20，`local` 2），每個 repo 另有上限（`perRepoMax`，預設 3，`local` 2）；push 的 job 先拿到名額 |
+| runner | 每個 job 一個 Pod，名稱 `<scale set>-<5 碼>`（例如 `<repo>-push-<5 碼>`），映像 `gh-self-runner-runner:<runner 版本>-<12 碼>`。同時最多 `github_runner_max_runners` 個（預設 20，`local` 2），每個 repo 另有上限（`perRepoMax`，預設 3，`local` 2）；push 的 job 先拿到名額 |
 | 探測 | CronJob `ci-probe`，每 5 分鐘對每個 repo 觸發一次 `ci-probe.yml` |
 | 告警與 dashboard | Grafana 的 `CI` 資料夾：告警「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」，dashboard「CI runner」 |
-| 設定在哪 | `group_vars/all/github_runner.yml`，`local` 的覆寫在 `inventories/local/group_vars/local.yml`；runner 版本在 `group_vars/all/versions.yml` |
+| 設定在哪 | `group_vars/all/github_runner.yml`，`local` 的覆寫在 `inventories/local/group_vars/local.yml`；repo 清單在 host_vars 檔；runner 版本在 `group_vars/all/versions.yml` |
 | PAT 放在哪 | 叢集的 Secret `ci-listener-pat`、`ci-probe-pat`；Mac 上的 `inventories/<環境>/ci-runner.vault`（ansible-vault 加密，不進版控，要另外備份） |
 | 指令在哪跑 | `make` 與 `gh` 在 Mac 上 repo 的根目錄跑（Ansible 經 SSH 連主機）；`sudo k3s kubectl` 在主機上跑（`ssh gh-self-runner-arm64@orb`，見 `inventories/local/hosts.yml` 的 `ansible_user` 與 `ansible_host`） |
 
@@ -102,7 +102,7 @@
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener | grep '"event":"reconciled"'
    ```
 
-   要有兩行，`scale_set` 是 `floci-bedrock-cli-demo-ci-push`、`floci-bedrock-cli-demo-ci-pr`。
+   每個被服務的 repo 要有兩行，`scale_set` 是 `<repo>-push`、`<repo>-pr`。
 4. 名額上限有沒有被壓住：
 
    ```bash
@@ -131,7 +131,7 @@
 8. GitHub 上（在 Mac 上）：
 
    ```bash
-   gh api repos/libterty/floci-bedrock-cli-demo-ci/actions/runners --jq '.total_count, (.runners[] | {name, status, busy})'
+   gh api repos/<owner>/<repo>/actions/runners --jq '.total_count, (.runners[] | {name, status, busy})'
    ```
 
    閒置時 `total_count` 是 0；有 job 在跑時，列出的 runner 名稱跟主機上的 runner Pod 一一對上。出現不是 `<repo>-push-<5 碼>` 或 `<repo>-pr-<5 碼>` 的名稱就要停下來，見[遇到這些情況請停止操作](troubleshooting.zh-TW.md#遇到這些情況請停止操作)。
@@ -176,7 +176,7 @@ runner 的自動更新是關的（scale set 設 `DisableUpdate`）。**GitHub �
 `registration_deprecates_at` 之後不能再用這個版本註冊，`runtime_deprecates_at` 之後已註冊的 runner 也收不到 job。在 Mac 上用有 repo admin 權限的帳號查（版本是 `group_vars/all/versions.yml` 的 `github_runner_version`）：
 
 ```bash
-gh api "repos/libterty/floci-bedrock-cli-demo-ci/actions/runners/deprecations/$(awk -F'"' '/^github_runner_version:/ {print $2}' group_vars/all/versions.yml)"
+gh api "repos/<owner>/<repo>/actions/runners/deprecations/$(awk -F'"' '/^github_runner_version:/ {print $2}' group_vars/all/versions.yml)"
 ```
 
 `null` 代表還沒排定淘汰。出現日期時，在日期前照下面的步驟升版。
@@ -210,7 +210,7 @@ gh api "repos/libterty/floci-bedrock-cli-demo-ci/actions/runners/deprecations/$(
 6. 下一次 CI 跑完後，在 Mac 上從 job 的 log 確認版本（GitHub 在 Set up job 印出，未實測）：
 
    ```bash
-   gh run view -R libterty/floci-bedrock-cli-demo-ci --log <run id> | grep -m1 'Current runner version'
+   gh run view -R <owner>/<repo> --log <run id> | grep -m1 'Current runner version'
    ```
 
 listener 把 runner 映像的名稱與 tag 寫進 runner Pod 的環境變數 `GH_SELF_RUNNER_IMAGE`。被服務的 repo 拿它當快取的 key 時，換映像之後 key 會自動跟著變。
@@ -233,7 +233,7 @@ sudo k3s kubectl -n ci-runners get deployment/ci-listener cronjob/ci-probe -o wi
 
 ### 兩把 PAT 的權限
 
-兩把都是 fine-grained PAT，在 repo 擁有者的帳號建，Repository access 只選被服務的 repo（目前是 `floci-bedrock-cli-demo-ci`）：
+兩把都是 fine-grained PAT，在 repo 擁有者的帳號建，Repository access 只選被服務的 repo（`github_runner_repos` 裡的 repo）：
 
 | PAT | 加密檔裡的鍵 | 環境變數（沒有加密檔時） | 權限 | 放進叢集的 Secret |
 | --- | --- | --- | --- | --- |
@@ -299,7 +299,7 @@ git check-ignore inventories/local/ci-runner.vault
 | --- | --- |
 | 什麼時候跑 | 改了 runner 的 Pod 範本、NetworkPolicy 或 k3s 版本之後；第一次部署到一台主機之後；新 repo 把 `CI_SELF_HOSTED` 設成 `true` 之前 |
 | 怎麼觸發 | 從被服務 repo 的預設分支手動觸發 |
-| 跑在哪 | `<repo>-push`，例如 `floci-bedrock-cli-demo-ci-push` |
+| 跑在哪 | 你 dispatch 它的那個 repo 的 `<repo>-push` |
 
 1. 在主機上查輸入的值：
 
@@ -331,7 +331,7 @@ git check-ignore inventories/local/ci-runner.vault
 3. 在 Mac 上觸發並等它跑完（值換成第 1 步查到的）：
 
    ```bash
-   repo=libterty/floci-bedrock-cli-demo-ci
+   repo=<owner>/<repo>
    gh workflow run runner-selftest.yml -R "$repo" \
      -f api_server=10.43.0.1:443 -f coredns=10.43.0.10:53 \
      -f loki=192.0.2.10:3100 -f host_ip=192.0.2.20 -f lan_host=192.0.2.1:443
@@ -357,13 +357,13 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 1. 請 repo admin 把受影響的 repo 改成 `false`。**改成 `false`，不要刪掉**：上層若有同名的 variable，刪掉之後會改讀上層的值。
 
    ```bash
-   gh variable set CI_SELF_HOSTED --body false -R libterty/floci-bedrock-cli-demo-ci
+   gh variable set CI_SELF_HOSTED --body false -R <owner>/<repo>
    ```
 
 2. 取消還在排隊的 run（改變數不會讓已經排隊的 job 重新選 runner）：
 
    ```bash
-   repo=libterty/floci-bedrock-cli-demo-ci
+   repo=<owner>/<repo>
    for id in $(gh run list -R "$repo" --status queued --json databaseId --jq '.[].databaseId'); do
      gh run cancel -R "$repo" "$id"
    done
@@ -373,7 +373,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 3. 確認新的 run 跑在 GitHub-hosted：
 
    ```bash
-   gh api repos/libterty/floci-bedrock-cli-demo-ci/actions/runs/<run id>/jobs --jq '.jobs[] | {name, runner_name}'
+   gh api repos/<owner>/<repo>/actions/runs/<run id>/jobs --jq '.jobs[] | {name, runner_name}'
    ```
 
    `runner_name` 是 `GitHub Actions <數字>` 這類名稱。
@@ -433,6 +433,6 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 | 看 listener 最近一小時的事件 | 主機 | `sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=1h \| grep -o '"event":"[a-z_]*"' \| sort \| uniq -c` | [確認健康](#確認健康) |
 | 看 listener 最近的 log | 主機 | `sudo k3s kubectl -n ci-runners logs deploy/ci-listener --tail=100` | [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節) |
 | 重啟 listener | 主機 | `sudo k3s kubectl -n ci-runners rollout restart deployment/ci-listener` | [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#runner-pod-建不起來或卡住) |
-| 回退到 GitHub-hosted | Mac | `gh variable set CI_SELF_HOSTED --body false -R libterty/floci-bedrock-cli-demo-ci` | [回退到 GitHub-hosted](#回退到-github-hosted) |
+| 回退到 GitHub-hosted | Mac | `gh variable set CI_SELF_HOSTED --body false -R <owner>/<repo>` | [回退到 GitHub-hosted](#回退到-github-hosted) |
 | 讓 listener 立刻停止分名額 | 主機 | `sudo k3s kubectl -n ci-runners scale deployment/ci-listener --replicas=0` | [回退到 GitHub-hosted](#回退到-github-hosted) |
 | 移除共用池 | Mac | `make remove-runner ENV=local` | [全部移除](#全部移除) |

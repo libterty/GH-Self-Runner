@@ -44,7 +44,7 @@ make deploy-site ENV=local     （步驟 5）  --SSH-->  preflight -> k3s -> 觀
    cp inventories/local/host_vars/gh-self-runner-local.example.yml inventories/local/host_vars/gh-self-runner-local.yml
    ```
 
-   機器名稱不是 `gh-self-runner-arm64` 時，改 `hosts.yml` 的 `ansible_user`。主機要留在 `all.children.local.hosts` 底下：`inventories/local/group_vars/local.yml` 的 `local` 設定只對這個 group 的主機生效，不在 group 裡 preflight 會停。**要覆寫的值寫在 `host_vars/gh-self-runner-local.yml`，不要寫在 `hosts.yml` 的 `all.vars` 或 `inventories/local/group_vars/all.yml`：兩者的優先序都比 `group_vars/all/` 的預設值低，會被蓋掉，而且不會有任何警告**（[inventory 的值放哪裡](../spec/k3s-host.zh-TW.md#inventory-的值放哪裡)）。
+   把 `gh-self-runner-local.yml` 裡 `github_runner_repos` 的範例那一筆換成共用池要服務的 private repo，見 [repo 清單](../configuration/inventory.zh-TW.md#repo-清單)；清單是空的時候部署共用池會停下。機器名稱不是 `gh-self-runner-arm64` 時，改 `hosts.yml` 的 `ansible_user`。主機要留在 `all.children.local.hosts` 底下：`inventories/local/group_vars/local.yml` 的 `local` 設定只對這個 group 的主機生效，不在 group 裡 preflight 會停。**要覆寫的值寫在 `host_vars/gh-self-runner-local.yml`，不要寫在 `hosts.yml` 的 `all.vars` 或 `inventories/local/group_vars/all.yml`：兩者的優先序都比 `group_vars/all/` 的預設值低，會被蓋掉，而且不會有任何警告**（[inventory 的值放哪裡](../spec/k3s-host.zh-TW.md#inventory-的值放哪裡)）。
 2. 確認 Ansible 連得進去：
 
    ```bash
@@ -138,7 +138,7 @@ make deploy-site ENV=local
    | `get pods -A` | `kube-system`、`monitoring`、`ci-runners` 的 Pod 都是 `Running`（`helm-install-*` 是 `Completed`） |
    | `helm list -A` | `loki`、`grafana`、`alloy` 都是 `deployed` |
    | `ci-runners` | `ci-listener` 是 `1/1`；`ci-probe` 的 CronJob 在（沒給探測的 PAT 時沒有） |
-   | `reconciled` | 每個 scale set 一行：`floci-bedrock-cli-demo-ci-push` 與 `floci-bedrock-cli-demo-ci-pr` |
+   | `reconciled` | 每個 scale set 一行：`github_runner_repos` 每個 repo 各有 `<repo>-push` 與 `<repo>-pr` |
 
 2. 開 Grafana。Grafana 沒有 ingress：先在主機上開 port-forward，再從 Mac 另一個終端機用 SSH 轉過來：
 

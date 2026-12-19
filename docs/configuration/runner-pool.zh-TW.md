@@ -2,7 +2,7 @@
 
 # 共用池的設定
 
-共用池（`roles/github_runner`，由 `deploy_runner.yml` 部署）的每個變數與預設值。預設值在 `group_vars/all/github_runner.yml`，只有 `github_runner_version` 在 `group_vars/all/versions.yml`。要改某個環境的值，照 [`inventory.zh-TW.md`](inventory.zh-TW.md#覆寫值放哪裡) 的說明覆寫在 `inventories/<環境>/group_vars/<環境>.yml`；`local` 覆寫了哪些值，列在 [`local` 的覆寫](inventory.zh-TW.md#local-的覆寫)。共用池怎麼用這些值，見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+共用池（`roles/github_runner`，由 `deploy_runner.yml` 部署）的每個變數與預設值。預設值在 `group_vars/all/github_runner.yml`，只有 `github_runner_version` 在 `group_vars/all/versions.yml`。要改某個環境的值，照 [`inventory.zh-TW.md`](inventory.zh-TW.md#覆寫值放哪裡) 的說明覆寫在 `inventories/<環境>/group_vars/<環境>.yml`；`local` 覆寫了哪些值，列在 [`local` 的覆寫](inventory.zh-TW.md#local-的覆寫)。repo 清單例外：只設在不進版控的 host_vars 檔，見 [repo 清單](inventory.zh-TW.md#repo-清單)。共用池怎麼用這些值，見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 `tests/test_doc_config.py` 會拿這頁的每個變數與預設值跟 `group_vars` 比對。
 
@@ -13,7 +13,7 @@
 | `github_runner_state` | `present` | `present` 部署共用池；`absent` 刪掉 namespace 與叢集層級的物件。`make remove-runner ENV=<環境>` 就是設成 `absent` |
 | `github_runner_environments` | `[local]` | `deploy_runner.yml` 與 `site.yml` 的 preflight 接受的 inventory（`inventories/` 底下的目錄名稱），其他環境一律停下 |
 | `github_runner_namespace` | `ci-runners` | listener、runner Pod 與探測所在的 namespace（Pod Security `restricted`） |
-| `github_runner_repos` | `[{name: floci-bedrock-cli-demo-ci, url: https://github.com/libterty/floci-bedrock-cli-demo-ci}]` | 被服務的 repo。`name` 跟 GitHub 上的 repo 名稱一樣（小寫英文、數字與連字號），scale set 名稱是 `<name>-push` 與 `<name>-pr`；`url` 是 repo 的網址（repo 層級，不是 organization 層級）。repo 必須是 private：部署前會不帶憑證查 GitHub API，回 404 才繼續。加減 repo 時也要改 `roles/github_runner/files/ci-runner-alerts.yaml` 的 `ci-runner-probe-failing`（有測試擋） |
+| `github_runner_repos` | `[]` | 被服務的 repo，設在 `inventories/<環境>/host_vars/<主機>.yml`（不進版控，見 [repo 清單](inventory.zh-TW.md#repo-清單)）；清單是空的時候部署會停下。`name` 跟 GitHub 上的 repo 名稱一樣（小寫英文、數字與連字號），scale set 名稱是 `<name>-push` 與 `<name>-pr`；`url` 是 repo 的網址（repo 層級，不是 organization 層級）。repo 必須是 private：部署前會不帶憑證查 GitHub API，回 404 才繼續。告警 `ci-runner-probe-failing` 補 0 的 series 從這份清單產生，加減 repo 不用改別的地方 |
 
 ## 名額
 
@@ -89,7 +89,7 @@ quota 是 namespace 裡所有 Pod 的 limits 加總。playbook 套用前先算�
 
 ## Grafana 的內容
 
-CI 的 dashboard 與告警規則（`roles/github_runner/files/ci-runner-dashboard.json` 與 `ci-runner-alerts.yaml`）放進 `monitoring` namespace 的 ConfigMap，由 Grafana 的 sidecar 載入。sidecar 認的 label 在 [`observability.zh-TW.md`](observability.zh-TW.md#grafana)。
+CI 的 dashboard 與告警規則（`roles/github_runner/files/ci-runner-dashboard.json`，以及用 `github_runner_repos` render 的 `roles/github_runner/templates/ci-runner-alerts.yaml.j2`）放進 `monitoring` namespace 的 ConfigMap，由 Grafana 的 sidecar 載入。sidecar 認的 label 在 [`observability.zh-TW.md`](observability.zh-TW.md#grafana)。
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|

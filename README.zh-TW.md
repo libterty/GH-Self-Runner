@@ -4,7 +4,7 @@
 
 在一台 Linux 主機上跑的 GitHub Actions self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在主機上裝好 k3s，把 listener、只接一個 job 的 runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s，主機不從 registry 拉映像。
 
-listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的 `actions/scaleset` client 替每個被服務的 repo 註冊兩個 scale set（`<repo>-push`、`<repo>-pr`），依節點使用率與每個 repo 的上限分名額。每個 job 有自己的 runner Pod，跑完那一個 job 就刪掉。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`，部署的環境只有 `local`（Mac 上 OrbStack 的 arm64 機器），還沒有正式主機。這個 repo 的 Python 只有測試與工具，沒有應用程式。
+listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的 `actions/scaleset` client 替每個被服務的 repo 註冊兩個 scale set（`<repo>-push`、`<repo>-pr`），依節點使用率與每個 repo 的上限分名額。每個 job 有自己的 runner Pod，跑完那一個 job 就刪掉。目前服務的 repo 只有一個 private 的驗證 repo，部署的環境只有 `local`（Mac 上 OrbStack 的 arm64 機器），還沒有正式主機。這個 repo 的 Python 只有測試與工具，沒有應用程式。
 
 ## 功能
 

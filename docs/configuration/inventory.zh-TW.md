@@ -15,11 +15,23 @@
 | `inventories/<環境>/hosts.example.yml` | 是 | inventory 範例。複製成 `hosts.yml` 再填連線資訊 |
 | `inventories/<環境>/hosts.yml` | 否 | 實際的 inventory：主機名稱、`ansible_host`、`ansible_user`。主機必須放在 `<環境>` 這個 group 底下，不然 `group_vars/<環境>.yml` 不會套用；`site.yml` 的 preflight 檢查到就停 |
 | `inventories/<環境>/host_vars/<主機>.example.yml` | 是 | host_vars 範例，複製成 `<主機>.yml`。檔名故意跟主機名稱不同，Ansible 才不會把它當成真的 host_vars 載入 |
-| `inventories/<環境>/host_vars/<主機>.yml` | 否 | 只屬於這台主機、不該公開的值 |
+| `inventories/<環境>/host_vars/<主機>.yml` | 否 | 只屬於這台主機、不該公開的值，包括 repo 清單（`github_runner_repos`） |
 | `inventories/<環境>/group_vars/<環境>.yml` | 是 | 整個環境共用的設定（主機架構、資源），不放主機位址與使用者名稱 |
 | `inventories/<環境>/ci-runner.vault` | 否 | 加密的 PAT，見 [`secrets.zh-TW.md`](secrets.zh-TW.md) |
 
 `ENV` 沒給、環境不存在，或缺 `hosts.yml`、缺填好的 host_vars 時，`make deploy-*` 在呼叫 Ansible 前就停下，並說明缺什麼。
+
+## repo 清單
+
+共用池服務的 repo 都是 private，名稱不進版控。`github_runner_repos` 在 `group_vars/all/github_runner.yml` 的預設值是空清單，每個環境在自己的 host_vars 檔設實際的清單。`local` 的做法是把 `inventories/local/host_vars/gh-self-runner-local.example.yml` 複製成 `gh-self-runner-local.yml`，再換掉範例那一筆：
+
+```yaml
+github_runner_repos:
+  - name: <repo>                            # GitHub 上的 repo 名稱，小寫
+    url: https://github.com/<owner>/<repo>  # repo 層級，不是 organization 層級
+```
+
+清單是空的或有一筆不合格時，`roles/github_runner/tasks/validate.yml` 會讓 `deploy_runner.yml` 停下。寫到 repo 名稱的設定也放同一個檔案：`github_runner_probe_refs`，以及 `repoMax` 的一筆（Ansible 不合併 dict，要把整個 `github_runner_listener_settings` 複製過去）。告警 `ci-runner-probe-failing` 在部署時從這份清單產生，所以加一個 repo 就是改這個檔案再跑 `make deploy-runner`；完整步驟見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-5--把-repo-加進清單)。
 
 ## 覆寫值放哪裡
 

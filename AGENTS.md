@@ -13,7 +13,7 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
 # CLAUDE.md
 
-**GH-Self-Runner**：GitHub Actions 的 self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在一台 Linux 主機上裝好 k3s，把 listener、runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`。這個 repo 的 Python 只有測試與工具，沒有應用程式。專案介紹與開發流程見 [`README.md`](./README.md)；動手前先讀 [`docs/concepts/glossary.md`](./docs/concepts/glossary.md) 建立網域詞彙，用容易歧義的詞之前先對照它的 `_Avoid_` 清單。
+**GH-Self-Runner**：GitHub Actions 的 self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在一台 Linux 主機上裝好 k3s，把 listener、runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s。目前服務的 repo 只有一個 private 的驗證 repo，repo 清單放在不進版控的 `inventories/<環境>/host_vars/<主機>.yml`。這個 repo 的 Python 只有測試與工具，沒有應用程式。專案介紹與開發流程見 [`README.md`](./README.md)；動手前先讀 [`docs/concepts/glossary.md`](./docs/concepts/glossary.md) 建立網域詞彙，用容易歧義的詞之前先對照它的 `_Avoid_` 清單。
 
 ## 文件權威順序
 

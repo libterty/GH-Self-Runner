@@ -42,7 +42,7 @@ _Avoid_：「runner 叢集」「CI 叢集」（共用池只是叢集裡的一個
 
 ### 被服務的 repo
 
-CI 跑在共用池的 GitHub repo，清單在 `group_vars/all/github_runner.yml` 的 `github_runner_repos`，目前只有 `libterty/floci-bedrock-cli-demo-ci`。它的 workflow 用 repo variable `CI_SELF_HOSTED` 在共用池與 GitHub-hosted runner 之間切換。
+CI 跑在共用池的 GitHub repo，清單是 `github_runner_repos`，每個環境設在不進版控的 `inventories/<環境>/host_vars/<主機>.yml`，private repo 的名稱才不會進這個 repo；目前只有一個驗證 repo。它的 workflow 用 repo variable `CI_SELF_HOSTED` 在共用池與 GitHub-hosted runner 之間切換。
 
 English: served repository
 
@@ -50,7 +50,7 @@ _Avoid_：「使用者 repo」「客戶 repo」（分不清是誰的）
 
 ### runner
 
-GitHub Actions 的 self-hosted runner。在這個 repo 指 `ci-runners` 裡的一個 JIT runner Pod（例如 `floci-bedrock-cli-demo-ci-push-d5703`）：listener 在 GitHub 指派 job 之後建它，只接一個 job，跑完就刪。只跑 CI，不跑部署、不放 secret。
+GitHub Actions 的 self-hosted runner。在這個 repo 指 `ci-runners` 裡的一個 JIT runner Pod（例如 `example-repo-push-d5703`）：listener 在 GitHub 指派 job 之後建它，只接一個 job，跑完就刪。只跑 CI，不跑部署、不放 secret。
 
 English: runner（中文也寫英文）
 

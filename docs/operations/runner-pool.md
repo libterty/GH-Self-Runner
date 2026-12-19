@@ -10,12 +10,12 @@ The pool was deployed from scratch on `local` (an arm64 OrbStack machine on a Ma
 
 | Item | Value |
 | --- | --- |
-| Served repository | `libterty/floci-bedrock-cli-demo-ci` (private) |
+| Served repositories | Private repositories listed in `github_runner_repos` in `inventories/<env>/host_vars/<host>.yml`, which is not under version control. The commands below write a served repository as `<owner>/<repo>` |
 | Listener | Deployment `ci-listener` in namespace `ci-runners`, 1 replica, image `gh-self-runner-tools:<12 characters>` |
-| Runners | One Pod per job, named `<scale set>-<5 characters>` (for example `floci-bedrock-cli-demo-ci-push-<5 characters>`), image `gh-self-runner-runner:<runner version>-<12 characters>`. At most `github_runner_max_runners` at once (default 20, `local` 2), and each repository has its own cap (`perRepoMax`, default 3, `local` 2); push jobs get slots first |
+| Runners | One Pod per job, named `<scale set>-<5 characters>` (for example `<repo>-push-<5 characters>`), image `gh-self-runner-runner:<runner version>-<12 characters>`. At most `github_runner_max_runners` at once (default 20, `local` 2), and each repository has its own cap (`perRepoMax`, default 3, `local` 2); push jobs get slots first |
 | Probe | CronJob `ci-probe`, which dispatches `ci-probe.yml` to every repository every 5 minutes |
 | Alerts and dashboard | Grafana's `CI` folder: alerts "Runner cannot pick up jobs", "Probe is not running", "Runner Pod cannot be scheduled", and the dashboard "CI runner" |
-| Settings | `group_vars/all/github_runner.yml`, overridden for `local` in `inventories/local/group_vars/local.yml`; the runner version is in `group_vars/all/versions.yml` |
+| Settings | `group_vars/all/github_runner.yml`, overridden for `local` in `inventories/local/group_vars/local.yml`; the repository list is in the host_vars file; the runner version is in `group_vars/all/versions.yml` |
 | PATs | Secrets `ci-listener-pat` and `ci-probe-pat` in the cluster; `inventories/<env>/ci-runner.vault` on the Mac (ansible-vault encrypted, not under version control, back it up separately) |
 | Where commands run | `make` and `gh` on the Mac in the repository root (Ansible reaches the host over SSH); `sudo k3s kubectl` on the host (`ssh gh-self-runner-arm64@orb`, see `ansible_user` and `ansible_host` in `inventories/local/hosts.yml`) |
 
@@ -102,7 +102,7 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener | grep '"event":"reconciled"'
    ```
 
-   There are two lines, with `scale_set` `floci-bedrock-cli-demo-ci-push` and `floci-bedrock-cli-demo-ci-pr`.
+   There are two lines for each served repository, with `scale_set` `<repo>-push` and `<repo>-pr`.
 4. Whether the slot limit is held down:
 
    ```bash
@@ -131,7 +131,7 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
 8. On GitHub (on the Mac):
 
    ```bash
-   gh api repos/libterty/floci-bedrock-cli-demo-ci/actions/runners --jq '.total_count, (.runners[] | {name, status, busy})'
+   gh api repos/<owner>/<repo>/actions/runners --jq '.total_count, (.runners[] | {name, status, busy})'
    ```
 
    While idle `total_count` is 0; while jobs run, the runner names match the runner Pods on the host one to one. A name that is not `<repo>-push-<5 characters>` or `<repo>-pr-<5 characters>` is a reason to stop; see [When to stop](troubleshooting.md#when-to-stop).
@@ -176,7 +176,7 @@ Runner auto-update is off (`DisableUpdate` on the scale set). **GitHub rejects r
 After `registration_deprecates_at` the version can no longer register; after `runtime_deprecates_at` registered runners stop receiving jobs too. On the Mac, with an account that is a repository admin (the version is `github_runner_version` in `group_vars/all/versions.yml`):
 
 ```bash
-gh api "repos/libterty/floci-bedrock-cli-demo-ci/actions/runners/deprecations/$(awk -F'"' '/^github_runner_version:/ {print $2}' group_vars/all/versions.yml)"
+gh api "repos/<owner>/<repo>/actions/runners/deprecations/$(awk -F'"' '/^github_runner_version:/ {print $2}' group_vars/all/versions.yml)"
 ```
 
 `null` means no deprecation is scheduled. If a date shows up, upgrade before it as below.
@@ -210,7 +210,7 @@ gh api "repos/libterty/floci-bedrock-cli-demo-ci/actions/runners/deprecations/$(
 6. After the next CI run, confirm the version from the job log on the Mac (GitHub prints it in Set up job; not tested):
 
    ```bash
-   gh run view -R libterty/floci-bedrock-cli-demo-ci --log <run id> | grep -m1 'Current runner version'
+   gh run view -R <owner>/<repo> --log <run id> | grep -m1 'Current runner version'
    ```
 
 The listener writes the runner image name and tag into the runner Pod's environment variable `GH_SELF_RUNNER_IMAGE`. A served repository that uses it as a cache key gets a new key automatically when the image changes.
@@ -233,7 +233,7 @@ Do this the first time, before a PAT expires, or when you suspect a leak. The st
 
 ### Permissions of the two PATs
 
-Both are fine-grained PATs, created on the account of the repository owner, with Repository access set to only the served repositories (today `floci-bedrock-cli-demo-ci`):
+Both are fine-grained PATs, created on the account of the repository owner, with Repository access set to only the served repositories (the repositories in `github_runner_repos`):
 
 | PAT | Key in the encrypted file | Environment variable (without the file) | Permissions | Secret in the cluster |
 | --- | --- | --- | --- | --- |
@@ -299,7 +299,7 @@ Note: this procedure has not been rehearsed yet.
 | --- | --- |
 | When to run it | After changing the runner Pod template, the NetworkPolicy or the k3s version; after the first deployment to a host; before a new repository sets `CI_SELF_HOSTED` to `true` |
 | How to start it | Dispatch it by hand from the served repository's default branch |
-| Where it runs | `<repo>-push`, for example `floci-bedrock-cli-demo-ci-push` |
+| Where it runs | `<repo>-push` of the repository you dispatch it in |
 
 1. On the host, look up the input values:
 
@@ -331,7 +331,7 @@ Note: this procedure has not been rehearsed yet.
 3. On the Mac, dispatch it and wait for it to finish (use the values from step 1):
 
    ```bash
-   repo=libterty/floci-bedrock-cli-demo-ci
+   repo=<owner>/<repo>
    gh workflow run runner-selftest.yml -R "$repo" \
      -f api_server=10.43.0.1:443 -f coredns=10.43.0.10:53 \
      -f loki=192.0.2.10:3100 -f host_ip=192.0.2.20 -f lan_host=192.0.2.1:443
@@ -357,13 +357,13 @@ When the listener does not start, sessions do not open, a PAT is invalid, runner
 1. Ask a repository admin to set the affected repository to `false`. **Set it to `false`, do not delete it**: if a higher level has a variable of the same name, deleting this one makes that value apply.
 
    ```bash
-   gh variable set CI_SELF_HOSTED --body false -R libterty/floci-bedrock-cli-demo-ci
+   gh variable set CI_SELF_HOSTED --body false -R <owner>/<repo>
    ```
 
 2. Cancel the runs still queued (changing the variable does not make queued jobs choose a runner again):
 
    ```bash
-   repo=libterty/floci-bedrock-cli-demo-ci
+   repo=<owner>/<repo>
    for id in $(gh run list -R "$repo" --status queued --json databaseId --jq '.[].databaseId'); do
      gh run cancel -R "$repo" "$id"
    done
@@ -373,7 +373,7 @@ When the listener does not start, sessions do not open, a PAT is invalid, runner
 3. Confirm the new run is on GitHub-hosted:
 
    ```bash
-   gh api repos/libterty/floci-bedrock-cli-demo-ci/actions/runs/<run id>/jobs --jq '.jobs[] | {name, runner_name}'
+   gh api repos/<owner>/<repo>/actions/runs/<run id>/jobs --jq '.jobs[] | {name, runner_name}'
    ```
 
    `runner_name` is something like `GitHub Actions <number>`.
@@ -433,6 +433,6 @@ Commands to paste while operating. Prerequisites, expected output and pitfalls a
 | Listener events of the last hour | Host | `sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=1h \| grep -o '"event":"[a-z_]*"' \| sort \| uniq -c` | [Check health](#check-health) |
 | Recent listener log | Host | `sudo k3s kubectl -n ci-runners logs deploy/ci-listener --tail=100` | [`troubleshooting.md`](troubleshooting.md#find-your-symptom) |
 | Restart the listener | Host | `sudo k3s kubectl -n ci-runners rollout restart deployment/ci-listener` | [`troubleshooting.md`](troubleshooting.md#runner-pod-stuck) |
-| Fall back to GitHub-hosted | Mac | `gh variable set CI_SELF_HOSTED --body false -R libterty/floci-bedrock-cli-demo-ci` | [Fall back to GitHub-hosted](#fall-back-to-github-hosted) |
+| Fall back to GitHub-hosted | Mac | `gh variable set CI_SELF_HOSTED --body false -R <owner>/<repo>` | [Fall back to GitHub-hosted](#fall-back-to-github-hosted) |
 | Stop the listener granting slots | Host | `sudo k3s kubectl -n ci-runners scale deployment/ci-listener --replicas=0` | [Fall back to GitHub-hosted](#fall-back-to-github-hosted) |
 | Remove the pool | Mac | `make remove-runner ENV=local` | [Remove everything](#remove-everything) |

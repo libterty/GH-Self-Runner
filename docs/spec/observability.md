@@ -19,7 +19,7 @@ Three helm releases run in the `monitoring` namespace. Alloy reads every Pod's l
 | converge | Every run brings each release to the chart version pinned in `versions.yml` and the values this role renders. When they already match, nothing changes. |
 | dashboard | The JSON file `roles/github_runner/files/ci-runner-dashboard.json`. `github_runner` puts it into a ConfigMap and Grafana's dashboard sidecar picks it up. There is one dashboard today, uid `ci-runner`. Edits made in the Grafana UI cannot be saved. |
 | CI dashboard | The `ci-runner` dashboard. It only queries Loki: queue time of jobs in `ci-runners`, probe success rate and `queue_seconds`, the `job_cancelled_before_start` count, slots per repository, and a list of alerts. The data is the JSON events the listener and the probe print to stdout. |
-| alert rules | The file `roles/github_runner/files/ci-runner-alerts.yaml`, in Grafana's file provisioning format. `github_runner` puts it into a ConfigMap and Grafana's alert sidecar picks it up. |
+| alert rules | The Jinja template `roles/github_runner/templates/ci-runner-alerts.yaml.j2`, which renders to Grafana's file provisioning format. `github_runner` renders it with `github_runner_repos`, puts the result into a ConfigMap and Grafana's alert sidecar picks it up. |
 | sidecars | The Grafana chart's two k8s-sidecar containers, one for dashboards and one for alerts. Both are native sidecars and only pick up ConfigMaps in `monitoring` that carry a given label (see [Grafana dashboard and alert sidecars](#grafana-dashboard-and-alert-sidecars)). |
 
 ## How it works
@@ -133,7 +133,7 @@ Rules for the alert rules:
 
 ### CI alerts and dashboard
 
-Grafana evaluates the alerts on the shared pool's measurements (see [`ci-runner.md`](ci-runner.md#queue-time-and-availability-probe)). The rules are in `roles/github_runner/files/ci-runner-alerts.yaml`, and `deploy_runner.yml` puts them into Grafana:
+Grafana evaluates the alerts on the shared pool's measurements (see [`ci-runner.md`](ci-runner.md#queue-time-and-availability-probe)). The rules are in `roles/github_runner/templates/ci-runner-alerts.yaml.j2`, and `deploy_runner.yml` renders them and puts them into Grafana:
 
 - The rule group `ci-runner` is in the `CI` folder, evaluated every minute, with `for: 0s`.
 - There is no contact point: no email and no Slack. State is only visible on Grafana's alert page and API (`/api/prometheus/grafana/api/v1/alerts`). **If nobody opens the alert page, there are no alerts.**
@@ -150,7 +150,7 @@ Grafana evaluates the alerts on the shared pool's measurements (see [`ci-runner.
 | `ci-runner-pod-unschedulable` | Runner Pod cannot be scheduled | Active | A `pod_unschedulable` within 15 minutes: a runner Pod has been Pending for over 30 minutes because the node cannot fit it. Without events the query returns 0 |
 | `ci-runner-queue-slo` | Queue time exceeds SLO | Paused | The 1-hour p95 of `job_queue_time` (by repository, event type and priority) is above the threshold. The threshold will be set after two weeks of data; the current 0 is a placeholder and MUST be changed before unpausing |
 
-> **When you add or remove a served repository, change the list of repositories that `ci-runner-probe-failing` fills with 0: the list is hard-coded in the rule, and a repository missing from it loses its series when it has no samples, so its alert never fires and nothing reports an error.** `tests/test_ci_runner_alerts.py` compares the rule with `github_runner_repos`.
+> **The repositories that `ci-runner-probe-failing` fills with 0 are generated from `github_runner_repos` at deployment, so adding or removing a served repository needs no edit to the rule.** A repository missing from the zero series would lose its series when it has no samples, so its alert would never fire and nothing would report an error. `tests/test_ci_runner_alerts.py` renders the template for sample repository lists and checks that every repository gets its zero series.
 
 The 15 minutes of "Runner cannot pick up jobs" and the 20 minutes of "Probe is not running" are provisional.
 
@@ -204,7 +204,7 @@ The shared pool's listener and probe never connect to `monitoring`: they only pr
 | Sidecar image | `lgtm_images` in `group_vars/all/images.yml` (`k8s-sidecar`) |
 | Sidecar labels, folder annotation, Role name and resources | `group_vars/all/lgtm.yml` (`lgtm_grafana_*`, `lgtm_resources.grafana_sidecar`) |
 | Dashboard JSON | `roles/github_runner/files/ci-runner-dashboard.json` |
-| Alert rules | `roles/github_runner/files/ci-runner-alerts.yaml` |
+| Alert rules | `roles/github_runner/templates/ci-runner-alerts.yaml.j2` |
 | ConfigMap and Grafana container names, wait counts during removal | `group_vars/all/github_runner.yml` (`github_runner_grafana_*`) |
 
 > **When you change a chart version or the values, check `lgtm_images` again: the image list is what the chart renders with these values, and if the chart switches images while the list stays the same, bundling reports no error and the Pod stays in `ErrImageNeverPull`.** `tests/test_lgtm_charts.py` renders the charts and compares (it needs helm and internet access; without helm it is skipped locally, and CI must have helm).

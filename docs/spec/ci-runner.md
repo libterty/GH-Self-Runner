@@ -2,7 +2,7 @@
 
 # Shared pool of self-hosted CI runners
 
-This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one repository, `libterty/floci-bedrock-cli-demo-ci`, in one environment, `local`.
+This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one private validation repository, in one environment, `local`.
 
 The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [`k3s-host.md`](k3s-host.md). Alloy, Loki, Grafana, and the CI alert rules and dashboard (deployed and removed by the `github_runner` role) are in [`observability.md`](observability.md#ci-alerts-and-dashboard), together with [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content). Operating steps are in [`../operations/runner-pool.md`](../operations/runner-pool.md) and [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); the reasons behind the design are in [`../adr/`](../adr/). Workflow templates for served repositories are in [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md).
 
@@ -16,8 +16,8 @@ Runner Pods run as non-root with no capabilities, no Kubernetes credentials and 
 
 | Term | Meaning |
 |---|---|
-| Served repository | A repository that runs its CI on the shared pool and is listed in the repository list. It must be private. Today the only one is `libterty/floci-bedrock-cli-demo-ci`. |
-| Scale set | A set of repository-level runners registered on GitHub (runner scale set). Its name is also the only label a workflow's `runs-on` uses. Each repository has two: `<repo>-push` and `<repo>-pr`, today `floci-bedrock-cli-demo-ci-push` and `floci-bedrock-cli-demo-ci-pr`. No organization-level permission is needed. |
+| Served repository | A repository that runs its CI on the shared pool and is listed in the repository list. It must be private. Today the only one is a validation repository; its name is kept out of this repository. |
+| Scale set | A set of repository-level runners registered on GitHub (runner scale set). Its name is also the only label a workflow's `runs-on` uses. Each repository has two: `<repo>-push` and `<repo>-pr`, for example `example-repo-push` and `example-repo-pr`. No organization-level permission is needed. |
 | Listener | The Deployment `ci-listener` in `ci-runners` (1 replica); the program is `ci-scheduler/cmd/listener`. It connects to every scale set with GitHub's official `actions/scaleset` Go client, reads queued jobs through REST, decides which scale set gets a free slot, and creates and deletes runner Pods. |
 | Runner | A runner Pod that takes exactly one job (a JIT runner). After GitHub assigns a job to a scale set, the listener asks that scale set for a JIT config and creates a Pod; the runner deregisters from GitHub after its one job, and the listener deletes the Pod when it ends. The Pod name is `<scale set name>-<5 hex characters>`, which is also the runner name on GitHub. |
 | JIT config | The one-time config the listener requests from GitHub for each runner Pod. It is stored in the Secret `jit-<Pod name>` and reaches the runner only through the environment variable `ACTIONS_RUNNER_INPUT_JITCONFIG`, never through the entrypoint's argv. A JIT config is not tied to a particular job: the runner takes a job already assigned to its scale set. |
@@ -27,7 +27,7 @@ Runner Pods run as non-root with no capabilities, no Kubernetes credentials and 
 | Slot limit | The number of runners the listener currently allows. It moves between the minimum and the hard max with node usage; see [Capacity follows node usage](#capacity-follows-node-usage). |
 | Slot | One runner place in the pool. It is taken the moment the listener grants it to a scale set and released only after the runner Pod is gone from the API server. |
 | Priority class (of a job) | The two classes the listener uses to hand out slots: push before PR. The class is decided by which scale set the workflow's `runs-on` picks: `push` and `workflow_dispatch` go to `<repo>-push`, every other event (`pull_request`, `schedule`) goes to `<repo>-pr`. Unrelated to the Kubernetes PriorityClass. |
-| Repository list | `github_runner_repos` in `group_vars/all/github_runner.yml`. Each entry has `name` (the repository name on GitHub, lowercase) and `url`. There is no Pod count: how many runners run at once is decided by the hard max and the slot limit. |
+| Repository list | `github_runner_repos`, set per environment in the untracked `inventories/<env>/host_vars/<host>.yml`; the default in `group_vars/all/github_runner.yml` is an empty list. Each entry has `name` (the repository name on GitHub, lowercase) and `url`. There is no Pod count: how many runners run at once is decided by the hard max and the slot limit. |
 | Allowed environments | `github_runner_environments` in `group_vars/all/github_runner.yml`: inventory directory names, today only `local`. For any other inventory, both `deploy_runner.yml` and the preflight of `site.yml` stop. |
 | Switch | `CI_SELF_HOSTED`, a repository variable of the served repository. When it is `true`, that repository's jobs run on the shared pool; with any other value, or unset, they all run on `ubuntu-latest`. |
 | Repository admin | Someone with admin permission on a repository on GitHub: they can change repository variables and manage scale sets. Not the same as the administrator (the person who runs playbooks on the Mac and has sudo on the host). |
@@ -53,12 +53,12 @@ A served repository switches with `CI_SELF_HOSTED`:
 | `probe` in `ci-probe.yml` | Same as above (`workflow_dispatch`, so `<repo>-push`) | `ubuntu-latest` |
 | `selftest` in `runner-selftest.yml` | `<repo>-push` (ignores the switch) | `<repo>-push` |
 
-- How to write `runs-on` (from `examples/consumer-workflows/ci-probe.yml`, using the validation repository; other repositories only change the scale set names):
+- How to write `runs-on` (from `examples/consumer-workflows/ci-probe.yml`, with the placeholder repository `example-repo`; a real repository only changes the scale set names):
 
   ```yaml
   runs-on: >-
     ${{ vars.CI_SELF_HOSTED != 'true' && 'ubuntu-latest' ||
-    (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && 'floci-bedrock-cli-demo-ci-push' || 'floci-bedrock-cli-demo-ci-pr') }}
+    (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && 'example-repo-push' || 'example-repo-pr') }}
   ```
 
   **The mapping from event to scale set lives in the served repository's workflow, and the listener cannot check it: if it is wrong, the job still runs, only in the other class, and nothing reports an error.**
@@ -76,7 +76,7 @@ The pool is deployed by `deploy_runner.yml` (`roles/github_runner`), which the l
 GIVEN `bundle/` holds the runner image and the tools image, WHEN the administrator runs `make deploy-runner ENV=local`, THEN in order:
 
 1. The PAT vault file is read on the Mac (see [Where the PATs come from](#where-the-pats-come-from)).
-2. The repository list (name format, no duplicates, name equal to the repository in the URL) and the resource totals (see [Resource limits](#resource-limits)) are checked. If they do not fit, the run stops before anything is changed.
+2. The repository list (not empty, name format, no duplicates, name equal to the repository in the URL) and the resource totals (see [Resource limits](#resource-limits)) are checked. If they do not fit, the run stops before anything is changed.
 3. `https://api.github.com/repos/<owner>/<repo>` is requested without credentials. A repository counts as private only if it answers 404. A 200 means public; any other status (including a 403 rate limit) or no connection also stops the run, and nothing is deployed.
 4. The listener PAT is taken from the vault file, the environment variable `CI_LISTENER_PAT`, or a prompt without echo, in that order. If there is none, the run stops; neither the cluster nor the host has been changed.
 5. Grafana is checked for the dashboard and alert sidecars (read-only). If they are missing, the run stops and asks for `make deploy-observability`.
@@ -87,7 +87,7 @@ GIVEN `bundle/` holds the runner image and the tools image, WHEN the administrat
 10. The Secret `ci-listener-pat` is created with server-side apply over stdin.
 11. The listener's ServiceAccount, Role, ClusterRole, ConfigMap `ci-listener-config` and Deployment `ci-listener` are applied. The sha256 of the config and the sha256 of the listener PAT each go into a Pod template annotation (`gh-self-runner/config-sha256`, `gh-self-runner/pat-sha256`; the PAT hash is computed in a `no_log` task), so a change to either makes the Deployment recreate the listener. The listener reads the PAT only once at startup, so changing the PAT always needs a recreate.
 12. The probe: its PAT is looked up the same way (vault file, `CI_PROBE_PAT`, prompt). If there is none, a `[SKIPPED]` line is printed, the probe is not deployed, and any probe already in the cluster is left as it is. Otherwise the Secret `ci-probe-pat` and the CronJob `ci-probe` are created.
-13. The CI dashboard and alert rules are applied as ConfigMaps in `monitoring` for Grafana's sidecars to load.
+13. The alert rules are rendered from `roles/github_runner/templates/ci-runner-alerts.yaml.j2` with the repository list, and they and the CI dashboard are applied as ConfigMaps in `monitoring` for Grafana's sidecars to load.
 
 - PATs reach `kubectl apply --server-side` only over stdin: never on a command line, never as a file on the host. `deploy_runner.yml` turns on pipelining, so module arguments do not land in a temporary file either. Every task that touches a PAT is `no_log`.
 - A rerun with no config change reports `changed=0`, except the two PAT Secrets (server-side apply always counts as changed).
@@ -100,7 +100,7 @@ The listener connects to every scale set at once, and they all share one slot li
 
 - At startup it looks up each scale set by name (runner group 1) and creates any that is missing, with a single label equal to its name and `DisableUpdate` set. A scale set is identified by repository plus ID: GitHub numbers repository-level scale sets per repository, so IDs repeat across repositories. The listener never deletes a scale set.
 - It talks to GitHub through `actions/scaleset` (create scale sets, one message session per scale set, long-poll, generate JIT configs), and reads queued jobs through the GitHub REST API.
-- Its config is `config.json` in the ConfigMap `ci-listener-config`, built from `group_vars/all/github_runner.yml`: `repos` (`owner/name`), `hardMax`, `runnerImage`, `namespace`, `kubeletUrl`, plus `scaleSetPrefix` (empty string), `capacityMin`, `memAvailableMinPercent`, `cpuMaxPercent`, `capacityStep`, `demandInterval`, `usageInterval`, `maxWait`, `perRepoMax` and `repoMax` from `github_runner_listener_settings`. A key the program does not know makes the listener fail to start.
+- Its config is `config.json` in the ConfigMap `ci-listener-config`, built from `github_runner_repos` and `group_vars/all/github_runner.yml`: `repos` (`owner/name`), `hardMax`, `runnerImage`, `namespace`, `kubeletUrl`, plus `scaleSetPrefix` (empty string), `capacityMin`, `memAvailableMinPercent`, `cpuMaxPercent`, `capacityStep`, `demandInterval`, `usageInterval`, `maxWait`, `perRepoMax` and `repoMax` from `github_runner_listener_settings`. A key the program does not know makes the listener fail to start.
 - The listener creates Pods from one fixed runner template (`ci-scheduler/internal/kube/pod.go`). The repository, scale set name and event kind only reach environment variables, labels and annotations, never a security field of the Pod.
 - On SIGTERM the listener closes every session (waiting at most 10 seconds). **If it exits without closing its sessions (OOM kill, node reboot), GitHub refuses a new session for the same scale set for about 75 seconds (409 `RunnerScaleSetSessionConflictException`, measured once in the original deployment environment).** The listener logs `session_conflict_retry` and retries until it succeeds, backing off from 5 seconds, doubling up to 30 seconds; meanwhile new jobs stay queued on GitHub.
 - Errors other than 409 (invalid token, missing scale set) do not go away by waiting: after 3 failures on the same scale set the listener logs `session_open_giving_up` and exits, and the Deployment restarts it.
@@ -481,12 +481,12 @@ Scale sets on GitHub can only be deleted with a token that has Administration wr
 
 ## Configuration
 
-The values that shape the pool live in `group_vars/all/github_runner.yml` (defaults) and `group_vars/all/versions.yml` (runner version); each environment overrides them in `inventories/<env>/group_vars/<env>.yml`. Every variable and its default is listed in [`../configuration/runner-pool.md`](../configuration/runner-pool.md). The main ones:
+The values that shape the pool live in `group_vars/all/github_runner.yml` (defaults) and `group_vars/all/versions.yml` (runner version); each environment overrides them in `inventories/<env>/group_vars/<env>.yml`, and sets the repository list in its untracked `inventories/<env>/host_vars/<host>.yml`. Every variable and its default is listed in [`../configuration/runner-pool.md`](../configuration/runner-pool.md). The main ones:
 
 | Variable | Default | What it controls |
 |---|---|---|
 | `github_runner_environments` | `[local]` | Inventories `deploy_runner.yml` accepts |
-| `github_runner_repos` | `floci-bedrock-cli-demo-ci` | Served repositories (`name`, `url`) |
+| `github_runner_repos` | `[]` | Served repositories (`name`, `url`); deployment stops while empty |
 | `github_runner_max_runners` | `20` | Hard max (`hardMax`) |
 | `github_runner_listener_settings` | see [Shared pool and listener](#shared-pool-and-listener) | `capacityMin` 2, `memAvailableMinPercent` 15, `cpuMaxPercent` 80, `capacityStep` 1, `demandInterval` 15s, `usageInterval` 30s, `maxWait` 15m, `perRepoMax` 3, `repoMax` `{}`, `scaleSetPrefix` `""` |
 | `github_runner_quota_*` | see [Resource limits](#resource-limits) | ResourceQuota totals of `ci-runners` |
@@ -542,7 +542,7 @@ Objects on GitHub: two repository-level scale sets per repository (`<repo>-push`
 
 ### stdout events
 
-The listener and the probe print one JSON object per line, each with `event` and `ts` (RFC 3339, UTC). The event names and fields that Grafana's alerts and dashboard query are locked by `tests/ci_events.py` (all probe events plus `capacity_limit`, `slot_repo_capped`, `repo_slots`, `pod_unschedulable` and `pod_unschedulable_released` from the listener). If an event name or field changes, `roles/github_runner/files/ci-runner-alerts.yaml` and `ci-runner-dashboard.json` must change with it, or an alert either fires forever because it finds no data, or stays quiet forever because it reads the wrong field.
+The listener and the probe print one JSON object per line, each with `event` and `ts` (RFC 3339, UTC). The event names and fields that Grafana's alerts and dashboard query are locked by `tests/ci_events.py` (all probe events plus `capacity_limit`, `slot_repo_capped`, `repo_slots`, `pod_unschedulable` and `pod_unschedulable_released` from the listener). If an event name or field changes, `roles/github_runner/templates/ci-runner-alerts.yaml.j2` and `roles/github_runner/files/ci-runner-dashboard.json` must change with it, or an alert either fires forever because it finds no data, or stays quiet forever because it reads the wrong field.
 
 | Event | Emitted by | Fields | Meaning |
 |---|---|---|---|
