@@ -1,12 +1,12 @@
-{# listener 與探測 Pod 的 NetworkPolicy（docs/spec/ci-runner.md〈權限分開〉）。參數：github_runner_node_ip（節點的 InternalIP，
-   部署時從叢集查）。
-   runner Pod 的 NetworkPolicy（ci-runner-public-egress-only）已經在 ci-runner-namespace.yaml.j2，這裡不重複；
-   它只選 component: runner，所以不會選中這裡的兩種 Pod。
-   - k3s 的 apiserver 是主機程序，不是 Pod：Pod 連 kube API 時目的地是節點 IP 的 6443，所以放行 <節點 IP>/32:6443。
-   - listener 讀 kubelet 的節點使用率要連 <節點 IP>/32:10250。
-   - DNS：兩種 Pod 都用 github_runner_nameservers（dnsPolicy: None），只放行這些位址的 53。
-   - 公網 443：0.0.0.0/0 扣掉 github_runner_denied_networks。
-   - 不寫 ingress：policyTypes 有 Ingress 又沒有規則就是全擋（理由見 ci-runner-namespace.yaml.j2）。 #}
+{# NetworkPolicy for the listener and probe Pods (docs/spec/ci-runner.md, "Separated permissions"). Parameter: github_runner_node_ip (the node's InternalIP,
+      looked up from the cluster at deploy time).
+      The runner Pod's NetworkPolicy (ci-runner-public-egress-only) is already in ci-runner-namespace.yaml.j2 and is not repeated here;
+      it only selects component: runner, so it does not select the two kinds of Pod here.
+      - The k3s apiserver is a host process, not a Pod: a Pod reaching the kube API targets port 6443 on the node IP, so <node IP>/32:6443 is allowed.
+      - The listener reads the kubelet's node utilization, so it connects to <node IP>/32:10250.
+      - DNS: both kinds of Pod use github_runner_nameservers (dnsPolicy: None), and only port 53 to those addresses is allowed.
+      - Public 443: 0.0.0.0/0 minus github_runner_denied_networks.
+      - No ingress: policyTypes has Ingress with no rules, which blocks everything (see ci-runner-namespace.yaml.j2 for the reason). #}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

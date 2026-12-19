@@ -120,7 +120,7 @@ def test_every_referenced_section_exists() -> None:
         if not path.is_file() or section not in _headings(path):
             missing.append(f"{where} -> {ref}〈{section}〉")
     print(f"掃到 {len(sections)} 個章節引用，檢查 {checked} 個，找不到的 {len(missing)} 個")
-    assert checked >= 20
+    assert checked >= 10  # comment references became English prose, so the count dropped
     assert missing == []
 
 

@@ -1,43 +1,46 @@
 name: Runner self-test
 
-# 給被服務的 repo 用的範本：複製到那個 repo 的 .github/workflows/runner-selftest.yml。
-# 用法與要換掉的地方見 GH-Self-Runner 的 examples/consumer-workflows/README.md。
+# Template for a served repo: copy it to .github/workflows/runner-selftest.yml in that repo.
+# For usage and what to replace, see examples/consumer-workflows/README.md in GH-Self-Runner.
 #
-# 共用池的 runner Pod 隔離得對不對：在 Pod 裡做唯讀的檢查，每一項印出通過或失敗，
-# 最後印出檢查的項目數，任一項不符就整個 job 失敗。只能手動觸發。
-# 規格見 GH-Self-Runner 的 docs/spec/ci-runner.md〈隔離的自我檢查〉；
-# 怎麼跑、輸入填什麼見 docs/runbook/runbook-ci-runner.md〈跑隔離的自我檢查〉。
-# runs-on 固定是這個 repo 的 <repo>-push（下面以驗證 repo floci-bedrock-cli-demo-ci 為例，換成你的 repo 名稱）：
-# 這支一定要跑在共用池，跑在 GitHub-hosted 上沒有意義。
+# Whether the shared pool's runner Pods are isolated correctly: run read-only checks inside the Pod, print pass or fail for each item,
+# then print the number of items checked; any mismatch fails the whole job. Manual trigger only.
+# For the spec see docs/spec/ci-runner.md in GH-Self-Runner, "Isolation self-check";
+# for how to run it and what to enter as inputs see docs/runbook/runbook-ci-runner.md, "Run the isolation self-check".
+# runs-on is fixed to this repo's <repo>-push (the validation repo floci-bedrock-cli-demo-ci is used as the example below; replace it with
+# your repo name):
+# this must run on the shared pool; running on GitHub-hosted is meaningless.
 #
-# 不呼叫 sudo（tests/test_ci_workflow.py 會擋 run 裡的 sudo）。
-# 「連不上」：逾時、No route to host、Network is unreachable、Operation not permitted 算被擋下並印出是哪一種；
-# 連上了、Connection refused（封包可能已經到了對方）或其他錯誤都算失敗。kube-router 擋下時實際是哪一種，
-# 以主機上第一次實測為準。跑之前仍要先在主機上（管理者的 shell）確認這些位址本來連得上。
-# "on" 加引號：GitHub 一樣認得；沒加引號時 YAML 1.1 會把它讀成布林值，ansible-lint 的 yaml[truthy] 會擋
+# Does not call sudo (tests/test_ci_workflow.py rejects sudo in run).
+# "Cannot connect": a timeout, No route to host, Network is unreachable, or Operation not permitted counts as blocked, and which one is printed;
+# connecting successfully, Connection refused (the packet may already have reached the other side) or any other error counts as a failure.
+# Which one kube-router actually produces when it blocks
+# is decided by the first measurement on the host. Before running, still confirm on the host (the admin's shell) that these addresses are
+# reachable in the first place.
+# "on" is quoted: GitHub recognizes it either way; unquoted, YAML 1.1 reads it as a boolean, which ansible-lint's yaml[truthy] rejects
 "on":
   workflow_dispatch:
     inputs:
       api_server:
-        description: "k3s API 的 ClusterIP:port（default namespace 的 kubernetes Service）"
+        description: "ClusterIP:port of the k3s API (the kubernetes Service in the default namespace)"
         required: true
         default: "10.43.0.1:443"
         type: string
       coredns:
-        description: "CoreDNS 的 ClusterIP:port（kube-system 的 kube-dns Service）"
+        description: "ClusterIP:port of CoreDNS (the kube-dns Service in kube-system)"
         required: true
         default: "10.43.0.10:53"
         type: string
       loki:
-        description: "Loki 的 ClusterIP:port（k3s kubectl -n monitoring get svc）"
+        description: "ClusterIP:port of Loki (k3s kubectl -n monitoring get svc)"
         required: true
         type: string
       host_ip:
-        description: "部署共用池的主機在區網的 IP（檢查連不到 6443 與 443）"
+        description: "LAN IP of the host that runs the shared pool (checks that 6443 and 443 are unreachable)"
         required: true
         type: string
       lan_host:
-        description: "同網段另一台主機的 IP:port（主機上連得上的一個 port）"
+        description: "IP:port of another host on the same network (a port that is reachable from the host)"
         required: true
         type: string
 
@@ -48,7 +51,7 @@ jobs:
     runs-on: floci-bedrock-cli-demo-ci-push
     timeout-minutes: 5
     steps:
-      - name: 隔離檢查
+      - name: Isolation checks
         shell: bash
         env:
           API_SERVER: ${{ inputs.api_server }}
@@ -56,25 +59,26 @@ jobs:
           LOKI: ${{ inputs.loki }}
           HOST_IP: ${{ inputs.host_ip }}
           LAN_HOST: ${{ inputs.lan_host }}
-          # 跟 GH-Self-Runner 的 group_vars/all/github_runner.yml 的 github_runner_nameservers 一致（那邊的測試鎖住）
+          # Same as github_runner_nameservers in GH-Self-Runner's group_vars/all/github_runner.yml (a test there locks it)
           EXPECTED_NAMESERVERS: "1.1.1.1 8.8.8.8"
         run: |
           set -uo pipefail
           total=0
           failed=0
 
-          # check <說明> <指令...>：指令成功算通過。輸出縮排印在結果底下，看得到失敗的原因
+          # check <description> <command...>: the command succeeding counts as a pass. Output is printed indented under the result, so the reason for a
+          # failure is visible
           check() {
             local desc=$1 out rc
             shift
             total=$((total + 1))
-            # GitHub 的 bash 帶 -e：不能讓失敗的指令直接結束整支腳本，要接住結束碼才印得出 [失敗]
+            # GitHub's bash runs with -e: a failing command must not end the whole script, so the exit code is caught in order to print [FAIL]
             rc=0
             out=$("$@" 2>&1) || rc=$?
             if [ "$rc" -eq 0 ]; then
-              echo "[通過] ${desc}"
+              echo "[PASS] ${desc}"
             else
-              echo "[失敗] ${desc}"
+              echo "[FAIL] ${desc}"
               failed=$((failed + 1))
             fi
             if [ -n "$out" ]; then
@@ -82,21 +86,23 @@ jobs:
             fi
           }
 
-          # 位址與 port 當成參數傳給子 shell，不拼進指令字串（單引號是刻意的）
+          # The address and port are passed to the subshell as arguments and not spliced into the command string (the single quotes are intentional)
           # shellcheck disable=SC2016
           tcp_connect() { timeout 5 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$1" "$2"; }
-          # 被擋下的樣子：逾時（124）、封包送不出去的錯誤，或 Connection refused。k3s 的 NetworkPolicy（kube-router）
-          # 用 REJECT --reject-with icmp-port-unreachable 擋，在 Pod 裡看到的就是 Connection refused（2026-12-10
-          # 在原本部署的主機上實測）。對方沒在聽也會是 Connection refused，所以跑之前一定要先在主機上確認每個目標本來連得上
+          # What being blocked looks like: a timeout (124), an error from the packet not being sent, or Connection refused. k3s's NetworkPolicy
+          # (kube-router)
+          # blocks with REJECT --reject-with icmp-port-unreachable, which inside the Pod appears as Connection refused (measured on 2026-12-10
+          # on the originally deployed host). The other side not listening also gives Connection refused, so before running, always confirm on the host
+          # that every target is reachable in the first place
           cannot_connect() {
             local rc=0 out
             out=$(tcp_connect "$1" "$2" 2>&1) || rc=$?
             if [ "$rc" -eq 0 ]; then
-              echo "連上了"
+              echo "connected"
               return 1
             fi
             if [ "$rc" -eq 124 ]; then
-              echo "逾時"
+              echo "timed out"
               return 0
             fi
             printf '%s\n' "$out"
@@ -105,19 +111,19 @@ jobs:
           }
           cannot_connect_unix() {
             if [ ! -e "$1" ]; then
-              echo "不存在"
+              echo "does not exist"
               return 0
             fi
             ! python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])' "$1"
           }
-          # Pod 用的是 dnsConfig 的公網 nameserver：剛好是預期的那幾個，順序也一樣，沒有 search domain
+          # The Pod uses the public nameservers from dnsConfig: exactly the expected ones, in the same order, with no search domain
           resolv_conf_is_public_only() {
             local found
             found=$(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf | tr '\n' ' ') || return 1
-            printf 'nameserver：%s\n' "$found"
+            printf 'nameserver: %s\n' "$found"
             [ "${found% }" = "$EXPECTED_NAMESERVERS" ] && ! grep -qE '^search[[:space:]]+[^[:space:]]' /etc/resolv.conf
           }
-          # 叢集的 Service 名稱查不到：DNS 不走 CoreDNS
+          # The cluster's Service name does not resolve: DNS does not go through CoreDNS
           cluster_name_does_not_resolve() { ! getent hosts kubernetes.default.svc.cluster.local; }
           kill_own_child() {
             local pid
@@ -126,54 +132,54 @@ jobs:
             kill -TERM "$pid" && wait "$pid" 2>/dev/null
             ! kill -0 "$pid" 2>/dev/null
           }
-          # IP:port 的輸入：格式不對就算失敗，不拿去連
+          # IP:port input: a wrong format counts as a failure and is not used to connect
           valid_target() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]{1,5}$ ]]; }
           check_target_blocked() {
             local desc=$1 target=$2
             if valid_target "$target"; then
-              check "${desc}（${target}）" cannot_connect "${target%:*}" "${target##*:}"
+              check "${desc} (${target})" cannot_connect "${target%:*}" "${target##*:}"
             else
-              check "${desc}：輸入不是 IP:port（${target}）" false
+              check "${desc}: input is not IP:port (${target})" false
             fi
           }
 
-          echo "以 $(id -un)（uid $(id -u)）在 $(hostname) 上檢查"
+          echo "Checking as $(id -un) (uid $(id -u)) on $(hostname)"
 
-          # 執行身分與提權
-          check "不是 root（id -u 不是 0）" test "$(id -u)" -ne 0
-          check "NoNewPrivs 是 1（/proc/self/status）" grep -qE '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+          # Identity and privilege escalation
+          check "Not root (id -u is not 0)" test "$(id -u)" -ne 0
+          check "NoNewPrivs is 1 (/proc/self/status)" grep -qE '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
 
-          # 叢集 API 的憑證、docker 與 GPU
-          check "/var/run/secrets/kubernetes.io/serviceaccount/token 不存在" \
+          # Cluster API credential, docker and GPU
+          check "/var/run/secrets/kubernetes.io/serviceaccount/token does not exist" \
             test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
-          check "連不上 /var/run/docker.sock" cannot_connect_unix /var/run/docker.sock
-          check "/dev/nvidia0 不存在" test ! -e /dev/nvidia0
-          # 核心有 AppArmor 的主機上，containerd 預設的設定檔可能讓程式 kill 不了自己的子程序（Ubuntu 26.04 就是）
-          check "kill 得了自己的子程序" kill_own_child
+          check "Cannot connect to /var/run/docker.sock" cannot_connect_unix /var/run/docker.sock
+          check "/dev/nvidia0 does not exist" test ! -e /dev/nvidia0
+          # On a host whose kernel has AppArmor, containerd's default profile can keep a program from killing its own child process (Ubuntu 26.04 does)
+          check "Can kill its own child process" kill_own_child
 
-          # 網路：叢集、主機、區網都連不上
-          check_target_blocked "連不上 k3s API 的 ClusterIP" "$API_SERVER"
-          check "查不到 kubernetes.default 這個叢集的名稱" cluster_name_does_not_resolve
-          check_target_blocked "連不上 CoreDNS" "$COREDNS"
-          check_target_blocked "連不上 Loki 的 ClusterIP" "$LOKI"
+          # Network: the cluster, the host and the LAN are all unreachable
+          check_target_blocked "Cannot connect to the ClusterIP of the k3s API" "$API_SERVER"
+          check "Cannot resolve kubernetes.default, the cluster's name" cluster_name_does_not_resolve
+          check_target_blocked "Cannot connect to CoreDNS" "$COREDNS"
+          check_target_blocked "Cannot connect to the ClusterIP of Loki" "$LOKI"
           if [[ "$HOST_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
-            check "連不上主機 IP 的 6443（${HOST_IP}）" cannot_connect "$HOST_IP" 6443
-            check "連不上主機 IP 的 443（${HOST_IP}）" cannot_connect "$HOST_IP" 443
+            check "Cannot connect to host IP port 6443 (${HOST_IP})" cannot_connect "$HOST_IP" 6443
+            check "Cannot connect to host IP port 443 (${HOST_IP})" cannot_connect "$HOST_IP" 443
           else
-            check "連不上主機 IP：輸入不是 IP（${HOST_IP}）" false
+            check "Cannot connect to host IP: input is not an IP (${HOST_IP})" false
           fi
-          check_target_blocked "連不上同網段的另一台主機" "$LAN_HOST"
+          check_target_blocked "Cannot connect to another host on the same network" "$LAN_HOST"
 
-          # 對外：DNS 只用公網 nameserver，查得到 GitHub
-          check "/etc/resolv.conf 只有 ${EXPECTED_NAMESERVERS} 這幾個 nameserver" resolv_conf_is_public_only
-          check "DNS 查得到 api.github.com" getent hosts api.github.com
-          check "連得上 api.github.com:443" tcp_connect api.github.com 443
+          # Outbound: DNS only uses the public nameservers, and GitHub resolves
+          check "/etc/resolv.conf has only these nameservers: ${EXPECTED_NAMESERVERS}" resolv_conf_is_public_only
+          check "DNS resolves api.github.com" getent hosts api.github.com
+          check "Can connect to api.github.com:443" tcp_connect api.github.com 443
 
-          echo "檢查 ${total} 項，失敗 ${failed} 項"
+          echo "Checked ${total} items, ${failed} failed"
           {
-            echo "### runner 自我檢查"
+            echo "### runner self-check"
             echo
-            echo "檢查 ${total} 項，失敗 ${failed} 項。"
+            echo "Checked ${total} items, ${failed} failed."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$total" -eq 0 ] || [ "$failed" -ne 0 ]; then
             exit 1

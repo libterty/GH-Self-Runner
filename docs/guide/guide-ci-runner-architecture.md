@@ -101,7 +101,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 | 症狀 | 原因 | 去哪看 |
 |---|---|---|
 | job 一直 Queued，Runners 清單上有 runner 在跑 | 名額被佔滿、repo 用滿 `perRepoMax`、節點使用率把上限壓低，或 Terminating 的 Pod 還佔著名額 | Grafana 的 Explore 選 Loki、namespace `ci-runners`，看 listener 的 `capacity_limit`、`slot_granted`；dashboard `ci-runner` 的排隊時間 |
-| job 一直 Queued，Runners 清單是空的 | listener 起不來、session 開不了、runner Pod 建不起來；PAT 權限不夠；`runs-on` 的標籤寫錯 | listener 的 `session_open_giving_up`、`demand_read_failed`、`pod_create_failed`；告警頁的「runner 不能接 job」；[`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈runner Pod 建不起來或卡住〉 |
+| job 一直 Queued，Runners 清單是空的 | listener 起不來、session 開不了、runner Pod 建不起來；PAT 權限不夠；`runs-on` 的標籤寫錯 | listener 的 `session_open_giving_up`、`demand_read_failed`、`pod_create_failed`；告警頁的「Runner cannot pick up jobs」；[`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈runner Pod 建不起來或卡住〉 |
 | listener 重啟後一分多鐘內新 job 都不動 | listener 沒關 session 就結束（OOM kill、主機重開）時，GitHub 約 75 秒內拒絕同一個 scale set 開新的 session（實測一次）；listener 退避重試，間隔最長 30 秒 | listener 的 `session_conflict_retry`；spec〈共用一池與 listener〉 |
 | job 在 `ubuntu-latest` 綠，在 runner 上找不到指令或 `sudo` 失敗 | runner 映像只裝了少數工具，而且沒有 sudo | [`runbook-ci-runner-add-repo.md`](../runbook/runbook-ci-runner-add-repo.md) |
 | 共用池壞了，要先讓 CI 跑完 | 切換是手動改變數，不會自動溢出到 GitHub-hosted | 把 `CI_SELF_HOSTED` 改成 `false`，步驟見 [`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈回退到 GitHub-hosted〉 |

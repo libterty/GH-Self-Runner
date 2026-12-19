@@ -1,20 +1,25 @@
-# CI runner 的 Grafana 告警規則，由 roles/github_runner 放進 monitoring namespace 帶 label 的 ConfigMap
-# （ci-grafana.yaml.j2），Grafana 的告警 sidecar 收進 provisioning 目錄，放在 CI 資料夾。
-# 在 Grafana UI 改了存不回去，要改就改這個檔再跑 deploy_runner.yml。
-# 移除共用池時 grafana_remove.yml 讀這個檔的 uid，換成只有 deleteRules 的 ConfigMap；Grafana 在檔案消失時
-# 不會刪 provisioning 建的規則，所以新增或改 uid 都不用另外記，但規則不能改成沒有 uid。
-# 規格：docs/spec/observability.md〈CI 的告警與 dashboard〉。
+# Grafana alert rules for the CI runner. roles/github_runner puts them into a labelled ConfigMap in the
+# monitoring namespace (ci-grafana.yaml.j2); Grafana's alert sidecar loads it into the provisioning
+# directory, under the CI folder.
+# Edits made in the Grafana UI cannot be saved back. Change this file and rerun deploy_runner.yml.
+# When the shared pool is removed, grafana_remove.yml reads the uids in this file and swaps in a
+# ConfigMap that only has deleteRules; Grafana does not delete provisioned rules when the file
+# disappears. Adding or changing a uid needs no extra bookkeeping, but a rule must never lose its uid.
+# Spec: docs/spec/observability.md, "CI alerts and dashboard".
 #
-# - 不設 contact point、不改 notification policy：狀態只在 Grafana 的告警頁與 API 看得到。
-# - noDataState 與 execErrState 一律 Alerting：No Data 設成 Normal 的話，探測停了、log 沒進 Loki，
-#   告警都會顯示正常，而且沒有任何東西報錯。暫停的那條不會評估，這兩個值暫時沒有作用。
-# - 內容原樣放進 ConfigMap，不經過 Helm 的 tpl，annotation 可以寫 Grafana 的 Go 模板。
-# - 查詢用的事件名稱與欄位見 tests/ci_events.py（stdout 事件合約）。
-# - 「正常時查詢要回 0」的規則用 `or vector(0)` 或 `* 0` 補值，不然正常狀態會是 No Data 而 Firing。
-# - ci-runner-probe-failing 的每個 repo 各用 `or label_replace(vector(0), "repo", "<owner/name>", "", "")` 補一條 0：
-#   No Data 要所有 series 都空才觸發，一個 repo 沒有樣本而其他 repo 正常時，那個 repo 的 series 會直接消失。
-#   repo 清單照 group_vars/all/github_runner.yml 的 github_runner_repos（url 去掉 https://github.com/），
-#   加 repo 時要一起加，tests/test_ci_runner_alerts.py 比對兩邊。
+# - No contact point and no notification policy change: state is only visible on Grafana's alert page and API.
+# - noDataState and execErrState are always Alerting. With No Data set to Normal, a stopped probe or
+#   logs that never reach Loki would show every alert as healthy with no error anywhere. A paused rule
+#   is not evaluated, so these two values have no effect on it for now.
+# - The content goes into the ConfigMap as-is, without Helm's tpl, so annotations may use Grafana Go templates.
+# - Event names and fields used by the queries are in tests/ci_events.py (the stdout event contract).
+# - Rules whose query "must return 0 when healthy" fill in the value with `or vector(0)` or `* 0`;
+#   otherwise the healthy state would be No Data and therefore Firing.
+# - ci-runner-probe-failing adds one 0 per repo with `or label_replace(vector(0), "repo", "<owner/name>", "", "")`:
+#   No Data only triggers when every series is empty, so when one repo has no samples while the others
+#   are healthy, that repo's series would simply disappear.
+#   The repo list follows github_runner_repos in group_vars/all/github_runner.yml (url without https://github.com/).
+#   Add a repo in both places; tests/test_ci_runner_alerts.py compares them.
 apiVersion: 1
 groups:
   - orgId: 1
@@ -23,7 +28,7 @@ groups:
     interval: 1m
     rules:
       - uid: ci-runner-probe-failing
-        title: runner 不能接 job
+        title: Runner cannot pick up jobs
         condition: C
         for: 0s
         noDataState: Alerting
@@ -31,8 +36,8 @@ groups:
         labels:
           component: ci-runner
         annotations:
-          summary: "某個 repo 最近 3 輪探測都不是 success：runner 不能接 job"
-          description: "探測每 5 分鐘一輪，15 分鐘內某個 repo 沒有任何一筆 result 是 success 或 covered（暫定：連續 3 輪；covered 是真實 job 已經在共用池上跑過、那一輪沒探測）。逾時、dispatch 失敗、輪詢失敗都算。某個 repo 完全沒有探測樣本（例如 PROBE_REPOS 少了它、它的 log 沒進 Loki）也會 Firing，其他 repo 正常也一樣。處理：看 ci-runners 的 probe 與 listener log，確認 runner Pod 有沒有被建出來。"
+          summary: "A repo had no successful probe in the last 3 rounds: runner cannot pick up jobs"
+          description: "The probe runs every 5 minutes. In the last 15 minutes a repo has no result of success or covered (tentatively: 3 rounds in a row; covered means a real job already ran on the shared pool, so that round was not probed). Timeouts, dispatch failures and poll failures all count. A repo with no probe samples at all (for example it is missing from PROBE_REPOS, or its logs never reached Loki) also fires, even if the other repos are healthy. Action: check the probe and listener logs in ci-runners and confirm whether the runner Pod was created."
         data:
           - refId: A
             relativeTimeRange: {from: 900, to: 0}
@@ -62,7 +67,7 @@ groups:
               conditions:
                 - evaluator: {type: lt, params: [1]}
       - uid: ci-runner-probe-cycle-missing
-        title: 探測程式沒有出現
+        title: Probe is not running
         condition: C
         for: 0s
         noDataState: Alerting
@@ -70,8 +75,8 @@ groups:
         labels:
           component: ci-runner
         annotations:
-          summary: "探測程式超過 20 分鐘沒有印出 probe_cycle"
-          description: "探測每輪結束印一次 probe_cycle。20 分鐘內一筆都沒有，代表 CronJob 沒跑、映像拉不到、或 log 沒進 Loki；查詢回空時由 No Data 進入 Firing。"
+          summary: "The probe has not printed probe_cycle for over 20 minutes"
+          description: "The probe prints probe_cycle once at the end of each round. None in 20 minutes means the CronJob did not run, the image cannot be pulled, or the logs never reached Loki. An empty query result goes from No Data to Firing."
         data:
           - refId: A
             relativeTimeRange: {from: 1200, to: 0}
@@ -101,18 +106,18 @@ groups:
               conditions:
                 - evaluator: {type: lt, params: [1]}
       - uid: ci-runner-job-stuck
-        title: job 可能卡住（未實作）
+        title: Job may be stuck (not implemented)
         condition: C
         for: 0s
-        # 還沒有程式印 job_stuck：先暫停，避免告警頁出現一條永遠是 Normal、看起來健康的規則
+        # Nothing prints job_stuck yet: keep the rule paused so the alert page does not show a rule that is always Normal and looks healthy
         isPaused: true
         noDataState: Alerting
         execErrState: Alerting
         labels:
           component: ci-runner
         annotations:
-          summary: "有 job 被判定可能卡住（job_stuck）"
-          description: "以 job_stuck 事件為準，事件欄位暫定 repo、run_id、run_attempt、job_id、runner。job_stuck 事件尚未由程式實作，所以這條規則先暫停；實作時把 container 篩選加上、取消暫停。"
+          summary: "A job was judged possibly stuck (job_stuck)"
+          description: "Based on the job_stuck event, whose fields are tentatively repo, run_id, run_attempt, job_id and runner. No code emits job_stuck yet, so this rule is paused. When it is implemented, add the container filter and unpause."
         data:
           - refId: A
             relativeTimeRange: {from: 600, to: 0}
@@ -142,7 +147,7 @@ groups:
               conditions:
                 - evaluator: {type: gt, params: [0]}
       - uid: ci-runner-queue-slo
-        title: 排隊時間超出 SLO
+        title: Queue time exceeds SLO
         condition: C
         for: 0s
         isPaused: true
@@ -151,8 +156,8 @@ groups:
         labels:
           component: ci-runner
         annotations:
-          summary: "job 的排隊時間 p95 超出 SLO（暫停中）"
-          description: "暫停中：SLO 的門檻要等正式主機累積兩週的資料才訂，訂之前只收資料不告警。目前的門檻 0 只是占位，取消暫停前必須改成真的秒數，不然每個有排隊的 job 都會 Firing。"
+          summary: "Job queue time p95 exceeds the SLO (paused)"
+          description: "Paused: the SLO threshold is set only after the production host has collected two weeks of data; until then the rule only collects data and does not alert. The current threshold of 0 is a placeholder and must be changed to a real number of seconds before unpausing, otherwise every job that queued will fire."
         data:
           - refId: A
             relativeTimeRange: {from: 3600, to: 0}
@@ -182,7 +187,7 @@ groups:
               conditions:
                 - evaluator: {type: gt, params: [0]}
       - uid: ci-runner-pod-unschedulable
-        title: runner Pod 一直排不上節點
+        title: Runner Pod cannot be scheduled
         condition: C
         for: 0s
         noDataState: Alerting
@@ -190,8 +195,8 @@ groups:
         labels:
           component: ci-runner
         annotations:
-          summary: "有 runner Pod 因為節點放不下停在 Pending 超過 30 分鐘（pod_unschedulable）"
-          description: "listener 不回收放不下的 runner Pod，它會一直佔著名額。停超過 30 分鐘時 listener 每 30 分鐘印一次 pod_unschedulable。尖峰時偶爾出現是正常的（節點的 requests 放不下 20 個 runner）；同一個 Pod 一直出現，代表 Pod 範本或節點有問題，照 docs/runbook/runbook-ci-runner.md〈runner Pod 建不起來或卡住〉處理。"
+          summary: "A runner Pod has been Pending for over 30 minutes because no node fits it (pod_unschedulable)"
+          description: "The listener does not reclaim a runner Pod that cannot be scheduled, so it keeps holding a slot. Once a Pod has been Pending for over 30 minutes, the listener prints pod_unschedulable every 30 minutes. An occasional hit at peak is normal (the node's requests cannot fit 20 runners); the same Pod showing up repeatedly means the Pod template or the node has a problem. Follow docs/runbook/runbook-ci-runner.md, \"Runner Pod cannot be created or is stuck\"."
         data:
           - refId: A
             relativeTimeRange: {from: 900, to: 0}

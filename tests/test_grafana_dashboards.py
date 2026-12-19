@@ -259,7 +259,7 @@ def test_the_success_rate_shows_zero_when_every_sample_failed() -> None:
     rates = [
         str(t["expr"])
         for p in _panels(_ci_runner())
-        if p.get("title") == "探測成功率"
+        if p.get("title") == "Probe success rate"
         for t in p.get("targets", [])
     ]
     assert len(rates) == 1, rates

@@ -639,7 +639,7 @@ def test_the_tools_dockerfile_builds_a_static_binary_into_a_nonroot_distroless_i
     assert "/listener" in text and "/probe" in text
     assert re.search(r"^USER 65532:65532$", text, re.MULTILINE)
     assert "ENTRYPOINT" not in text  # Pod 的 command 指定 /listener 或 /probe
-    assert "查法" in text and re.search(r"20\d\d-\d\d-\d\d", text)
+    assert "How to look it up" in text and re.search(r"20\d\d-\d\d-\d\d", text)
 
 
 def test_the_tools_image_uses_the_name_the_runner_role_reads() -> None:

@@ -122,7 +122,7 @@ def test_only_the_queue_slo_and_job_stuck_rules_are_paused() -> None:
     for rule in _rules():
         if rule["uid"] not in paused:
             assert rule.get("isPaused", False) is False
-    assert "未實作" in _by_uid("ci-runner-job-stuck")["title"]
+    assert "not implemented" in _by_uid("ci-runner-job-stuck")["title"]
 
 
 @pytest.mark.parametrize("uid", sorted(EXPECTED_UIDS))
@@ -320,7 +320,7 @@ def test_the_job_stuck_rule_fires_on_the_job_stuck_event() -> None:
     # 沒有卡住的 job 時查詢仍要回 0，不然正常狀態會是 No Data → Alerting
     assert "vector(0)" in expr
     assert _threshold(rule) == {"type": "gt", "params": [0]}
-    assert "尚未" in rule["annotations"]["description"]
+    assert "No code emits" in rule["annotations"]["description"]
     assert rule["isPaused"] is True
 
 
@@ -334,8 +334,8 @@ def test_the_queue_slo_rule_is_paused_and_uses_p95_of_queue_seconds() -> None:
     assert "unwrap queue_seconds" in expr
     assert "by (repo, event_type, priority)" in expr
     description = rule["annotations"]["description"]
-    assert "兩週" in description
-    assert "門檻" in description
+    assert "two weeks" in description
+    assert "threshold" in description
 
 
 # ---------------------------------------------------------------------------

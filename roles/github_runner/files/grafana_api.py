@@ -1,17 +1,21 @@
-"""移除共用池時，在 Grafana 的 alerts sidecar 容器裡呼叫 Grafana 的 API。
+"""Call Grafana's API from inside Grafana's alerts sidecar container when the pool is removed.
 
-用法（Ansible 用 `kubectl exec --stdin ... -- python3 - <指令> <參數>` 把這個檔案從 stdin 送進去）：
-  alert-rules-gone <uid>[,<uid>...]   每條規則都要查不到（404）
-  dashboard-gone <uid>                dashboard 要查不到（404）
-  delete-empty-folder <標題>           依標題找資料夾，裡面什麼都沒有才刪；找不到就當作已經完成
+Usage (Ansible sends this file over stdin with
+`kubectl exec --stdin ... -- python3 - <command> <args>`):
+  alert-rules-gone <uid>[,<uid>...]   every rule must be gone (404)
+  dashboard-gone <uid>                the dashboard must be gone (404)
+  delete-empty-folder <title>         find the folder by title and delete it only if it is empty;
+                                      not found counts as done
 
-為什麼在容器裡跑：monitoring 的 NetworkPolicy 只收同 namespace 的連線，Grafana 的映像是 distroless
-（沒有 shell 與 curl），而 k8s-sidecar 的映像有 Python。帳密從容器自己的環境變數 REQ_USERNAME 與
-REQ_PASSWORD 讀（observability 的 values 從 admin 的 Secret 設給這個 sidecar），不經過 Ansible，
-任何輸出都不印帳密。只用標準函式庫。
+Why it runs in the container: the monitoring NetworkPolicy only accepts same-namespace
+connections, the Grafana image is distroless (no shell or curl), and the k8s-sidecar image has
+Python. Credentials come from the container's own environment variables REQ_USERNAME and
+REQ_PASSWORD (the observability values set them on this sidecar from the admin Secret), so they
+never pass through Ansible and no output prints them. Standard library only.
 
-結束碼：0 完成；1 還沒（規則或 dashboard 還在，呼叫端會重試）；2 錯誤（連不上、非預期的狀態碼、
-參數不對、沒給 uid）；3 資料夾裡還有東西，沒有刪。
+Exit codes: 0 done; 1 not yet (a rule or the dashboard still exists, the caller retries);
+2 error (unreachable, unexpected status code, bad arguments, no uid given); 3 the folder still
+has contents and was kept.
 """
 
 import base64
@@ -27,11 +31,14 @@ TIMEOUT_SECONDS = 15
 
 
 class ApiError(Exception):
-    """不是預期的 HTTP 狀態碼，或連不上。"""
+    """An unexpected HTTP status code, or Grafana is unreachable."""
 
 
 def _call(method, path):
-    """回傳 (狀態碼, 解析後的 JSON 或 None)。404 照樣回傳；其他 HTTP 錯誤與連線失敗丟 ApiError。"""
+    """Return (status code, parsed JSON or None).
+
+    404 is returned as is; other HTTP errors and connection failures raise ApiError.
+    """
     base = os.environ.get("GRAFANA_URL", "http://localhost:3000")
     login = "{}:{}".format(os.environ["REQ_USERNAME"], os.environ["REQ_PASSWORD"])
     request = urllib.request.Request(
@@ -45,25 +52,29 @@ def _call(method, path):
     except urllib.error.HTTPError as error:
         status, body = error.code, error.read()
     except (urllib.error.URLError, OSError) as error:
-        raise ApiError(f"{method} {path} 連不上：{error}") from None
+        raise ApiError(f"{method} {path} unreachable: {error}") from None
     if status == 404:
         return status, None
     if not 200 <= status < 300:
-        raise ApiError(f"{method} {path} 回 {status}")
+        raise ApiError(f"{method} {path} returned {status}")
     try:
         return status, json.loads(body) if body else None
     except ValueError:
-        raise ApiError(f"{method} {path} 回的不是 JSON") from None
+        raise ApiError(f"{method} {path} did not return JSON") from None
 
 
 def _list(path, kind=list):
-    """清單查詢：一定要 2xx 而且是預期的型別。
+    """List query: must be 2xx and of the expected type.
 
-    查不到（404）或格式不對都不能當成「這類東西沒有」，否則資料夾不是空的也會被刪。
+    A 404 or a wrong format must not be read as "there are none of these", or a folder that
+    is not empty would be deleted.
     """
     status, body = _call("GET", path)
     if status == 404 or not isinstance(body, kind):
-        raise ApiError(f"GET {path} 沒有回清單（狀態 {status}），無法確認資料夾是空的")
+        raise ApiError(
+            f"GET {path} did not return a list (status {status}); "
+            "cannot confirm the folder is empty"
+        )
     return body
 
 
@@ -74,8 +85,8 @@ def _split(values):
 def alert_rules_gone(args):
     uids = _split(args)
     if not uids:
-        # 沒有 uid 時什麼都沒查，不能當成「全部確認過了」
-        print("沒有給任何 uid")
+        # With no uid nothing was checked, which must not count as "everything confirmed"
+        print("No uid given")
         return ERROR
     remaining = []
     for uid in uids:
@@ -83,8 +94,8 @@ def alert_rules_gone(args):
         if status != 404:
             remaining.append(uid)
     print(
-        "查了 {} 條規則，還在的 {} 條{}".format(
-            len(uids), len(remaining), "：" + ", ".join(remaining) if remaining else ""
+        "Checked {} rules, {} still present{}".format(
+            len(uids), len(remaining), ": " + ", ".join(remaining) if remaining else ""
         )
     )
     return WAITING if remaining else OK
@@ -93,15 +104,15 @@ def alert_rules_gone(args):
 def dashboard_gone(args):
     uids = _split(args)
     if len(uids) != 1:
-        print("要給一個 dashboard uid")
+        print("Exactly one dashboard uid is required")
         return ERROR
     status, _ = _call("GET", "/api/dashboards/uid/" + urllib.parse.quote(uids[0]))
-    print("dashboard {} {}".format(uids[0], "已經不在" if status == 404 else "還在"))
+    print("dashboard {} {}".format(uids[0], "is already gone" if status == 404 else "still exists"))
     return OK if status == 404 else WAITING
 
 
 def _contents(uid):
-    """資料夾裡有什麼：dashboard、子資料夾、告警規則、library panel；回傳說明文字的清單。"""
+    """What the folder contains: dashboards, subfolders, alert rules, library panels."""
     quoted = urllib.parse.quote(uid)
     found = []
     search = _list("/api/search?limit=5000&folderUIDs=" + quoted)
@@ -118,7 +129,10 @@ def _contents(uid):
     library = _list("/api/library-elements?folderFilterUIDs=" + quoted, dict)
     elements = (library.get("result") or {}).get("elements")
     if not isinstance(elements, list):
-        raise ApiError("GET /api/library-elements 的格式不對，無法確認資料夾是空的")
+        raise ApiError(
+            "GET /api/library-elements returned an unexpected format; "
+            "cannot confirm the folder is empty"
+        )
     found += ["library element {}".format(item.get("name", item.get("uid"))) for item in elements]
     return found
 
@@ -126,24 +140,26 @@ def _contents(uid):
 def delete_empty_folder(args):
     titles = _split(args)
     if len(titles) != 1:
-        print("要給一個資料夾標題")
+        print("Exactly one folder title is required")
         return ERROR
     title = titles[0]
     folders = _list("/api/folders?limit=1000")
     matches = [folder for folder in folders if folder.get("title") == title]
     if not matches:
-        print(f"資料夾 {title} 已經不在")
+        print(f"Folder {title} is already gone")
         return OK
     uid = matches[0]["uid"]
     contents = _contents(uid)
     if contents:
         print(
-            "資料夾 {} 裡還有 {} 項，沒有刪：{}".format(title, len(contents), "; ".join(contents))
+            "Folder {} still has {} items and was kept: {}".format(
+                title, len(contents), "; ".join(contents)
+            )
         )
         return NOT_EMPTY
-    # 不帶 forceDeleteRules：裡面有告警規則時 Grafana 自己也會拒絕
+    # No forceDeleteRules: Grafana itself also refuses when the folder still has alert rules
     _call("DELETE", "/api/folders/" + urllib.parse.quote(uid))
-    print(f"資料夾 {title} 已刪除")
+    print(f"Folder {title} deleted")
     return OK
 
 
@@ -155,10 +171,10 @@ COMMANDS = {
 
 
 def main(argv):
-    # 容器的 locale 不一定是 UTF-8，輸出有中文
+    # The container locale may not be UTF-8, and folder titles in the output may be non-ASCII
     sys.stdout.reconfigure(encoding="utf-8")
     if not argv or argv[0] not in COMMANDS:
-        print("指令要是 {} 其中之一".format("、".join(COMMANDS)))
+        print("Command must be one of: {}".format(", ".join(COMMANDS)))
         return ERROR
     try:
         return COMMANDS[argv[0]](argv[1:])
@@ -166,8 +182,9 @@ def main(argv):
         print(str(error))
         return ERROR
     except KeyError as error:
-        # 環境變數沒有帳密（chart 沒有替這個 sidecar 設）：只說缺哪個名稱，不印任何值
-        print(f"容器的環境變數少了 {error}")
+        # No credentials in the environment (the chart did not set them for this sidecar):
+        # name the missing variable only, never print any value
+        print(f"Missing environment variable in the container: {error}")
         return ERROR
 
 

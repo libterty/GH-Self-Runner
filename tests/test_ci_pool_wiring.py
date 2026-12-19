@@ -250,7 +250,7 @@ def test_the_listener_pat_check(pat: str, check_mode: bool, stops: bool) -> None
     message = task["ansible.builtin.assert"]["fail_msg"]
     assert "CI_LISTENER_PAT" in message
     assert "listener" in message
-    assert "沒有" in message
+    assert "No PAT" in message
 
 
 def test_the_pat_is_asked_silently_outside_check_mode_and_only_when_missing() -> None:
@@ -542,7 +542,11 @@ def test_a_changed_config_restarts_the_listener() -> None:
 def test_admission_allows_the_ci_runner_service_account_the_pod_template_uses() -> None:
     docs = render_docs("github_runner", "ci-runner-admission.yaml.j2", **_vars())
     policy = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicy")
-    (rule,) = [v for v in policy["spec"]["validations"] if "ServiceAccount 只能是" in v["message"]]
+    (rule,) = [
+        v
+        for v in policy["spec"]["validations"]
+        if "ServiceAccount of Pods created by the listener must be" in v["message"]
+    ]
     assert "'ci-runner'" in rule["expression"]
     assert "'default'" not in rule["expression"]
     namespace = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_vars())

@@ -9,7 +9,7 @@ notes: "Grafana 的 Pod 多兩個 container（各 128Mi），本機要多約 256
 
 ## Context and Problem Statement
 
-`make remove-runner ENV=local` 之後，Grafana 裡 CI 的 dashboard 與五條告警規則還在：它們是 observability role 放進 Grafana 的 helm values（`dashboardsConfigMaps`、`dashboardProviders`、`alerting`）的，`github_runner` 的 `absent` 碰不到。沒有共用池的時候，「探測程式沒有出現」這類告警還在評估，而且會一直 Firing（[issue #14](https://github.com/libterty/GH-Self-Runner/issues/14)）。
+`make remove-runner ENV=local` 之後，Grafana 裡 CI 的 dashboard 與五條告警規則還在：它們是 observability role 放進 Grafana 的 helm values（`dashboardsConfigMaps`、`dashboardProviders`、`alerting`）的，`github_runner` 的 `absent` 碰不到。沒有共用池的時候，「Probe is not running」這類告警還在評估，而且會一直 Firing（[issue #14](https://github.com/libterty/GH-Self-Runner/issues/14)）。
 
 要決定的是：CI 的 Grafana 內容由誰擁有、怎麼進 Grafana，才能在移除共用池時乾淨地拿掉。
 

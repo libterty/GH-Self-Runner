@@ -1,17 +1,18 @@
-# 部署共用池（docs/spec/ci-runner.md）。順序：
-# 檢查設定與 private → listener 的 PAT（沒給就停下，什麼都還沒改）→ 確認 Grafana 有 dashboard 與告警的 sidecar
-# （唯讀，沒有就停下）→ 匯入 runner 與工具映像 →
-# namespace → quota 與 NetworkPolicy → listener 與探測的 NetworkPolicy →
-# admission 規則 → listener 的 PAT Secret → listener 的設定與 Deployment → 探測 →
-# CI 的 dashboard 與告警規則（ConfigMap，Grafana 的 sidecar 收進去）。
-# 沒有註冊 token：runner 由 listener 用 JIT 設定依需求建立。重跑時設定沒變就是 changed=0
-# （PAT 的 Secret 例外：server-side apply，每次都算 changed）。
+# Deploy the shared pool (docs/spec/ci-runner.md). Order:
+# check the config and private repos → the listener PAT (stop if it is missing, nothing changed yet) → confirm Grafana has the dashboard and
+# alert sidecars
+# (read-only, stop if missing) → import the runner and tools images →
+# namespace → quota and NetworkPolicy → listener and probe NetworkPolicy →
+# admission rules → the listener PAT Secret → listener config and Deployment → probe →
+# the CI dashboard and alert rules (ConfigMaps that Grafana's sidecars load).
+# There is no registration token: the listener creates runners on demand with JIT config. A rerun with no config change gives changed=0
+# (except the PAT Secret: server-side apply always counts as changed).
 
 - name: Check the repo list
   ansible.builtin.include_tasks: validate.yml
 
-# 只有 404 才當成 private：200 是 public，其他狀態碼（含 403 的 rate limit）或連不上一樣停下。
-# 不帶任何憑證：private repo 對匿名請求就是 404。唯讀，--check 也照跑
+# Only a 404 counts as private: 200 is public, and any other status code (including a 403 rate limit) or an unreachable API also stops the run.
+# No credentials are sent: a private repo answers an anonymous request with 404. Read-only, runs under --check too
 - name: Look up each repo on the GitHub API without credentials
   ansible.builtin.uri:
     url: https://api.github.com/repos/{{ item.url | regex_replace('^https://github[.]com/', '') }}
@@ -33,22 +34,25 @@
       - github_runner_visibility.results | rejectattr('status', 'defined') | list | length == 0
       - github_runner_visibility.results | rejectattr('status', 'equalto', 404) | list | length == 0
     fail_msg: >-
-      只有 private repo 能有 runner（public repo 的 fork PR 能在 runner Pod 裡執行程式碼）。
-      不帶憑證查 GitHub API 的結果不是 404：
+      Only private repos may have runners (a fork PR on a public repo can run code inside a runner Pod).
+      Querying the GitHub API without credentials did not return 404:
       {% for result in github_runner_visibility.results if result.status | default(-1) != 404 -%}
-      {{ result.item.name }} 回 {{ result.status | default('連不上') }}{{ '（public）' if result.status | default(-1) == 200 else '' }}；
+      {{ result.item.name }} returned
+      {{ result.status | default('unreachable') }}{{ ' (public)' if result.status | default(-1) == 200 else '' }}{{ '; ' if not loop.last else '.' }}
       {%- endfor %}
-      什麼都沒有部署。public 的 repo 要從清單拿掉；其他狀態碼稍後重跑。
+      Nothing was deployed. Remove public repos from the list; for other status codes, rerun later.
     quiet: true
 
-# listener 的 PAT（fine-grained，只涵蓋共用池服務的 repo：Administration 寫入與 Actions 讀取）：環境變數 CI_LISTENER_PAT
-# （github_runner_listener_pat），沒有就提示輸入（不回顯）。沒有 PAT listener 不能跑，所以都沒給就停下，
-# 這一步之前只有唯讀的檢查，叢集與主機都沒有改。--check 不問也不停。
-# PAT 只經 stdin 交給 kubectl，不上命令列；deploy_runner.yml 開了 pipelining，模組參數也不落成主機上的暫存檔。碰到 PAT 值的 task 一律 no_log。
+# The listener's PAT (fine-grained, covering only the repos the shared pool serves: Administration write and Actions read): the environment
+# variable CI_LISTENER_PAT
+# (github_runner_listener_pat), or a prompt (no echo) if it is not set. The listener cannot run without a PAT, so the run stops if none is given;
+# before this step there are only read-only checks, so the cluster and host are unchanged. --check neither asks nor stops.
+# The PAT only goes to kubectl over stdin, never on the command line; deploy_runner.yml enables pipelining, so module arguments are not
+# written to temp files on the host either. Every task that touches the PAT value uses no_log.
 - name: Ask for the listener PAT
   ansible.builtin.pause:
     prompt: >-
-      listener 用的 fine-grained PAT（輸入不會顯示；也可以先 export CI_LISTENER_PAT）
+      The fine-grained PAT for the listener (input is not shown; you can also export CI_LISTENER_PAT first)
     echo: false
   register: github_runner_listener_pat_input
   no_log: true
@@ -67,17 +71,18 @@
     that:
       - github_runner_listener_pat | length > 0 or ansible_check_mode
     fail_msg: >-
-      沒有 listener 的 PAT（CI_LISTENER_PAT 沒設、提示也沒輸入）：沒有它 listener 不能跑，什麼都沒有部署，
-      叢集與主機都沒有改。照 docs/runbook/runbook-ci-runner.md 建立 fine-grained PAT
-      （只選共用池服務的 repo；Administration 寫入、Actions 讀取），export CI_LISTENER_PAT 後重跑。
+      No PAT for the listener (CI_LISTENER_PAT is not set and nothing was entered at the prompt): the listener cannot run without it, so
+      nothing was deployed,
+      and neither the cluster nor the host was changed. Create a fine-grained PAT following docs/runbook/runbook-ci-runner.md
+      (select only the repos the shared pool serves; Administration write, Actions read), export CI_LISTENER_PAT and rerun.
     quiet: true
 
-# 套用 dashboard 與告警之前，先確認 Grafana 有收它們的 sidecar（唯讀）：沒有的話放了也不會進 Grafana，
-# 而且沒有任何錯誤。要在匯入映像與建任何東西之前停下
+# Before applying the dashboard and alerts, confirm Grafana has the sidecars that load them (read-only): otherwise they never reach Grafana
+# and there is no error at all. Stop before importing images or creating anything
 - name: Check that Grafana has the dashboard and alert sidecars
   ansible.builtin.include_tasks: grafana_check.yml
 
-# bundle.yml 寫的紀錄檔：runner 映像的名稱與 tag。沒有就是還沒打包
+# Record file written by bundle.yml: the runner image name and tag. If it is missing, the bundle has not been built yet
 - name: Read the runner image that bundle.yml built
   ansible.builtin.set_fact:
     github_runner_image: "{{ lookup('ansible.builtin.file', bundle_dir ~ '/' ~ github_runner_image_record) | trim }}"
@@ -87,11 +92,11 @@
     that:
       - github_runner_image is match('^' ~ github_runner_image_name ~ ':[0-9]+[.][0-9]+[.][0-9]+-[0-9a-f]{12}$')
     fail_msg: >-
-      {{ bundle_dir }}/{{ github_runner_image_record }} 的內容是「{{ github_runner_image }}」，
-      不是 {{ github_runner_image_name }}:<版本>-<12 碼雜湊>。重跑 make deploy-bundle。
+      The content of {{ bundle_dir }}/{{ github_runner_image_record }} is "{{ github_runner_image }}",
+      which is not {{ github_runner_image_name }}:<version>-<12-char hash>. Rerun make deploy-bundle.
     quiet: true
 
-# runner 映像是 bundle 建的，沒有 digest 可以核對；沒有第三方映像
+# The runner image is built by the bundle, so there is no digest to check; there are no third-party images
 - name: Import the runner image from the bundle
   ansible.builtin.include_role:
     name: airgap_images
@@ -99,7 +104,7 @@
     airgap_images_list: []
     airgap_images_built_records: ["{{ github_runner_image_record }}"]
 
-# bundle.yml 寫的紀錄檔：工具映像（listener 與探測）的名稱與 tag。沒有就是還沒打包
+# Record file written by bundle.yml: the tools image (listener and probe) name and tag. If it is missing, the bundle has not been built yet
 - name: Read the tools image that bundle.yml built
   ansible.builtin.set_fact:
     github_runner_tools_image: "{{ lookup('ansible.builtin.file', bundle_dir ~ '/' ~ github_runner_tools_image_record) | trim }}"
@@ -109,8 +114,8 @@
     that:
       - github_runner_tools_image is match('^' ~ github_runner_tools_image_name ~ ':[0-9a-f]{12}$')
     fail_msg: >-
-      {{ bundle_dir }}/{{ github_runner_tools_image_record }} 的內容是「{{ github_runner_tools_image }}」，
-      不是 {{ github_runner_tools_image_name }}:<12 碼雜湊>。重跑 make deploy-bundle。
+      The content of {{ bundle_dir }}/{{ github_runner_tools_image_record }} is "{{ github_runner_tools_image }}",
+      which is not {{ github_runner_tools_image_name }}:<12-char hash>. Rerun make deploy-bundle.
     quiet: true
 
 - name: Import the tools image from the bundle
@@ -120,13 +125,14 @@
     airgap_images_list: []
     airgap_images_built_records: ["{{ github_runner_tools_image_record }}"]
 
-# 先 render 成變數再傳給 include_role（vars 延遲求值，lookup 會跑到 kube 以外的 role 找模板）
+# Render into a variable first and then pass it to include_role (vars are evaluated lazily, and lookup would look for the template in roles
+# other than kube)
 - name: Render the namespace, quota, service account and network policy
   ansible.builtin.set_fact:
     github_runner_namespace_manifest: "{{ lookup('ansible.builtin.template', 'ci-runner-namespace.yaml.j2') }}"
 
-# kubectl diff 比對 namespace 裡的物件時，namespace 要已經存在，否則整份失敗（NotFound）。
-# 所以第一次部署時先單獨套用 Namespace（manifest 的第一份文件），再套用整份。
+# When kubectl diff compares objects in the namespace, the namespace must already exist, or the whole run fails (NotFound).
+# So on the first deployment apply the Namespace alone (the first document of the manifest), then apply the whole manifest.
 - name: Apply the namespace on its own first
   ansible.builtin.include_role:
     name: kube
@@ -143,8 +149,8 @@
     kube_manifest_name: ci-runners
     kube_manifest: "{{ github_runner_namespace_manifest }}"
 
-# 節點的 IPv4 InternalIP：NetworkPolicy 放行 <節點 IP>/32 的 6443（kube API）與 10250（kubelet），
-# listener 的設定也用它（kubeletUrl）
+# The node's IPv4 InternalIP: the NetworkPolicy allows <node IP>/32 on 6443 (kube API) and 10250 (kubelet),
+# and the listener config uses it too (kubeletUrl)
 - name: Read the node address of the API server
   ansible.builtin.command:
     argv:
@@ -169,7 +175,7 @@
   ansible.builtin.assert:
     that:
       - github_runner_node_ip | length > 0 or ansible_check_mode
-    fail_msg: "node 沒有 IPv4 的 InternalIP（拿到「{{ github_runner_node_ip_read.stdout }}」），NetworkPolicy 與 kubeletUrl 需要它。"
+    fail_msg: "The node has no IPv4 InternalIP (got \"{{ github_runner_node_ip_read.stdout }}\"), which the NetworkPolicy and kubeletUrl need."
     quiet: true
 
 - name: Render the listener and probe network policies
@@ -184,7 +190,7 @@
     kube_manifest_name: ci-runner-netpol
     kube_manifest: "{{ github_runner_netpol_manifest }}"
 
-# 鎖住 listener 建的 Pod 的範本；要在 listener 啟動之前就生效
+# Lock down the template of the Pods the listener creates; it must take effect before the listener starts
 - name: Render the runner Pod admission policy
   ansible.builtin.set_fact:
     github_runner_admission_manifest: "{{ lookup('ansible.builtin.template', 'ci-runner-admission.yaml.j2') }}"
@@ -197,8 +203,8 @@
     kube_manifest_name: ci-runner-admission
     kube_manifest: "{{ github_runner_admission_manifest }}"
 
-# Secret 要比 Deployment 早建：Pod 掛載的 Secret 不存在時，Pod 起不來。
-# server-side apply：client-side apply 會把整份 Secret 留在 last-applied annotation
+# The Secret must be created before the Deployment: a Pod cannot start if the Secret it mounts does not exist.
+# server-side apply: client-side apply would leave the whole Secret in the last-applied annotation
 - name: Apply the listener PAT Secret
   ansible.builtin.command:
     argv: [k3s, kubectl, apply, --server-side, --filename, "-"]
@@ -211,9 +217,10 @@
   no_log: true
   when: not ansible_check_mode
 
-# PAT 的 sha256 放進 Pod 範本的 annotation：換了 PAT，Deployment 就重建 Pod（掛載的 Secret 檔案會更新，
-# 但 listener 只在啟動時讀一次）。PAT 是高熵的 fine-grained token，雜湊值推不回原文。
-# --check 沒給 PAT 時沿用叢集上 listener 現有的值，diff 才不會每次都說 listener 要重建
+# The PAT's sha256 goes into the Pod template annotation: when the PAT changes, the Deployment recreates the Pod (the mounted Secret file is updated,
+# but the listener reads it only once at startup). The PAT is a high-entropy fine-grained token, so the hash cannot be reversed to the original.
+# When --check is given no PAT, keep the value of the listener currently in the cluster, so the diff does not claim the listener must be
+# recreated every time
 - name: Find out whether the cluster can be read
   ansible.builtin.include_role:
     name: kube
@@ -260,11 +267,11 @@
     kube_manifest_name: ci-listener
     kube_manifest: "{{ github_runner_listener_manifest }}"
 
-# 探測 CronJob：沒給探測的 PAT 時 probe.yml 印一行說明就跳過，不影響共用池的部署
+# Probe CronJob: without a probe PAT, probe.yml prints one line and skips, which does not affect deploying the shared pool
 - name: Deploy the probe
   ansible.builtin.include_tasks: probe.yml
 
-# CI 的 dashboard 與告警規則：ConfigMap 由 Grafana 的 sidecar 收進去。放在最後：共用池起來之前，
-# 探測沒有樣本，告警會先報「沒有資料」
+# The CI dashboard and alert rules: ConfigMaps that Grafana's sidecars load. Last: before the shared pool is up,
+# the probe has no samples, so the alerts would first report "no data"
 - name: Deploy the Grafana dashboard and alert rules
   ansible.builtin.include_tasks: grafana_apply.yml

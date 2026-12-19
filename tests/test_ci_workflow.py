@@ -543,11 +543,11 @@ def test_runner_selftest_is_manual_only_and_runs_on_the_runner() -> None:
         "CoreDNS",
         "Loki",
         "6443",
-        "主機 IP 的 443",
+        "host IP port 443",
         "/etc/resolv.conf",
-        "同網段",
-        "DNS 查得到 api.github.com",
-        "連得上 api.github.com:443",
+        "same network",
+        "DNS resolves api.github.com",
+        "Can connect to api.github.com:443",
     ):
         assert any(needle in line for line in checks), needle
     # 不裝 Mimir：不檢查它
