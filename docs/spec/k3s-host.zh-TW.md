@@ -157,10 +157,19 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 所有 manifest 都經 `roles/kube/tasks/apply.yml` 套用：
 
 1. 把 render 好的內容寫到 `infra_deploy_dir/manifests/<名稱>.yaml`（0600）。
-2. 用 `k3s kubectl diff --filename -` 從 stdin 比對這次的內容。結束碼 0 是沒差異、1 是有差異，大於 1 才算失敗。
-3. 結束碼是 1 時才跑 `kubectl apply`，並回報 changed。
+2. 用 `k3s kubectl diff --server-side --force-conflicts --field-manager=gh-self-runner --filename -` 從 stdin 比對這次的內容。結束碼 0 是沒差異、1 是有差異，大於 1 才算失敗。
+3. 結束碼是 0 時，用 `k3s kubectl get --filename - --ignore-not-found --output jsonpath=...`（一樣走 stdin，唯讀）讀叢集上的物件，收集它們的 `kubectl.kubernetes.io/last-applied-configuration` annotation。jsonpath 同時涵蓋 List（多份文件）與單一物件。
+4. 結束碼是 1，或第 3 步發現還有 annotation 時，跑帶同樣三個旗標的 `kubectl apply`，並回報 changed。
 
-changed 不看 apply 的輸出判斷：對 ValidatingAdmissionPolicy 這類會由 server 補預設值的物件，client-side apply 每次都印 `configured`，即使結果完全一樣。
+changed 看 diff 與 annotation 的讀取結果判斷，不看 apply 的輸出。
+
+- **Server-side apply。** 由 server 依它記錄的欄位擁有者比對，server 補的預設值（ValidatingAdmissionPolicy、PV 的 `claimRef`）不會被當成差異。
+- **固定一個 field manager**：`roles/kube/defaults/main.yml` 的 `kube_field_manager: gh-self-runner`，diff 與 apply 共用。不能用預設的 `kubectl`：用那個 manager 時，只要物件還帶著 client-side 的 `last-applied-configuration` annotation，`diff --server-side` 每次都回報有差異，因為 API server 會持續同步那個 annotation。
+- **`--force-conflicts`。** 最初由 `kubectl-client-side-apply` 寫入的欄位（例如 `ci-runner-admission` 政策的 `.spec.matchConstraints`）沒有它，diff 會因為衝突而失敗。這些物件只由這個 role 管，接手欄位是預期行為。
+- **大小。** Server-side apply 會把 `managedFields` 存在物件旁邊。`tests/test_kube_apply.py` 檢查每個 render 出來的物件（dashboard、告警、admission 與其他）的 JSON 都小於 200,000 bytes。
+- **遷移。** 只靠 diff 遷移不了：內容沒變的物件，即使還歸 `kubectl-client-side-apply` 管，`kubectl diff --server-side` 也回 0。所以第 3 步讀到的 annotation 就是舊狀態的記號。這次改動之後的第一次部署，會對每個還帶 annotation 的物件套用一次：擁有者換成 `gh-self-runner`（`managedFields` 只剩 `gh-self-runner/Apply`），last-applied annotation 被移除。下一次 run 讀不到 annotation，回報無變更。`--check` 時 apply 照常被跳過，並用警告指出正式跑會遷移哪份 manifest。2026-12-19 在 `local` 手動驗證過：對每個物件跑一次 `kubectl apply --server-side --force-conflicts --field-manager=gh-self-runner` 就完整遷移。
+- **不要對整個 `/var/lib/gh-self-runner/manifests` 目錄跑 `kubectl apply -f`。** 目錄裡還留著先前 run 的過期檔案（例如只有 `deleteRules` 的告警 manifest、舊的 dashboard 檔），會蓋掉叢集上的現行物件。一次套用一個現行的檔案，並帶同樣三個旗標。
+- 兩個 PAT Secret 不經 kube 套用；它們已經用預設 manager 做 server-side apply，且一律回報 changed。
 
 - **Secret 一律不經 kube 套用**，因為 manifest 會寫成主機上的檔案。Secret 都另外經 stdin 交給 `kubectl`。
 - 呼叫端必須（MUST）先用 `set_fact` 把模板 render 成字串再傳進來。在 `include_role` 的 vars 裡寫 `lookup('template')` 會延遲求值，跑到 `kube` 這個 role 找模板，遇到同名模板就套錯（`tests/test_include_role.py` 用真的 ansible-core 鎖住）。
@@ -253,5 +262,6 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 
 - **測試鎖住的**：每次 `make check` 都跑 syntax-check、ansible-lint（production profile）與 pytest。pytest 用 jinja2 實際 render 模板、求值條件式，不連主機；`tests/test_check_mode.py` 在沒有叢集的情況下用真的 ansible-core 跑 `--check`。CI 跑同一套。
 - **在 `local` 驗過的**（arm64 的 OrbStack 機器；正式主機還沒有）：2026-12-18 `make deploy-site ENV=local` 從乾淨的機器跑到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)）。在那之前手動確認過：arm64 的 k3s v1.37.3+k3s1 的系統 Pod 起得來；arm64 節點能匯入並執行 amd64 映像（Rosetta）；kubelet 的 `/stats/summary` 有節點的記憶體與 CPU 用量；核心沒有 AppArmor 與 PSI，有 cgroup v2。
+- **已在 `local` 經 Ansible 驗證（2026-12-19）**：把 `monitoring` 的三個物件改回 client-side 狀態（不帶 `--server-side` 的 `kubectl apply`）後，下一次 `make deploy-observability ENV=local` 完成遷移（`changed=3`，每份 manifest 一次；annotation 移除，managedFields 只剩 `gh-self-runner/Apply`），再下一次回報 `changed=0`。從模板拿掉一個 label 後，下一次 run 也從線上物件刪掉了它，遷移後沒有欄位被共同持有。
 - **在 `local` 驗過的（2026-12-19）**：Memory QoS。主機上 kubelet 的 configz 是 `memoryThrottlingFactor: 0.9`，來自 `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`（cgroup v2，cgroup driver 是 systemd）。重啟後新建的 Burstable Pod（探測的 Pod：requests 64Mi、limits 256Mi），容器的 `memory.high` 是 248299520 bytes（236.8Mi = 64 + 0.9 x (256 - 64)），`memory.max` 是 256Mi；Pod 那一層的 cgroup 仍是 `memory.high=max`。runner Pod 只活幾秒，沒抓到它本身，但套的是同一條公式（requests 1Gi、limits 2Gi 約 1.9Gi）。
 - **還沒驗的**：觀測元件 Pod 的 `.status.qosClass` 是 `Guaranteed`；在原生 amd64 主機上的任何部署。

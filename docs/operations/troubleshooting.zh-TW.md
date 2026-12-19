@@ -59,6 +59,10 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | `deploy-observability` 停在「k3s is not Ready yet, or … is missing」 | `deploy-k3s` 還沒跑過或沒跑完 | 先跑 `make deploy-k3s ENV=local`，或用 `make deploy-site ENV=local` 照順序全部跑 |
 | 第二次 `deploy-site` 除了兩個 PAT 的 Secret 之外還有 `changed` | 某個 task 每次都改東西，或主機上有人手動改過 | 看哪些 task 是 `changed`。`kube` 套用的 manifest 會先 `kubectl diff`，有差才 apply，所以那裡有 changed 代表叢集裡的物件真的跟 render 出來的不同 |
 
+**注意：不要對整個 `/var/lib/gh-self-runner/manifests` 目錄跑 `kubectl apply -f`。** 除了現行的檔案，目錄裡還留著先前 run 的過期檔案（例如只有 `deleteRules` 的告警 manifest、舊的 dashboard 檔），套用會蓋掉或刪掉叢集上的現行物件。要手動套用時，一次套用一個現行的檔案：`sudo k3s kubectl apply --server-side --force-conflicts --field-manager=gh-self-runner -f <檔案>`，旗標與 role 相同。
+
+server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-observability` 對物件還是 client-side apply 狀態的 manifest 會回報一次 `changed`，那是一次性的遷移，下一次 run 回報無變更。
+
 ## 觀測元件
 
 | 症狀 | 原因 | 怎麼確認與修 |
