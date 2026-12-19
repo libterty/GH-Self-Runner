@@ -74,7 +74,7 @@ runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放
 
 * `tests/test_ci_workflow.py` 擋下可能跑在 self-hosted 的 job 帶 `write` 權限、引用 secret、呼叫 reusable workflow、`run` 裡有 `sudo`、`deploy-` 或不帶 `--syntax-check` 的 `ansible-playbook`；也擋下任何 workflow 用 `pull_request_target` 或 `workflow_run` 觸發。這是防手誤的護欄，不是隔離邊界。
 * `tests/test_github_runner.py` 鎖住 systemd 單元的隔離設定、`--disableupdate`、註冊 token 的 `no_log`、只裝在正式主機。
-* 安裝之後在主機上手動觸發 `.github/workflows/runner-selftest.yml`，以 `gh-runner` 身分確認拿不到 root、k3s、機密檔、GPU 與叢集網路。規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+* 安裝之後在主機上手動觸發 `.github/workflows/runner-selftest.yml`，以 `gh-runner` 身分確認拿不到 root、k3s、機密檔、GPU 與叢集網路。規格見[隔離的自我檢查](../spec/ci-runner.zh-TW.md#隔離的自我檢查)。
 
 ## Pros and Cons of the Options
 

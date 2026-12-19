@@ -47,7 +47,7 @@ type Config struct {
 	ScaleSetPrefix string   `json:"scaleSetPrefix"` // prepended to every scale set name
 	HardMax        int      `json:"hardMax"`        // runners at once, required, >= 1
 	// PerRepoMax is how many slots one repo may hold at once unless RepoMax
-	// names it; both are 1..hardMax (docs/spec/ci-runner.zh-TW.md, "每個 repo 的上限").
+	// names it; both are 1..hardMax (docs/spec/ci-runner.md#per-repository-cap).
 	PerRepoMax  int            `json:"perRepoMax"`
 	RepoMax     map[string]int `json:"repoMax"`     // owner/name -> slots
 	CapacityMin int            `json:"capacityMin"` // lowest slot limit
@@ -67,7 +67,7 @@ type Config struct {
 	GitHubAPIURL           string   `json:"githubApiUrl"`   //
 }
 
-// Defaults are the provisional values from docs/spec/ci-runner.zh-TW.md.
+// Defaults are the provisional values from docs/spec/ci-runner.md#configuration.
 func Defaults() Config {
 	cc := capacity.DefaultConfig()
 	return Config{

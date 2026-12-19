@@ -5,17 +5,17 @@ name: Runner self-test
 #
 # Whether the shared pool's runner Pods are isolated correctly: run read-only checks inside the Pod, print pass or fail for each item,
 # then print the number of items checked; any mismatch fails the whole job. Manual trigger only.
-# For the spec see docs/spec/ci-runner.zh-TW.md〈隔離的自我檢查〉 in GH-Self-Runner;
+# For the spec see docs/spec/ci-runner.md#isolation-self-test in GH-Self-Runner;
 # for how to run it and what to enter as inputs see docs/operations/runner-pool.zh-TW.md〈跑隔離的自我檢查〉.
 # runs-on is fixed to this repo's <repo>-push (the validation repo floci-bedrock-cli-demo-ci is used as the example below; replace it with
 # your repo name):
 # this must run on the shared pool; running on GitHub-hosted is meaningless.
 #
 # Does not call sudo (tests/test_ci_workflow.py rejects sudo in run).
-# "Cannot connect": a timeout, No route to host, Network is unreachable, or Operation not permitted counts as blocked, and which one is printed;
-# connecting successfully, Connection refused (the packet may already have reached the other side) or any other error counts as a failure.
-# Which one kube-router actually produces when it blocks
-# is decided by the first measurement on the host. Before running, still confirm on the host (the admin's shell) that these addresses are
+# "Cannot connect": a timeout, No route to host, Network is unreachable, Operation not permitted or Connection refused counts as blocked,
+# and which one is printed; connecting successfully or any other error counts as a failure. kube-router blocks with an ICMP port-unreachable
+# reject, which shows up in the Pod as Connection refused (measured on the originally deployed host); a target that is not listening
+# gives Connection refused too. Before running, still confirm on the host (the admin's shell) that these addresses are
 # reachable in the first place.
 # "on" is quoted: GitHub recognizes it either way; unquoted, YAML 1.1 reads it as a boolean, which ansible-lint's yaml[truthy] rejects
 "on":

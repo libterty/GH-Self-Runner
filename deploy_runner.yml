@@ -1,5 +1,5 @@
 # Shared pool of self-hosted CI runners: the listener in the ci-runners namespace of k3s and the runner
-# Pods it creates on demand (roles/github_runner). The spec is docs/spec/ci-runner.zh-TW.md and the
+# Pods it creates on demand (roles/github_runner). The spec is docs/spec/ci-runner.md and the
 # operations are in docs/operations/runner-pool.zh-TW.md.
 # Entry points are make deploy-runner ENV=<env> and make deploy-runner-check ENV=<env>; remove with
 # make remove-runner ENV=<env>.

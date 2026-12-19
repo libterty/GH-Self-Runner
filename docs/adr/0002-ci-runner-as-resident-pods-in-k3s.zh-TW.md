@@ -76,7 +76,7 @@ runner 在叢集裡怎麼跑：
 
 * `tests/test_github_runner.py` render 每份 manifest 並解析：namespace 的 Pod Security、StatefulSet 的 securityContext 與資源上限、`automountServiceAccountToken: false`、`dnsPolicy: None`、NetworkPolicy 擋掉的網段、CronJob 的 RBAC 範圍、token 一律 `no_log`。
 * `tests/test_ci_workflow.py` 照舊擋可能跑在 self-hosted 的 job 帶 secret、`write`、`sudo` 或部署。
-* 部署之後手動觸發 `.github/workflows/runner-selftest.yml`，在 runner Pod 裡確認不是 root、沒有 ServiceAccount token、連不到叢集 API、CoreDNS、Loki、Mimir、主機 IP 與內網、沒有 GPU、DNS 只有公網 nameserver。規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+* 部署之後手動觸發 `.github/workflows/runner-selftest.yml`，在 runner Pod 裡確認不是 root、沒有 ServiceAccount token、連不到叢集 API、CoreDNS、Loki、Mimir、主機 IP 與內網、沒有 GPU、DNS 只有公網 nameserver。規格見[隔離的自我檢查](../spec/ci-runner.zh-TW.md#隔離的自我檢查)。
 
 ## Pros and Cons of the Options
 
