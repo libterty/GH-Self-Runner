@@ -14,7 +14,7 @@
 - listener 與探測各用一把 GitHub PAT。兩把 PAT 用 `make ci-pat-store` 加密在管理者 Mac 上的 `inventories/<環境>/ci-runner.vault`（不進 repo），部署時在 Mac 上解密、經 Ansible 的 SSH 連線送到主機，分別放進 Secret `ci-listener-pat` 與 `ci-probe-pat`。
 - listener 與探測把每個動作印成一行 JSON 事件，Alloy 收進 Loki；dashboard `ci-runner` 與告警都只查 Loki。告警不寄信也不送 Slack，只在 Grafana 的告警頁看得到。dashboard 與告警規則跟共用池一起由 `deploy_runner.yml` 放進 Grafana（`monitoring` 裡帶 label 的 ConfigMap，Grafana 的 sidecar 收進去），`make remove-runner` 會把它們連同 `CI` 資料夾一起清掉。
 
-細節見 spec〈共用一池與 listener〉與 [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)〈CI 的告警與 dashboard〉。
+細節見 [共用一池與 listener](../spec/ci-runner.zh-TW.md#共用一池與-listener)與 [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md#ci-的告警與-dashboard)。
 
 ## 一個 job 的一生
 
@@ -27,7 +27,7 @@
 - `runs-on` 寫了不存在的 scale set 名稱時，沒有 listener 連著它，推論 job 會一直排隊到 GitHub 的排隊逾時（未實測）。
 - 名額在 Pod 從 API server 消失之後才釋放。卡在 Terminating 的 Pod 目前不會被強制刪除，會一直佔著名額。
 
-細節見 spec〈共用一池與 listener〉。
+細節見 [共用一池與 listener](../spec/ci-runner.zh-TW.md#共用一池與-listener)。
 
 ## 名額怎麼分
 
@@ -41,7 +41,7 @@
 - 降上限只停止分新的名額，不刪正在跑的 runner。
 - 門檻、步距、`perRepoMax` 與 `maxWait` 都是暫定值，在 `group_vars/all/github_runner.yml` 的 `github_runner_listener_settings`。
 
-細節見 spec〈共用一池與 listener〉、〈每個 repo 的上限〉與〈資源上限〉。
+細節見 [共用一池與 listener](../spec/ci-runner.zh-TW.md#共用一池與-listener)、[每個 repo 的上限](../spec/ci-runner.zh-TW.md#每個-repo-的上限)與[資源上限](../spec/ci-runner.zh-TW.md#資源上限)。
 
 ## 權限與隔離
 
@@ -85,7 +85,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 
 為什麼要擋：runner 跑的是 PR 裡的程式碼，被服務 repo 的任何 repo admin 都能讓自己改過的 workflow 在 runner 裡執行。擋掉這些網段之後，job 連不到同一台主機上的 Loki、Grafana 與其他服務，也連不到區網；DNS 用公網，job 也查不到叢集的 Service 名稱與區網的主機名稱。叢集只有 IPv4，Pod 沒有 IPv6 位址，所以不用擋 IPv6。實際擋不擋得住由 `runner-selftest.yml` 在 runner Pod 裡檢查，步驟見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)〈跑隔離的自我檢查〉。
 
-細節見 spec〈權限分開〉、〈runner Pod 的隔離〉與〈runner Pod 的網路〉。
+細節見 [權限分開](../spec/ci-runner.zh-TW.md#權限分開)、[runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)與 [runner Pod 的網路](../spec/ci-runner.zh-TW.md#runner-pod-的網路)。
 
 ## 切換開關
 
@@ -94,7 +94,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 - 要用 `docker run` 的 job 永遠留在 `ubuntu-latest`：runner Pod 裡沒有 docker。`runner-selftest.yml` 則相反，不看開關，固定跑在那個 repo 的 `<repo>-push`。
 - 這個 repo（GH-Self-Runner）自己的 CI 一律跑在 `ubuntu-latest`，不上共用池：repo 會公開，fork 來的 PR 不能碰到共用池；共用池壞掉時，這個 repo 的 CI 也還能跑。
 
-細節見 spec〈回退到 GitHub-hosted〉與〈workflow 的測試擋住什麼〉。
+細節見[回退到 GitHub-hosted](../spec/ci-runner.zh-TW.md#回退到-github-hosted)與 [workflow 的測試擋住什麼](../spec/ci-runner.zh-TW.md#workflow-的測試擋住什麼)。
 
 ## 常見問題
 
@@ -102,7 +102,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 |---|---|---|
 | job 一直 Queued，Runners 清單上有 runner 在跑 | 名額被佔滿、repo 用滿 `perRepoMax`、節點使用率把上限壓低，或 Terminating 的 Pod 還佔著名額 | Grafana 的 Explore 選 Loki、namespace `ci-runners`，看 listener 的 `capacity_limit`、`slot_granted`；dashboard `ci-runner` 的排隊時間 |
 | job 一直 Queued，Runners 清單是空的 | listener 起不來、session 開不了、runner Pod 建不起來；PAT 權限不夠；`runs-on` 的標籤寫錯 | listener 的 `session_open_giving_up`、`demand_read_failed`、`pod_create_failed`；告警頁的「Runner cannot pick up jobs」；[`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)〈runner Pod 建不起來或卡住〉 |
-| listener 重啟後一分多鐘內新 job 都不動 | listener 沒關 session 就結束（OOM kill、主機重開）時，GitHub 約 75 秒內拒絕同一個 scale set 開新的 session（實測一次）；listener 退避重試，間隔最長 30 秒 | listener 的 `session_conflict_retry`；spec〈共用一池與 listener〉 |
+| listener 重啟後一分多鐘內新 job 都不動 | listener 沒關 session 就結束（OOM kill、主機重開）時，GitHub 約 75 秒內拒絕同一個 scale set 開新的 session（實測一次）；listener 退避重試，間隔最長 30 秒 | listener 的 `session_conflict_retry`；[共用一池與 listener](../spec/ci-runner.zh-TW.md#共用一池與-listener) |
 | job 在 `ubuntu-latest` 綠，在 runner 上找不到指令或 `sudo` 失敗 | runner 映像只裝了少數工具，而且沒有 sudo | [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) |
 | 共用池壞了，要先讓 CI 跑完 | 切換是手動改變數，不會自動溢出到 GitHub-hosted | 把 `CI_SELF_HOSTED` 改成 `false`，步驟見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)〈回退到 GitHub-hosted〉 |
 
@@ -113,7 +113,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 ## 延伸閱讀
 
 - [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)：共用池的現況規格
-- [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)〈CI 的告警與 dashboard〉：告警規則與 dashboard
+- [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md#ci-的告警與-dashboard)：告警規則與 dashboard
 - [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)：部署、日常檢查、回退、常見故障
 - [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)：把一個 repo 加進共用池或拿掉
 - [`docs/adr/`](../adr/)：為什麼自己寫 listener、每個 repo 兩個 scale set、runner 是 k3s 裡的 Pod

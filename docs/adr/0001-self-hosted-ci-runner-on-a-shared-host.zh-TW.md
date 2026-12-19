@@ -1,7 +1,7 @@
 ---
 status: "superseded by ADR-0002"
 date: 2026-12-10
-outcome: "在正式主機 上裝一個 repo 層級的 self-hosted runner，只跑 ci.yml 的七個靜態檢查 job，不跑任何部署、不引用任何 secret；runner 的自動更新關掉，由 Ansible 依 versions.yml 升版；runner 執行檔與 apt 套件由 playbook 直接連外下載，不經 bundle；repo 改成 public 之前一定要先移除 runner。"
+outcome: "在正式主機上裝一個 repo 層級的 self-hosted runner，只跑 ci.yml 的七個靜態檢查 job，不跑任何部署、不引用任何 secret；runner 的自動更新關掉，由 Ansible 依 versions.yml 升版；runner 執行檔與 apt 套件由 playbook 直接連外下載，不經 bundle；repo 改成 public 之前一定要先移除 runner。"
 notes: "repo 的每一位 admin 都能讓自己改過的 workflow 在主機上以 gh-runner 身分執行程式，job 之間不互相隔離，runner 上的綠燈不能當安全審核；runner 要在新版發布後約 30 天內手動升版，沒升會離線；隔離設定在主機上實測之前都只是靜態查核。"
 ---
 [English](./0001-self-hosted-ci-runner-on-a-shared-host.md) | **繁體中文**
@@ -14,7 +14,7 @@ notes: "repo 的每一位 admin 都能讓自己改過的 workflow 在主機上�
 
 組織的 GitHub Actions 花費太高，這個 repo 被挑來試行降低成本。2026-12-08 到 12-09 兩天約 1116 分鐘計費（推測值），其中約 826 分鐘來自 `test` 以外的七個靜態檢查 job，它們只跑幾秒到 40 秒，計費幾乎都是「每個 job 最少算一分鐘」造成的（原 repo 的 PRD `2026-12-10-self-hosted-ci-runner`）。
 
-要把這七個 job 搬到 self-hosted runner，就要決定幾件之後很難改的事：runner 放在哪一台、它能做什麼、憑什麼安全，以及它怎麼裝、怎麼升版。手上只有一台自己管的主機 正式主機，它同時是跑 vLLM、LGTM 與 k3s 的正式環境。
+要把這七個 job 搬到 self-hosted runner，就要決定幾件之後很難改的事：runner 放在哪一台、它能做什麼、憑什麼安全，以及它怎麼裝、怎麼升版。手上只有一台自己管的主機，就是正式主機，它同時是跑 vLLM、LGTM 與 k3s 的正式環境。
 
 ## Decision Drivers
 
@@ -28,7 +28,7 @@ notes: "repo 的每一位 admin 都能讓自己改過的 workflow 在主機上�
 
 runner 放在哪、能做什麼：
 
-* 正式主機 上的 repo 層級 runner，只跑 CI，不跑 CD，不放 secret，以沒有 sudo 的系統帳號在 systemd 沙箱裡跑
+* 正式主機上的 repo 層級 runner，只跑 CI，不跑 CD，不放 secret，以沒有 sudo 的系統帳號在 systemd 沙箱裡跑
 * 同一台主機，連 CD（`deploy_*.yml`）也交給 runner 跑
 * 組織層級的 runner group，限定 repo 與 workflow
 * 每個 job 重新註冊一次的 ephemeral runner
@@ -46,19 +46,19 @@ runner 放在哪、能做什麼：
 
 ## Decision Outcome
 
-選擇「正式主機 上的 repo 層級 runner，只跑 CI」。這是唯一不用新主機、又不把部署權限交給 PR 的做法。
+選擇「正式主機上的 repo 層級 runner，只跑 CI」。這是唯一不用新主機、又不把部署權限交給 PR 的做法。
 
 * **只跑 CI，不跑 CD**：runner 跟它要部署的服務在同一台主機上，部署要 root，給了 runner 就等於給每一位 repo admin 主機的 root；部署也可能重啟 runner 自己。
 * **不放 secret**：同一個 repo 的分支 PR 拿得到 repo 的 secret，放了等於交給所有 repo admin 與之後的每一個 job。runner 上的 job 生效的 `permissions` 也不能有 `write`。
 * **repo 層級**：組織層級的 runner group 可以限定 workflow，但要組織擁有者設定與維護，試行階段先不做；日後要跑 CD 時再另開 PRD 評估。
-* **接受的殘餘風險**（提出者 2026-12-10 確認）：repo 的任何一位 admin都能讓自己改過的 workflow 在主機上以 `gh-runner` 身分執行程式。隔離做到位的話，拿不到 root、k3s、機密檔與 GPU，但能連外、在資源上限內佔用 CPU 與記憶體、改掉 `gh-runner` 家目錄裡的快取影響之後的 job，也能偷 runner 的憑證去冒充 runner 收 job。
+* **接受的殘餘風險**（提出者 2026-12-10 確認）：repo 的任何一位 admin 都能讓自己改過的 workflow 在主機上以 `gh-runner` 身分執行程式。隔離做到位的話，拿不到 root、k3s、機密檔與 GPU，但能連外、在資源上限內佔用 CPU 與記憶體、改掉 `gh-runner` 家目錄裡的快取影響之後的 job，也能偷 runner 的憑證去冒充 runner 收 job。
 * **repo 改成 public 之前一定要先移除 runner**：public repo 的 fork PR 可以在主機上執行程式碼，而改成 public 這個動作本身不會有任何警告。
 
 升版選擇「關掉自動更新，由 Ansible 升版」。自動更新要寫入安裝目錄，而安裝目錄的執行檔必須是 root 擁有，job 才改不了 runner 本身；兩者不能同時成立。
 
 下載選擇「playbook 直接連外下載」，作為「playbook 只讀 `bundle/`」的例外。runner 本來就要連外到 GitHub 才能收 job，主機不連外這個前提對它不成立；繞道 bundle 只是多一道手續，不多任何保護。runner 的 tarball 仍然用 `versions.yml` 釘的 sha256 驗證，不符就停。
 
-runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放行主機的 DNS stub `127.0.0.53`。`IPAddressAllow` 只能按位址放行、不能限 port，放行 stub 等於讓 job 連到本機的 k3s API、kubelet、443 與 NodePort（2026-12-10 在 正式主機 實測連得上）。代價是 job 查不到內網的主機名稱、DNS 查詢繞過內網 DNS；提出者 2026-12-10 確認可以接受。
+runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放行主機的 DNS stub `127.0.0.53`。`IPAddressAllow` 只能按位址放行、不能限 port，放行 stub 等於讓 job 連到本機的 k3s API、kubelet、443 與 NodePort（2026-12-10 在正式主機實測連得上）。代價是 job 查不到內網的主機名稱、DNS 查詢繞過內網 DNS；提出者 2026-12-10 確認可以接受。
 
 ### Consequences
 
@@ -74,11 +74,11 @@ runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放
 
 * `tests/test_ci_workflow.py` 擋下可能跑在 self-hosted 的 job 帶 `write` 權限、引用 secret、呼叫 reusable workflow、`run` 裡有 `sudo`、`deploy-` 或不帶 `--syntax-check` 的 `ansible-playbook`；也擋下任何 workflow 用 `pull_request_target` 或 `workflow_run` 觸發。這是防手誤的護欄，不是隔離邊界。
 * `tests/test_github_runner.py` 鎖住 systemd 單元的隔離設定、`--disableupdate`、註冊 token 的 `no_log`、只裝在正式主機。
-* 安裝之後在主機上手動觸發 `.github/workflows/runner-selftest.yml`，以 `gh-runner` 身分確認拿不到 root、k3s、機密檔、GPU 與叢集網路。規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+* 安裝之後在主機上手動觸發 `.github/workflows/runner-selftest.yml`，以 `gh-runner` 身分確認拿不到 root、k3s、機密檔、GPU 與叢集網路。規格見[隔離的自我檢查](../spec/ci-runner.zh-TW.md#隔離的自我檢查)。
 
 ## Pros and Cons of the Options
 
-### 正式主機 上的 repo 層級 runner，只跑 CI
+### 正式主機上的 repo 層級 runner，只跑 CI
 
 * 好處：不用新主機，安裝與移除都由這個 repo 的 Ansible 管。
 * 好處：job 只拿到 `contents: read` 的 `GITHUB_TOKEN`，主機上沒有任何 secret 可偷。

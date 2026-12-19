@@ -1,4 +1,4 @@
-# Deploy the shared pool (docs/spec/ci-runner.zh-TW.md). Order:
+# Deploy the shared pool (docs/spec/ci-runner.md#deployment-and-registration). Order:
 # check the config and private repos → the listener PAT (stop if it is missing, nothing changed yet) → confirm Grafana has the dashboard and
 # alert sidecars
 # (read-only, stop if missing) → import the runner and tools images →

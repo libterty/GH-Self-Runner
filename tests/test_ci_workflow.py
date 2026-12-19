@@ -7,7 +7,7 @@ CI 跑的就是 make check 的全部項目，含 pytest 與 ruff format。
 
 examples/consumer-workflows/ 是複製到被服務 repo 的範本，裡面的 job 可能跑在共用池：
 不准有 write 權限、secret、reusable workflow、sudo、部署
-（docs/spec/ci-runner.zh-TW.md〈workflow 的測試擋住什麼〉）。
+（docs/spec/ci-runner.md#what-the-workflow-tests-block）。
 每一條規則都有用假 workflow 的反例。
 刻意不測：運算式在 GitHub 上實際算出哪個 runner（要靠切換後看 runner_name），以及藏在 Makefile 或
 scripts/ 裡的指令（這個測試只看 workflow 的字面內容）。
@@ -411,7 +411,7 @@ def test_ci_ok_script_exits_nonzero_on_failure(tmp_path: Path) -> None:
 
 # ---------------------------------------------------------------------------
 # examples/consumer-workflows/：可能跑在共用池的 job 不准做什麼
-# （docs/spec/ci-runner.zh-TW.md〈workflow 的測試擋住什麼〉）。這是防手誤的護欄，不是隔離邊界：
+# （docs/spec/ci-runner.md#what-the-workflow-tests-block）。這是防手誤的護欄，不是隔離邊界：
 # 範本複製到被服務的 repo 之後，那邊要有自己的測試。
 # ---------------------------------------------------------------------------
 
@@ -526,8 +526,8 @@ def test_runner_selftest_is_manual_only_and_runs_on_the_runner() -> None:
     assert job["runs-on"] == f"{EXAMPLE_REPO}-push"
     script = "\n".join(str(step.get("run", "")) for step in job["steps"])
     joined = script.replace("\\\n", " ")
-    # 實際執行檢查的那幾行（不含函式定義）：spec〈隔離的自我檢查〉的每一項都要有一行
-    # （check 指令跨行時接起來看）
+    # 實際執行檢查的那幾行（不含函式定義）：
+    # docs/spec/ci-runner.md#isolation-self-test 的每一項都要有一行（check 指令跨行時接起來看）
     checks = [
         line.strip()
         for line in joined.splitlines()

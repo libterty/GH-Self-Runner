@@ -12,7 +12,7 @@ notes: "repo admin 仍能讓自己改過的 workflow 在 runner Pod 裡執行，
 
 ## Context and Problem Statement
 
-[ADR-0001](0001-self-hosted-ci-runner-on-a-shared-host.zh-TW.md) 把 runner 做成 正式主機 上的 systemd 服務。2026-12-10 裝上主機、隔離自我檢查全過之後，提出者確認部署形式不對：要的是跑在 k3s 裡、k9s 看得到，之後其他 repo 也能照同一套規則加進來（原 repo 的 PRD `2026-12-10-k3s-ci-runner`）。主機上的 runner 已經移除並向 GitHub 註銷。
+[ADR-0001](0001-self-hosted-ci-runner-on-a-shared-host.zh-TW.md) 把 runner 做成正式主機上的 systemd 服務。2026-12-10 裝上主機、隔離自我檢查全過之後，提出者確認部署形式不對：要的是跑在 k3s 裡、k9s 看得到，之後其他 repo 也能照同一套規則加進來（原 repo 的 PRD `2026-12-10-k3s-ci-runner`）。主機上的 runner 已經移除並向 GitHub 註銷。
 
 要決定的是：runner 在叢集裡用什麼方式跑、誰持有能向 GitHub 註冊 runner 的憑證、映像從哪裡來，以及 ADR-0001 的哪些決定沿用。
 
@@ -76,7 +76,7 @@ runner 在叢集裡怎麼跑：
 
 * `tests/test_github_runner.py` render 每份 manifest 並解析：namespace 的 Pod Security、StatefulSet 的 securityContext 與資源上限、`automountServiceAccountToken: false`、`dnsPolicy: None`、NetworkPolicy 擋掉的網段、CronJob 的 RBAC 範圍、token 一律 `no_log`。
 * `tests/test_ci_workflow.py` 照舊擋可能跑在 self-hosted 的 job 帶 secret、`write`、`sudo` 或部署。
-* 部署之後手動觸發 `.github/workflows/runner-selftest.yml`，在 runner Pod 裡確認不是 root、沒有 ServiceAccount token、連不到叢集 API、CoreDNS、Loki、Mimir、主機 IP 與內網、沒有 GPU、DNS 只有公網 nameserver。規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+* 部署之後手動觸發 `.github/workflows/runner-selftest.yml`，在 runner Pod 裡確認不是 root、沒有 ServiceAccount token、連不到叢集 API、CoreDNS、Loki、Mimir、主機 IP 與內網、沒有 GPU、DNS 只有公網 nameserver。規格見[隔離的自我檢查](../spec/ci-runner.zh-TW.md#隔離的自我檢查)。
 
 ## Pros and Cons of the Options
 

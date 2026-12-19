@@ -1,6 +1,6 @@
 """CI runner 的 Grafana 告警規則：檔案格式、provision 進 Grafana 的方式、查詢引用的事件。
 
-規格見 docs/spec/observability.zh-TW.md〈CI 的告警與 dashboard〉。
+規格見 docs/spec/observability.md#ci-alerts-and-dashboard。
 規則在 roles/github_runner/files/ci-runner-alerts.yaml，由 github_runner role 放進帶 label 的
 ConfigMap，Grafana 的 alerts sidecar 收進 provisioning 目錄（ConfigMap 的模板、移除流程見
 test_ci_grafana.py）。UI 上改了存不回去。

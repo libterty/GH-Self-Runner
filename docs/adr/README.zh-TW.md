@@ -25,6 +25,14 @@ ADR 記的是**當時為什麼這樣選**。系統現在怎麼運作寫在 [`../
 
 決策改了就寫一份新的 ADR，把舊的 status 改成 `superseded by ADR-NNNN`。既有的 ADR 不能刪除或改名，CI 會擋；內文也不改寫（兩種語言都一樣），這一條靠 review 守。
 
+## 一次性的英文化（2026-12）
+
+ADR-0001 到 ADR-0005 原本用中文寫。2026-12 一次改寫成英文，之後以英文檔為準；`.zh-TW.md` 是它的繁體中文翻譯，逐節對齊。這是「ADR 內文不改寫」唯一的例外，沒有改動任何決策、日期或狀態。
+
+中文原文保留在 `.zh-TW.md`。對它的改動只有公開 repo 前的去識別化（拿掉內部 repo 名稱、commit 與產品名稱，公司的密碼管理工具改成一般的密碼管理工具，人數與數量改成不帶數字的說法），以及修正空白、把章節引用改成連結。
+
+加密檔的事沒有另寫新的 ADR。ADR-0004 維持 `accepted`，開頭加了一句說明這個 repo 的現況跟那份決策不同，並連到 spec。
+
 ## 索引（新到舊）
 
 <!-- BEGIN_ADR_DASHBOARD -->
@@ -34,5 +42,5 @@ ADR 記的是**當時為什麼這樣選**。系統現在怎麼運作寫在 [`../
 | [0004](./0004-encrypted-secrets-in-repo-with-ansible-vault.zh-TW.md) | 機密目錄的值與 CI runner 的 PAT 用 ansible-vault 格式加密放進 repo，只在 Mac 上用 VaultLib 加解密 | `accepted` | 機密目錄的值與 CI runner 的 GitHub PAT 用 ansible-vault 格式整檔加密後放進 repo（每個環境一份 secrets.vault，PAT 另存 inventories/<正式環境>/ci-runner.vault），推翻「機密不進版控」；加解密只在管理者的 Mac 上用 Python 在行程內呼叫 ansible 的 VaultLib，不用 ansible-vault CLI、不用 sops＋age；vault 密碼一組共用、放密碼管理工具、至少 20 字元，主機、CI、make check 都沒有它。 | git 歷史裡的舊密文用舊密碼永遠解得開，vault 密碼外洩時這些值要當成已外洩，但換值的流程還沒有；ENV 給錯且機密目錄與 Secret 都不見時會用別的環境的值建 Secret；PAT 在主機上仍以環境變數存在於那次部署的行程；整檔加密，diff 看不出改了哪個值。 |
 | [0003](./0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md) | CI runner 改由自己寫的 listener 管理每個 repo 兩個 repo 層級的 scale set，靠 capacity 決定先後，PAT 放進叢集 | `accepted` | CI runner 改成自己寫的 listener（用 actions/scaleset，不裝 ARC）管理每個 repo 兩個 repo 層級的 scale set（<repo>-push、<repo>-pr），以每個 scale set 的 capacity 控制先後（push 優先於 PR），排隊需求用 REST 查，runner 是一個 job 一個 Pod 的 ephemeral JIT runner；listener 用 repo admin 建的 fine-grained PAT，放在叢集裡，推翻 ADR-0002 的「叢集不放 PAT」。 | PAT 要 Administration 寫入與 Actions 讀取，綁在建立者的個人帳號上，人離開或 PAT 到期 CI 就停；listener 沒關 session 就重啟時約 75 秒開不了 session；REST 查排隊會吃 PAT 的 rate limit；同一個 scale set 裡哪個 job 先跑由 GitHub 決定，listener 管不到。 |
 | [0002](./0002-ci-runner-as-resident-pods-in-k3s.zh-TW.md) | self-hosted runner 改成 k3s 裡的常駐 Pod，不用 ARC，映像自己建進 bundle | superseded by ADR-0003 | self-hosted runner 改成 k3s 裡 ci-runners namespace 的常駐 Pod，每個 repo 一組 StatefulSet，以一次性的註冊 token 註冊、註冊資訊存在各自的 PVC；不裝 ARC，叢集裡不放 PAT 或 GitHub App 私鑰；runner 映像以官方 actions-runner 映像（依 digest）為底自己建、進 bundle；每天重啟的 CronJob 用獨立、依 digest 釘住的 kubectl 映像；只跑 CI、不放 secret、repo 層級、repo 改成 public 前先移除、公網 DNS、關掉自動更新由版本升級，沿用 ADR-0001。 | repo admin 仍能讓自己改過的 workflow 在 runner Pod 裡執行，同一個 Pod 的 job 共用快取到每天重啟為止；並行數與資源上限是設定值，要手動調；NetworkPolicy 由 k3s 內建的 kube-router 執行，擋不擋得住私有網段與主機 IP 要在主機上用自我檢查實測。 |
-| [0001](./0001-self-hosted-ci-runner-on-a-shared-host.zh-TW.md) | self-hosted runner 放在正式主機，只跑 CI、不放 secret、由 Ansible 升版 | superseded by ADR-0002 | 在正式主機 上裝一個 repo 層級的 self-hosted runner，只跑 ci.yml 的七個靜態檢查 job，不跑任何部署、不引用任何 secret；runner 的自動更新關掉，由 Ansible 依 versions.yml 升版；runner 執行檔與 apt 套件由 playbook 直接連外下載，不經 bundle；repo 改成 public 之前一定要先移除 runner。 | repo 的每一位 admin 都能讓自己改過的 workflow 在主機上以 gh-runner 身分執行程式，job 之間不互相隔離，runner 上的綠燈不能當安全審核；runner 要在新版發布後約 30 天內手動升版，沒升會離線；隔離設定在主機上實測之前都只是靜態查核。 |
+| [0001](./0001-self-hosted-ci-runner-on-a-shared-host.zh-TW.md) | self-hosted runner 放在正式主機，只跑 CI、不放 secret、由 Ansible 升版 | superseded by ADR-0002 | 在正式主機上裝一個 repo 層級的 self-hosted runner，只跑 ci.yml 的七個靜態檢查 job，不跑任何部署、不引用任何 secret；runner 的自動更新關掉，由 Ansible 依 versions.yml 升版；runner 執行檔與 apt 套件由 playbook 直接連外下載，不經 bundle；repo 改成 public 之前一定要先移除 runner。 | repo 的每一位 admin 都能讓自己改過的 workflow 在主機上以 gh-runner 身分執行程式，job 之間不互相隔離，runner 上的綠燈不能當安全審核；runner 要在新版發布後約 30 天內手動升版，沒升會離線；隔離設定在主機上實測之前都只是靜態查核。 |
 <!-- END_ADR_DASHBOARD -->

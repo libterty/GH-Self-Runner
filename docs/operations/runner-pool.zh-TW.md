@@ -203,7 +203,7 @@ make deploy-runner ENV=local
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=1h | grep -o '"event":"[a-z_]*"' | sort | uniq -c
    ```
 
-   正常時只有 `slot_granted`、`pod_created`、`job_started`、`job_completed`，偶爾有 `capacity_limit`；listener 剛啟動時另有 `listener_start` 與 `reconciled`。看到 `session_*`、`poll_failed`、`demand_*`、`pod_create_failed`、`pod_*_reclaimed`、`pod_retries_exhausted`，照〈常見故障〉處理。每個事件的意思見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈stdout 事件〉。
+   正常時只有 `slot_granted`、`pod_created`、`job_started`、`job_completed`，偶爾有 `capacity_limit`；listener 剛啟動時另有 `listener_start` 與 `reconciled`。看到 `session_*`、`poll_failed`、`demand_*`、`pod_create_failed`、`pod_*_reclaimed`、`pod_retries_exhausted`，照[常見故障](#12-常見故障)處理。每個事件的意思見 [stdout 事件](../spec/ci-runner.zh-TW.md#stdout-事件)。
 3. 每個 scale set 都連上了（listener 啟動時每個印一筆 `reconciled`）：
 
    ```bash

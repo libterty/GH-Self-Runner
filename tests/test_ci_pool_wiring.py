@@ -1,6 +1,7 @@
 """共用池接進部署：present.yml 的順序、listener 的 PAT 與設定、absent。
 
-規格見 docs/spec/ci-runner.zh-TW.md〈回退到 GitHub-hosted〉〈叢集裡的物件〉。
+規格見 docs/spec/ci-runner.md#deployment-and-registration、
+docs/spec/ci-runner.md#removing-the-pool、docs/spec/ci-runner.md#cluster-objects。
 只做靜態檢查。刻意不測、只能部署後看到的：listener 讀得到 ConfigMap 並連上 GitHub、
 PAT 的權限夠不夠。
 """

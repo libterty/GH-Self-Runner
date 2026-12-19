@@ -1,13 +1,13 @@
 """程式、設定與文件引用的 docs/ 文件與章節都要存在，章節標題一字不差。
 
-引用的寫法是「路徑〈章節〉」：docs/spec/ci-runner.zh-TW.md〈資源上限〉，或在 docs/ 裡只寫檔名
-runner-pool.zh-TW.md〈全部移除〉。步驟書的 ## 標題帶編號（「11. 全部移除」），引用時不寫編號。
-不緊貼路徑的引用（模板註解裡的〈資源上限〉、測試 docstring 裡的 spec〈驗證到哪裡〉）掃不到，
-列在 REQUIRED_SECTIONS 另外鎖住。
+章節引用的寫法是「路徑#anchor」：docs/spec/ci-runner.md#resource-limits。anchor 照 GitHub 的規則
+由標題算出來，跟 scripts/docs_i18n.py 的連結檢查用同一份實作。
 
-文件搬到雙語結構的過渡期同時接受兩種章節引用：「路徑〈章節〉」與「路徑#anchor」
-（docs/spec/ci-runner.zh-TW.md#資源上限）。anchor 照 GitHub 的規則由標題算出來，
-跟 scripts/docs_i18n.py 的連結檢查用同一份實作。
+文件搬到雙語結構的過渡期，還沒改寫的頁面仍用舊寫法「路徑〈章節〉」：
+docs/spec/observability.zh-TW.md〈CI 的告警與 dashboard〉，或在 docs/ 裡只寫檔名
+runner-pool.zh-TW.md〈全部移除〉。步驟書的 ## 標題帶編號（「11. 全部移除」），引用時不寫編號。
+不緊貼路徑的舊式引用（模板註解、測試 docstring 裡的〈章節〉）掃不到，列在 REQUIRED_SECTIONS
+另外鎖住。
 """
 
 from __future__ import annotations
@@ -34,20 +34,6 @@ FAKE_DIRS = ("docs/prd/", "docs/reports/", "docs/plans/")
 
 # 不緊貼路徑的引用：程式與模板註解、測試 docstring 用到的章節
 REQUIRED_SECTIONS = {
-    "docs/spec/ci-runner.zh-TW.md": (
-        "共用一池與 listener",
-        "每個 repo 的上限",
-        "權限分開",
-        "runner Pod 的隔離",
-        "資源上限",
-        "runner Pod 的網路",
-        "部署與註冊",
-        "回退到 GitHub-hosted",
-        "隔離的自我檢查",
-        "workflow 的測試擋住什麼",
-        "叢集裡的物件",
-        "驗證到哪裡",
-    ),
     "docs/spec/observability.zh-TW.md": (
         "CI 的告警與 dashboard",
         "Grafana 的 dashboard 與告警 sidecar",
@@ -131,6 +117,7 @@ def test_every_referenced_doc_exists() -> None:
 
 
 def test_every_referenced_section_exists() -> None:
+    """舊式的〈〉引用：Part B 每一批都把它換成 #anchor，數量只會變少，所以不設下限。"""
     _, sections = _references()
     checked, missing = 0, []
     for where, ref, section in sections:
@@ -144,7 +131,6 @@ def test_every_referenced_section_exists() -> None:
         if not path.is_file() or section not in _headings(path):
             missing.append(f"{where} -> {ref}〈{section}〉")
     print(f"掃到 {len(sections)} 個章節引用，檢查 {checked} 個，找不到的 {len(missing)} 個")
-    assert checked >= 20
     assert missing == []
 
 
@@ -175,7 +161,10 @@ def _anchor_references() -> list[tuple[str, str, str]]:
 
 
 def test_every_referenced_anchor_exists() -> None:
-    """過渡期可能還沒有任何 #anchor 引用（B 批次才會把〈〉換掉），所以只印數量，不設下限。"""
+    """docs/spec/ci-runner.md 已經全面改用 #anchor，數量只會變多。
+
+    下限擋住 regex 寫壞而掃不到的情況。
+    """
     refs = _anchor_references()
     missing = [
         f"{where} -> {ref}#{anchor}"
@@ -183,6 +172,7 @@ def test_every_referenced_anchor_exists() -> None:
         if not _anchor_exists(ROOT / ref, anchor)
     ]
     print(f"掃到 {len(refs)} 個 #anchor 引用，找不到的 {len(missing)} 個")
+    assert len(refs) >= 30
     assert missing == []
 
 

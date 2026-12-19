@@ -2,7 +2,7 @@
 
 JSON 在 roles/github_runner/files/，由 github_runner role 放進 ConfigMap（模板與移除流程的測試在
 test_ci_grafana.py）；Grafana 這一側的 sidecar 設定在 roles/observability_fs。
-規格見 docs/spec/observability.zh-TW.md〈Grafana 的 dashboard 與告警 sidecar〉。
+規格見 docs/spec/observability.md#grafana-dashboard-and-alert-sidecars。
 模板與條件式用 jinja2 實際求值，不跑 Ansible、不連叢集。
 """
 
@@ -183,7 +183,7 @@ def test_the_values_hold_no_dashboard_json_and_no_names_of_configmaps() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 〈CI 的告警與 dashboard〉ci-runner
+# docs/spec/observability.md#ci-alerts-and-dashboard: ci-runner
 # ---------------------------------------------------------------------------
 
 CI_RUNNER = DASHBOARDS / "ci-runner-dashboard.json"

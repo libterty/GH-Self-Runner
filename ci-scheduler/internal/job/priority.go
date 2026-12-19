@@ -19,7 +19,7 @@ const (
 //
 // Unknown events fall into the lowest class so they never jump ahead of real
 // work. Which class workflow_dispatch and schedule belong to is provisional
-// until the owner decides it (docs/spec/ci-runner.zh-TW.md, "誰決定先跑哪個 job").
+// until the owner decides it (docs/spec/ci-runner.md#who-decides-which-job-runs-first).
 func PriorityOf(event string) Priority {
 	switch event {
 	case "push", "workflow_dispatch":

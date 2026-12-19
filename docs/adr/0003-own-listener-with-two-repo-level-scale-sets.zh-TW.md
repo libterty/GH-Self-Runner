@@ -14,7 +14,7 @@ notes: "PAT 要 Administration 寫入與 Actions 讀取，綁在建立者的個�
 
 [ADR-0002](0002-ci-runner-as-resident-pods-in-k3s.zh-TW.md) 讓每個 repo 有一組常駐的 runner Pod，叢集裡不放能管理 repo 的憑證。2026-12-10 一個被服務的 repo 的 4 個 PR 排在 1 個 runner 後面，CI 從約 6 分鐘拖到 21 到 26 分鐘，其他 repo 的 runner 卻閒著；常駐 runner 的 job 之間也不隔離。原 repo 的 PRD `2026-12-12-ci-runner-scheduler` 要求三個 repo 共用最多 5 個 runner、main 的 job 先跑、runner 用完就丟。
 
-PRD 原本的設計假設 listener 收到 `JobAvailable` 之後能挑一個 job 再 acquire。2026-12-14 的 spike（未進版控） 推翻了這個假設：repo 層級的 scale set 在 capacity 大於 0 時，GitHub 直接把 job 指派給 scale set，不送 `JobAvailable`；capacity 是 0 時什麼都不送，連 session 的統計都看不出有 job 在等。
+PRD 原本的設計假設 listener 收到 `JobAvailable` 之後能挑一個 job 再 acquire。2026-12-14 的 spike（未進版控）推翻了這個假設：repo 層級的 scale set 在 capacity 大於 0 時，GitHub 直接把 job 指派給 scale set，不送 `JobAvailable`；capacity 是 0 時什麼都不送，連 session 的統計都看不出有 job 在等。
 
 要決定的是：誰來向 GitHub 要 runner、push 先於 PR 怎麼做得到、排隊需求從哪裡知道，以及叢集裡要不要放能管理 repo runner 的憑證。
 
@@ -48,7 +48,7 @@ PRD 原本的設計假設 listener 收到 `JobAvailable` 之後能挑一個 job 
 
 沿用 ADR-0002 的決定：runner 只跑 CI、不放 secret、repo 層級、repo 改成 public 前先移除、公網 DNS、runner 映像自己建進 bundle、runner Pod 的隔離設定。
 
-不再成立的 ADR-0002 決定：每個 repo 一組常駐 StatefulSet 與 PVC、一次性註冊 token、叢集裡不放 PAT、每天重啟的 CronJob（已在 #70 拿掉）。
+不再成立的 ADR-0002 決定：每個 repo 一組常駐 StatefulSet 與 PVC、一次性註冊 token、叢集裡不放 PAT、每天重啟的 CronJob（已在原 repo 的 #70 拿掉）。
 
 ### Consequences
 
@@ -65,7 +65,7 @@ PRD 原本的設計假設 listener 收到 `JobAvailable` 之後能挑一個 job 
 
 * `ci-scheduler/` 的單元測試鎖住名額分配：全域上限、push 先於 PR、同級 repo 輪流、PR 的最長等待、409 的退避重試。
 * `tests/` 的模板測試鎖住 listener 的 RBAC、admission 規則、NetworkPolicy 與 PAT 的 Secret 只掛給 listener。
-* 預發 VM 上照 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈驗證到哪裡〉的清單實測：三個 repo 同時丟 PR 再推一個 push，push 的 job 先開始；listener 被 kill 後恢復。
+* 預發 VM 上照 [驗證到哪裡](../spec/ci-runner.zh-TW.md#驗證到哪裡)的清單實測：三個 repo 同時丟 PR 再推一個 push，push 的 job 先開始；listener 被 kill 後恢復。
 
 ## Pros and Cons of the Options
 

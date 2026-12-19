@@ -1,117 +1,117 @@
 ---
 status: "superseded by ADR-0003"
 date: 2026-12-10
-outcome: "self-hosted runner 改成 k3s 裡 ci-runners namespace 的常駐 Pod，每個 repo 一組 StatefulSet，以一次性的註冊 token 註冊、註冊資訊存在各自的 PVC；不裝 ARC，叢集裡不放 PAT 或 GitHub App 私鑰；runner 映像以官方 actions-runner 映像（依 digest）為底自己建、進 bundle；每天重啟的 CronJob 用獨立、依 digest 釘住的 kubectl 映像；只跑 CI、不放 secret、repo 層級、repo 改成 public 前先移除、公網 DNS、關掉自動更新由版本升級，沿用 ADR-0001。"
-notes: "repo admin 仍能讓自己改過的 workflow 在 runner Pod 裡執行，同一個 Pod 的 job 共用快取到每天重啟為止；並行數與資源上限是設定值，要手動調；NetworkPolicy 由 k3s 內建的 kube-router 執行，擋不擋得住私有網段與主機 IP 要在主機上用自我檢查實測。"
+outcome: "The self-hosted runner becomes resident Pods in the ci-runners namespace of k3s, one StatefulSet per repository, registered with a one-time registration token and keeping the registration on its own PVC; no ARC, and no PAT or GitHub App private key in the cluster; the runner image is built from the official actions-runner image (by digest) and goes into the bundle; the daily restart CronJob uses a separate kubectl image pinned by digest; CI only, no secrets, repository level, removed before the repository is made public, public DNS, and auto-update off with upgrades by version are all carried over from ADR-0001."
+notes: "Repository admins can still run a modified workflow in a runner Pod, and jobs in the same Pod share caches until the daily restart; concurrency and resource limits are settings adjusted by hand; NetworkPolicy is enforced by the kube-router built into k3s, and whether it blocks the private ranges and the host IP must be tested on the host with the self-check."
 ---
 **English** | [繁體中文](./0002-ci-runner-as-resident-pods-in-k3s.zh-TW.md)
 
-# self-hosted runner 改成 k3s 裡的常駐 Pod，不用 ARC，映像自己建進 bundle
+# Self-hosted runner becomes resident Pods in k3s, without ARC, with an image we build into the bundle
 
-> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+> Provenance: this ADR was carried over from another private repository. Its original context is that repository (a host that also runs other production services), not this one. The decision and its reasoning are kept as written; only the company, host and repository names were replaced with neutral wording, and the ADR numbers were changed to this repository's numbers. The PRDs, issues, reports, file paths and ADRs that were not carried over live in the original repository and may not exist here. For the current state of this repository, see [`../spec/ci-runner.md`](../spec/ci-runner.md).
 
 ## Context and Problem Statement
 
-[ADR-0001](./0001-self-hosted-ci-runner-on-a-shared-host.md) 把 runner 做成 正式主機 上的 systemd 服務。2026-12-10 裝上主機、隔離自我檢查全過之後，提出者確認部署形式不對：要的是跑在 k3s 裡、k9s 看得到，之後其他 repo 也能照同一套規則加進來（原 repo 的 PRD `2026-12-10-k3s-ci-runner`）。主機上的 runner 已經移除並向 GitHub 註銷。
+[ADR-0001](0001-self-hosted-ci-runner-on-a-shared-host.md) made the runner a systemd service on the production host. On 2026-12-10, after it was installed on the host and passed every isolation self-check, the requester confirmed that the deployment form was wrong: the runner should run inside k3s, be visible in k9s, and let other repositories join later under the same rules (the original repository's PRD `2026-12-10-k3s-ci-runner`). The runner on the host has been removed and deregistered from GitHub.
 
-要決定的是：runner 在叢集裡用什麼方式跑、誰持有能向 GitHub 註冊 runner 的憑證、映像從哪裡來，以及 ADR-0001 的哪些決定沿用。
+What has to be decided: how the runner runs in the cluster, who holds the credential that can register runners with GitHub, where the image comes from, and which ADR-0001 decisions carry over.
 
 ## Decision Drivers
 
-* runner 要在叢集裡、跟其他工作負載一樣用 k9s 與 kubectl 看得到、重啟得了，不再是主機上的另一套服務。
-* runner 執行的是 PR 裡的 workflow，repo 層級的 runner 無法限制哪一支 workflow 能用它。叢集裡任何能管理 repo 的憑證，等於交給每一位 repo admin。
-* 主機不連 registry：叢集裡的映像一律由 `bundle.yml` 打包、`imagePullPolicy: Never`（原 repo 的 airgap 打包決策（依 digest 釘住，沒有搬過來））。
-* job 需要 `git`、`make`、`shellcheck`、`python3`、`perl`，官方映像沒有其中幾個。
-* CI 跟 vLLM、LGTM 共用一台主機，資源要有上限。
-* 之後要能加其他 repo：加一個 repo 只改設定清單、產生那個 repo 的 token、跑一次 `make deploy-runner`。
+* The runner must be in the cluster, visible and restartable with k9s and kubectl like every other workload, instead of being another kind of service on the host.
+* The runner executes the workflows in pull requests, and a repository-level runner cannot restrict which workflow may use it. Any credential in the cluster that can manage the repository is handed to every repository admin.
+* The host does not connect to a registry: every image in the cluster is packaged by `bundle.yml` and uses `imagePullPolicy: Never` (the original repository's airgap packaging decision, pinned by digest; not carried over).
+* Jobs need `git`, `make`, `shellcheck`, `python3` and `perl`, and the official image lacks some of them.
+* CI shares one host with vLLM and LGTM, so its resources must be capped.
+* Other repositories must be addable later: adding a repository only changes the settings list, creates that repository's token, and runs `make deploy-runner` once.
 
 ## Considered Options
 
-runner 在叢集裡怎麼跑：
+How the runner runs in the cluster:
 
-* 每個 repo 一組常駐的 StatefulSet，Pod 第一次啟動時用一次性的註冊 token 註冊，註冊資訊存在 PVC
-* Actions Runner Controller（ARC），每個 job 一個新 Pod
-* 留在主機上當 systemd 服務（ADR-0001）
+* One resident StatefulSet per repository; on first start a Pod registers with a one-time registration token and keeps the registration on a PVC
+* Actions Runner Controller (ARC), a new Pod for every job
+* Stay on the host as a systemd service (ADR-0001)
 
-映像從哪裡來：
+Where the image comes from:
 
-* 以官方 `ghcr.io/actions/actions-runner` 依 digest 為底，加上 job 需要的工具，由 `bundle.yml` 建置並打包
-* 直接用官方映像，工具由 job 自己裝
+* Built on the official `ghcr.io/actions/actions-runner` by digest, plus the tools jobs need, built and packaged by `bundle.yml`
+* Use the official image as is, and let jobs install their own tools
 
 ## Decision Outcome
 
-選擇「每個 repo 一組常駐的 StatefulSet」與「以官方映像為底自己建、進 bundle」。
+Chosen options: "one resident StatefulSet per repository" and "build on the official image and put it in the bundle".
 
-* **不用 ARC**：ARC 要在叢集裡放 PAT 或 GitHub App 的私鑰，才能替每個 job 註冊新的 runner。那份憑證能管理整個 repo 的 runner，外洩的影響遠大於一台 runner 自己的憑證，而叢集裡跑的正是 repo admin 能改的 workflow。常駐 Pod 只在第一次註冊時用一次註冊 token（約一小時失效），playbook 放進暫時的 Secret，所有 Pod 註冊完就刪掉；之後叢集裡只剩每台 runner 自己的憑證。
-* **StatefulSet 加 PVC**：Pod 名稱固定（`<repo>-0`、`<repo>-1`），就是 GitHub 上的 runner 名稱；註冊資訊存在各自的 PVC，Pod 重啟或被重建都不用再拿 token。並行數就是 Pod 數，調整時照 runbook 補註冊或註銷。註冊在 initContainer 做，只有 initContainer 掛暫時的 token Secret，執行 job 的主容器讀不到 token。
-* **token 需要時才問**：playbook 先看叢集現況，有 Pod 要註冊或註銷才提示（或讀環境變數 `GITHUB_RUNNER_TOKEN`），設定沒變時不問、`changed=0`。
-* **不留在主機上**：systemd 版的隔離（帳號、沙箱、`IPAddressDeny`）在主機上驗過可行，但它不在叢集裡，看不到、也沒辦法用叢集的方式管理。改到 Pod 之後，隔離改由 Pod Security `restricted`、不掛 ServiceAccount token、NetworkPolicy 與 `dnsPolicy: None` 負責。
-* **映像自己建、進 bundle**：官方映像以非 root 的 `runner`（uid 1001）執行，加上 job 要的工具，並拿掉 `sudo` 與 `runner` 在 `sudo`、`docker` 群組的身分。底層映像依 linux/amd64 manifest 的 digest 釘住；建好的映像跟轉發層一樣由 bundle 打包成 tarball，tag 是 runner 版本加 Dockerfile 與進入點腳本內容的雜湊，比照 `bundle/gateway-image` 寫進 `bundle/ci-runner-image`，`deploy_runner.yml` 只從 `bundle/` 匯入。
-* **每天重啟用獨立的 kubectl 映像**：CronJob 要跑 `kubectl rollout restart`，用 `registry.k8s.io/kubectl`（tag 對齊 k3s 的 Kubernetes 版本，依 linux/amd64 manifest 的 digest 釘在 `images.yml`），跟其他第三方映像一樣進 bundle 與 airgap 匯入。不把 kubectl 裝進 runner 映像：job 用不到它，少一個工具就少一條試探叢集的路。`rancher/kubectl` 沒有 v1.37 的 tag，所以用上游的映像。
+* **No ARC**: ARC needs a PAT or a GitHub App private key in the cluster so that it can register a new runner for every job. That credential can manage every runner of the repository, and leaking it does far more damage than leaking one runner's own credentials, while what runs in the cluster are exactly the workflows repository admins can change. Resident Pods use a registration token only once, at first registration (it expires in about an hour). The playbook puts it in a temporary Secret and deletes it once every Pod has registered; after that the cluster only holds each runner's own credentials.
+* **StatefulSet plus PVC**: Pod names are fixed (`<repo>-0`, `<repo>-1`) and are the runner names on GitHub. The registration is kept on each Pod's PVC, so a restarted or recreated Pod needs no new token. Concurrency is the number of Pods; to change it, register or deregister following the runbook. Registration happens in an initContainer, and only the initContainer mounts the temporary token Secret, so the main container that runs jobs cannot read the token.
+* **Ask for a token only when needed**: the playbook first reads the cluster's state and prompts (or reads the environment variable `GITHUB_RUNNER_TOKEN`) only when a Pod needs to register or deregister. When the settings have not changed, it asks nothing and reports `changed=0`.
+* **Not on the host**: the systemd version's isolation (account, sandbox, `IPAddressDeny`) was verified on the host, but it is not in the cluster, so it cannot be seen or managed the way the cluster is. In Pods, isolation is handled by Pod Security `restricted`, no mounted ServiceAccount token, NetworkPolicy and `dnsPolicy: None`.
+* **Build the image ourselves and put it in the bundle**: the official image runs as the non-root `runner` (uid 1001). We add the tools jobs need and remove `sudo` and `runner`'s membership in the `sudo` and `docker` groups. The base image is pinned by the digest of its linux/amd64 manifest. Like the gateway layer, the built image is packaged by the bundle as a tarball; its tag is the runner version plus a hash of the Dockerfile and the entrypoint script, written to `bundle/ci-runner-image` in the same way as `bundle/gateway-image`, and `deploy_runner.yml` only imports from `bundle/`.
+* **A separate kubectl image for the daily restart**: the CronJob runs `kubectl rollout restart` with `registry.k8s.io/kubectl` (its tag follows k3s's Kubernetes version, pinned in `images.yml` by the digest of its linux/amd64 manifest), and it goes through the bundle and airgap import like every other third-party image. kubectl is not added to the runner image: jobs do not need it, and one tool fewer is one path fewer for probing the cluster. `rancher/kubectl` has no v1.37 tag, so the upstream image is used.
 
-沿用 ADR-0001 的決定：
+Decisions carried over from ADR-0001:
 
-* **只跑 CI，不跑 CD**，runner 上不放任何 secret，job 生效的 `permissions` 不能有 `write`；`tests/test_ci_workflow.py` 照舊擋。
-* **repo 層級**，不做組織層級的 runner group。
-* **repo 改成 public 之前一定要先移除那個 repo 的 runner**。`deploy_runner.yml` 部署前會以不帶憑證的方式查 GitHub API，查得到（也就是 public）就停。
-* **DNS 用公網 nameserver**（`1.1.1.1`、`8.8.8.8`），不走叢集的 CoreDNS，也不放行任何私有位址。
-* **關掉 runner 的自動更新**（`--disableupdate`），升版是改 `versions.yml` 的版本與底層映像的 digest，重新打包再部署。
+* **CI only, no CD**: no secret on the runner, and a job's effective `permissions` must not include `write`; `tests/test_ci_workflow.py` still blocks this.
+* **Repository level**, no organization-level runner group.
+* **The repository's runners must be removed before the repository is made public**. Before deploying, `deploy_runner.yml` queries the GitHub API without credentials and stops if the repository is found (that is, public).
+* **DNS uses public nameservers** (`1.1.1.1`, `8.8.8.8`), not the cluster's CoreDNS, and no private address is allowed.
+* **The runner's auto-update is off** (`--disableupdate`). Upgrading means changing the version in `versions.yml` and the base image digest, then rebuilding the bundle and deploying.
 
-不再成立的 ADR-0001 決定：runner 執行檔與 apt 套件不再由 playbook 在主機上連外下載，改由 bundle 建置；「playbook 只讀 `bundle/`」對 runner 的映像重新成立。
+ADR-0001 decisions that no longer hold: the playbook no longer downloads the runner binary and apt packages on the host; the bundle builds them. "The playbook only reads `bundle/`" holds again for the runner image.
 
 ### Consequences
 
-* 好處：runner 在叢集裡，`k3s kubectl get pods -n ci-runners` 與 k9s 看得到；重啟、調並行數、移除都是叢集的操作。
-* 好處：叢集裡沒有能管理 repo 的憑證，註冊 token 只在註冊那幾分鐘存在。
-* 好處：每天 04:00 由 CronJob 依序重啟每個 StatefulSet，`_work` 與快取放在 emptyDir，重啟就清空。
-* 代價：同一個 Pod 的 job 共用工作目錄、快取與 runner 憑證，到下一次重啟為止。一支 PR 的 job 能影響同一個 Pod 之後的 job，也能偷 runner 的憑證冒充 runner 收那個 repo 的 job（提出者 2026-12-10 接受，沿用 ADR-0001）。
-* 代價：並行數與資源上限是設定值，沒有自動擴縮。`ci-runners` 的 ResourceQuota 把所有 Pod 的 limits 合計限在 4 核、6Gi；每個 runner Pod 起始 1 核、1536Mi，加上 CronJob 的 Pod，runner Pod 最多 3 個。
-* 代價：加 Pod 要新的註冊 token，減 Pod 或移除要 removal token；拿不到 removal token 時要到 GitHub 手動刪。
-* 代價：每天重啟要一個能重啟 StatefulSet 的 ServiceAccount，RBAC 只給 `ci-runners` 裡列名的 StatefulSet 的 `get` 與 `patch`。
-* 代價：映像裡的 apt 套件在建置當下從 Ubuntu 的來源裝，沒有逐一釘版本；底層映像有釘 digest，但同一個 Dockerfile 不同天建出來的映像不保證位元相同。
-* 代價：NetworkPolicy 由 k3s 內建的 kube-router 執行。`ipBlock` 加 `except` 是否擋住所有私有網段、連主機自己的 IP 會不會被擋、擋下時的失敗樣子，都要在主機上用自我檢查實測。叢集只有 IPv4，NetworkPolicy 不列 IPv6。
-* 代價：多一個第三方映像（kubectl）要跟著 k3s 的版本升級。
+* Good: the runner is in the cluster and visible with `k3s kubectl get pods -n ci-runners` and k9s; restarting, changing concurrency and removing are cluster operations.
+* Good: the cluster holds no credential that can manage the repository; a registration token exists only for the few minutes of registration.
+* Good: every day at 04:00 a CronJob restarts each StatefulSet in turn; `_work` and the caches live in an emptyDir, so a restart clears them.
+* Bad: jobs in the same Pod share the work directory, caches and runner credentials until the next restart. One pull request's job can affect later jobs in the same Pod, and can steal the runner's credentials to impersonate the runner and take that repository's jobs (accepted by the requester on 2026-12-10, carried over from ADR-0001).
+* Bad: concurrency and resource limits are settings, with no autoscaling. The ResourceQuota of `ci-runners` caps the total limits of all Pods at 4 cores and 6Gi; each runner Pod starts at 1 core and 1536Mi, so with the CronJob's Pod there are at most 3 runner Pods.
+* Bad: adding a Pod needs a new registration token, and removing a Pod or the runner needs a removal token; when no removal token can be had, the runner must be deleted by hand on GitHub.
+* Bad: the daily restart needs a ServiceAccount that can restart StatefulSets. Its RBAC only grants `get` and `patch` on the StatefulSets named in `ci-runners`.
+* Bad: the apt packages in the image are installed from Ubuntu's sources at build time without pinning each version. The base image is pinned by digest, but the same Dockerfile built on different days is not guaranteed to produce identical images.
+* Bad: NetworkPolicy is enforced by the kube-router built into k3s. Whether `ipBlock` with `except` blocks every private range, whether connections to the host's own IP are blocked, and what a blocked connection looks like must all be tested on the host with the self-check. The cluster is IPv4 only, so NetworkPolicy lists no IPv6.
+* Bad: one more third-party image (kubectl) has to be upgraded along with k3s.
 
 ### Confirmation
 
-* `tests/test_github_runner.py` render 每份 manifest 並解析：namespace 的 Pod Security、StatefulSet 的 securityContext 與資源上限、`automountServiceAccountToken: false`、`dnsPolicy: None`、NetworkPolicy 擋掉的網段、CronJob 的 RBAC 範圍、token 一律 `no_log`。
-* `tests/test_ci_workflow.py` 照舊擋可能跑在 self-hosted 的 job 帶 secret、`write`、`sudo` 或部署。
-* 部署之後手動觸發 `.github/workflows/runner-selftest.yml`，在 runner Pod 裡確認不是 root、沒有 ServiceAccount token、連不到叢集 API、CoreDNS、Loki、Mimir、主機 IP 與內網、沒有 GPU、DNS 只有公網 nameserver。規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+* `tests/test_github_runner.py` renders and parses every manifest: the namespace's Pod Security, the StatefulSet's securityContext and resource limits, `automountServiceAccountToken: false`, `dnsPolicy: None`, the ranges NetworkPolicy blocks, the scope of the CronJob's RBAC, and `no_log` on every token.
+* `tests/test_ci_workflow.py` still blocks jobs that may run on self-hosted from carrying secrets, `write`, `sudo` or deployments.
+* After deploying, trigger `.github/workflows/runner-selftest.yml` by hand to confirm, inside a runner Pod, that it is not root, has no ServiceAccount token, cannot reach the cluster API, CoreDNS, Loki, Mimir, the host IP or the internal network, has no GPU, and has only the public nameservers for DNS. The spec is [Isolation self-test](../spec/ci-runner.md#isolation-self-test).
 
 ## Pros and Cons of the Options
 
-### 每個 repo 一組常駐的 StatefulSet
+### One resident StatefulSet per repository
 
-* 好處：叢集裡不放能管理 repo 的憑證，註冊 token 用完就刪。
-* 好處：只用叢集內建的物件（StatefulSet、NetworkPolicy、CronJob），不多裝一個 controller 與它的 CRD。
-* 壞處：job 之間不隔離，同一個 Pod 的快取與工作目錄到每天重啟才清空。
-* 壞處：並行數要手動調，調整時要準備 token。
+* Good: the cluster holds no credential that can manage the repository, and the registration token is deleted after use.
+* Good: it uses only objects built into the cluster (StatefulSet, NetworkPolicy, CronJob), without installing a controller and its CRDs.
+* Bad: jobs are not isolated; a Pod's caches and work directory are only cleared by the daily restart.
+* Bad: concurrency is changed by hand, and changing it needs a token.
 
 ### Actions Runner Controller
 
-* 好處：每個 job 一個新 Pod，job 之間互不影響；可以依排隊的 job 自動擴縮。
-* 壞處：叢集裡要常駐 PAT 或 GitHub App 私鑰，持有者能管理 repo 的 runner；而叢集裡跑的就是 repo admin 能改的 workflow。
-* 壞處：多一個 controller、它的 CRD 與映像要打包、升版、監控。
+* Good: every job gets a new Pod, so jobs do not affect each other; it can autoscale on queued jobs.
+* Bad: the cluster must permanently hold a PAT or a GitHub App private key whose holder can manage the repository's runners, while what runs in the cluster are the workflows repository admins can change.
+* Bad: one more controller, with its CRDs and images, to package, upgrade and monitor.
 
-### 留在主機上當 systemd 服務
+### Stay on the host as a systemd service
 
-* 好處：已經裝過、自我檢查全過，隔離方式在主機上驗證過。
-* 壞處：不在叢集裡，k9s 看不到，管理方式跟其他工作負載不同；提出者確認這不是要的部署形式。
+* Good: it is already installed, passed every self-check, and its isolation was verified on the host.
+* Bad: it is not in the cluster, k9s cannot see it, and it is managed differently from every other workload; the requester confirmed this is not the wanted deployment form.
 
-### 以官方映像為底自己建、進 bundle
+### Build on the official image and put it in the bundle
 
-* 好處：job 需要的工具在映像裡，job 不用每次安裝；可以拿掉 `sudo`。
-* 好處：符合「主機不連 registry、Pod 只用匯入過的映像」。
-* 壞處：多一個要打包與升版的映像，apt 套件版本沒有逐一釘住。
+* Good: the tools jobs need are in the image, so jobs do not install them every time; `sudo` can be removed.
+* Good: it follows "the host does not connect to a registry, and Pods only use imported images".
+* Bad: one more image to package and upgrade, and the apt package versions are not pinned one by one.
 
-### 直接用官方映像
+### Use the official image as is
 
-* 好處：不用維護 Dockerfile。
-* 壞處：官方映像沒有 `make`、`shellcheck`、`python3`，job 要自己裝，而 job 不是 root、沒有 sudo 裝不了；要主機從 registry 拉映像，違反原 repo 的 airgap 打包決策。
+* Good: no Dockerfile to maintain.
+* Bad: the official image has no `make`, `shellcheck` or `python3`, and jobs cannot install them because they are not root and have no sudo; the host would have to pull images from a registry, which breaks the original repository's airgap packaging decision.
 
 ## More Information
 
-* 被取代的決策：[ADR-0001](./0001-self-hosted-ci-runner-on-a-shared-host.md)
-* PRD：原 repo 的 `2026-12-10-k3s-ci-runner`（沒有搬過來）
-* 規格：[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)
-* 打包與「主機不連 registry」：原 repo 的 airgap 打包決策（依 digest 釘住，沒有搬過來）
+* Superseded decision: [ADR-0001](0001-self-hosted-ci-runner-on-a-shared-host.md)
+* PRD: the original repository's `2026-12-10-k3s-ci-runner` (not carried over)
+* Spec: [`../spec/ci-runner.md`](../spec/ci-runner.md)
+* Packaging and "the host does not connect to a registry": the original repository's airgap packaging decision (pinned by digest; not carried over)

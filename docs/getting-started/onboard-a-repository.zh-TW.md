@@ -14,7 +14,7 @@
 
 ## 1. 這件事做什麼
 
-共用池的容量是所有 repo 合計，不是每個 repo 各自：加一個 repo 不用改 ResourceQuota，也不會多開 runner，只是多一個 repo 來分同樣的名額（`github_runner_max_runners`）。新的 repo 預設同時最多用 3 個（`perRepoMax`），要不同的上限就在 `github_runner_listener_settings.repoMax` 加一筆 `owner/name`，規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈每個 repo 的上限〉。listener 啟動時替新 repo 建兩個 scale set（`<repo>-push`、`<repo>-pr`），探測也會開始探它。
+共用池的容量是所有 repo 合計，不是每個 repo 各自：加一個 repo 不用改 ResourceQuota，也不會多開 runner，只是多一個 repo 來分同樣的名額（`github_runner_max_runners`）。新的 repo 預設同時最多用 3 個（`perRepoMax`），要不同的上限就在 `github_runner_listener_settings.repoMax` 加一筆 `owner/name`，規格見 [每個 repo 的上限](../spec/ci-runner.zh-TW.md#每個-repo-的上限)。listener 啟動時替新 repo 建兩個 scale set（`<repo>-push`、`<repo>-pr`），探測也會開始探它。
 
 ### 整體順序
 
@@ -62,7 +62,7 @@ repo 名稱就是 scale set 名稱的前綴（`<repo>-push`、`<repo>-pr`），�
 | 預設分支 | `gh api repos/$owner/$repo --jq .default_branch` | `main`。不是的話在 `group_vars/all/github_runner.yml` 的 `github_runner_probe_refs` 加一筆 `<repo>: <分支>` |
 | 共用池撐得住 | 在 Grafana 的 CI dashboard 看現有 repo 尖峰時的排隊時間 | 已經常常排隊的話，多一個 repo 會更久；先跟管理者講好 |
 
-repo 一定要是 private：public repo 的 fork PR 能在 runner Pod 裡執行任意程式碼。部署前 playbook 會不帶憑證查 GitHub API，查得到（public）就停，規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈部署與註冊〉。
+repo 一定要是 private：public repo 的 fork PR 能在 runner Pod 裡執行任意程式碼。部署前 playbook 會不帶憑證查 GitHub API，查得到（public）就停，規格見 [部署與註冊](../spec/ci-runner.zh-TW.md#部署與註冊)。
 
 ### 讀 workflow 判斷每個 job 能不能搬
 
@@ -163,7 +163,7 @@ runner 映像裡的工具只有 `images/ci-runner/Dockerfile` 裝的（`git`、`
    - 檔名是 `ci-probe.yml`。
    - 輸入叫 `probe_id`。
    - run-name 是 `ci-probe ${{ inputs.probe_id }}`。
-4. 建議也在新 repo 加一支護欄測試，參考這個 repo 的 `tests/test_ci_workflow.py` 檢查範本的那一段：擋住可能跑在 self-hosted 的 job 帶 secret、`write` 權限、`sudo` 與危險的觸發事件，規則見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈workflow 的測試擋住什麼〉。注意：它把 `run` 裡的 `deploy-` 當成部署擋下，新 repo 有 `make deploy-check` 這類只做 render 的目標時要調整規則。
+4. 建議也在新 repo 加一支護欄測試，參考這個 repo 的 `tests/test_ci_workflow.py` 檢查範本的那一段：擋住可能跑在 self-hosted 的 job 帶 secret、`write` 權限、`sudo` 與危險的觸發事件，規則見 [workflow 的測試擋住什麼](../spec/ci-runner.zh-TW.md#workflow-的測試擋住什麼)。注意：它把 `run` 裡的 `deploy-` 當成部署擋下，新 repo 有 `make deploy-check` 這類只做 render 的目標時要調整規則。
 5. 那個 repo 的檢查跑過，開 PR。PR 描述寫明「合併不改變 CI 行為」與合併後要做的事。合併進預設分支。
 
 ---
@@ -287,7 +287,7 @@ listener 要在新 repo 建 scale set、查排隊，探測要在新 repo dispatc
 
 | 症狀 | 原因 | 修在哪 |
 | --- | --- | --- |
-| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 預設設定檔不准容器內互送信號 | 只發生在核心有 AppArmor 的主機：runner Pod 不設 AppArmor，containerd 照樣套它的預設設定檔。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到；新主機要先跑自我檢查的「kill 得了自己的子程序」，不過就回頭處理 Pod 的 AppArmor 設定（見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈runner Pod 的隔離〉） |
+| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 預設設定檔不准容器內互送信號 | 只發生在核心有 AppArmor 的主機：runner Pod 不設 AppArmor，containerd 照樣套它的預設設定檔。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到；新主機要先跑自我檢查的「kill 得了自己的子程序」，不過就回頭處理 Pod 的 AppArmor 設定（見 [runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)） |
 | shellcheck 印出 `commitBuffer: invalid argument (invalid character)` 後失敗 | Pod 沒有 UTF-8 語系，shellcheck 印中文訊息時當掉 | runner 容器設 `LANG`、`LC_ALL` 為 `C.UTF-8` |
 | shellcheck 在 runner 上回報 ubuntu-latest 沒報的警告（例如 SC2015） | 版本不同 | 映像用官方 release 的 0.11.0。ubuntu-latest 升 shellcheck 時要跟著改 `images/ci-runner/Dockerfile` |
 | 某個 job 在 ubuntu-latest 綠、在 runner 上找不到指令 | ubuntu-latest 預裝了那個工具，runner 映像沒有 | 在 job 加 setup action，或照〈處理 runner 映像沒有的工具〉加進映像 |

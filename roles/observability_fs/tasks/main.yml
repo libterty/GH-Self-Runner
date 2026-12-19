@@ -5,7 +5,7 @@
 # Order: disk check, namespace, Alloy's storage directory, Grafana's password, charts, downgrade check,
 # Grafana sidecar's Role, the three releases, NetworkPolicy.
 # This role does not carry the CI dashboards and alert rules: roles/github_runner puts them into labelled ConfigMaps,
-# and Grafana's sidecar picks them up (docs/spec/observability.zh-TW.md, section "CI alerts and dashboards").
+# and Grafana's sidecar picks them up (docs/spec/observability.md#ci-alerts-and-dashboard).
 # Precondition: k3s is present and deploy_k3s.yml has prepared infra_helm_path and infra_deploy_dir/{manifests,charts}.
 # The first step measures the disk: if there is not enough space it stops, with nothing changed yet.
 - name: Check the free disk space for the observability stack

@@ -1,37 +1,39 @@
-# PRD 提問清單
+**English** | [繁體中文](./playbook.zh-TW.md)
 
-`create-prd` skill 建立 PRD 時照這份問。分兩個階段：先把需求問清楚，再審邊界與例外。
+# PRD question list
 
-## 1. 需求探索
+The `create-prd` skill asks these questions when it creates a PRD. There are two stages: first get the requirements clear, then review the boundaries and exceptions.
 
-提問原則：
+## 1. Requirements discovery
 
-- 一次最多問 2～3 題，等回覆再接著問。
-- 使用者一開始給的資訊已經回答的題目，直接跳過。
-- 回答模糊就追問，不要自己推測。
+How to ask:
 
-七個核心問題：
+- Ask at most 2–3 questions at a time, and wait for the answers before going on.
+- Skip any question the user's opening message already answered.
+- When an answer is vague, ask a follow-up instead of guessing.
 
-1. **目標**：這次要達成什麼？用一句話講。
-2. **使用者**：給誰用、在什麼情境下用？描述具體的人與情境，不是人口統計。
-3. **痛點**：現在卡在哪裡？只講問題，先不談解法。
-4. **時機**：為什麼是現在做？期限、承諾，還是被其他工作卡住？
-5. **成功標準**：怎麼量？要有基準值、目標值與量法。
-6. **範圍**：這次做到哪裡，**明確不做**的是什麼。
-7. **影響與相依**：會動到哪些模組、API、資料表或外部系統？依賴哪些既有的 PRD、spec 或 ADR？
+The seven core questions:
 
-## 2. 邊界審查
+1. **Goal**: what does this change achieve? Say it in one sentence.
+2. **Users**: who uses it, and in what situation? Describe concrete people and situations, not demographics.
+3. **Pain point**: where are things stuck today? Describe only the problem, not a solution yet.
+4. **Timing**: why now? A deadline, a commitment, or other work blocked on it?
+5. **Success criteria**: how is it measured? Give a baseline, a target and the method of measurement.
+6. **Scope**: how far does this change go, and what is **explicitly out of scope**?
+7. **Impact and dependencies**: which modules, APIs, tables or external systems does it touch? Which existing PRDs, specs or ADRs does it depend on?
 
-提問原則：
+## 2. Boundary review
 
-- 一次深入 1～2 個面向。
-- 每一項都要有明確答案，或明確歸為「不在範圍內」。結果寫回 PRD 的「開放問題」或「非目標」。
+How to ask:
 
-審查面向：
+- Go deep on 1–2 areas at a time.
+- Every item needs a clear answer or is explicitly marked "out of scope". Write the results back into the PRD's "Open questions" or "Non-goals".
 
-1. **錯誤處理**：非預期輸入、資源不存在、操作中斷、併發衝突時，系統怎麼反應？
-2. **上下游**：有沒有漏算受影響的服務？呼叫順序與失敗時的退路是什麼？
-3. **權限與資料隔離**：誰能存取？有沒有越權或跨租戶讀到別人資料的可能？憑證在哪一層驗？
-4. **相容性**：既有資料要不要遷移？既有的 API 呼叫方、舊版客戶端會不會壞？
-5. **驗收條件**：每一條都能量化或寫成測試嗎？
-6. **非目標**：哪個相鄰功能最容易被以為包含在這次？明確排除。
+Areas to review:
+
+1. **Error handling**: how does the system respond to unexpected input, a missing resource, an interrupted operation or a concurrency conflict?
+2. **Upstream and downstream**: has any affected service been missed? What is the call order, and what is the fallback when a call fails?
+3. **Permissions and data isolation**: who can access it? Can anyone exceed their permissions or read another tenant's data? At which layer are credentials checked?
+4. **Compatibility**: does existing data need migrating? Will existing API callers or old clients break?
+5. **Acceptance criteria**: can every criterion be quantified or written as a test?
+6. **Non-goals**: which neighboring feature is most likely to be assumed part of this change? Exclude it explicitly.

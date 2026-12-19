@@ -1,4 +1,4 @@
-# Remove everything (github_runner_state: absent, docs/spec/ci-runner.zh-TW.md〈回退到 GitHub-hosted〉): delete the whole ci-runners namespace
+# Remove everything (github_runner_state: absent, docs/spec/ci-runner.md#removing-the-pool): delete the whole ci-runners namespace
 # (listener, probe, runner Pods, Secrets and ConfigMaps all live in it), then the cluster-scoped objects.
 # The scale sets on GitHub and any runners left by the old version are not handled here: removal takes no PAT and has no permission to call
 # the GitHub API,
