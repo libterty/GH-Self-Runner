@@ -22,6 +22,7 @@
 | 查網域詞彙、不要用的說法，以及它的英文名稱 | [`concepts/glossary.zh-TW.md`](./concepts/glossary.zh-TW.md) |
 | 確認某個元件現在的確切行為 | [`spec/`](./spec/README.zh-TW.md) |
 | 查當時為什麼這樣做 | [`adr/`](./adr/README.zh-TW.md) |
+| 了解怎麼參與貢獻：提問、issue、PR | [`CONTRIBUTING.zh-TW.md`](../CONTRIBUTING.zh-TW.md) |
 | 準備開發環境、跑測試與檢查 | [`contributing/development.zh-TW.md`](./contributing/development.zh-TW.md) |
 | 寫或翻譯文件 | [`contributing/documentation.zh-TW.md`](./contributing/documentation.zh-TW.md) |
 | 開 issue、選 label | [`contributing/issues-and-labels.zh-TW.md`](./contributing/issues-and-labels.zh-TW.md) |

@@ -22,6 +22,7 @@ This is the documentation home of GH-Self-Runner. Find a page by what you want t
 | Look up a domain term, the words to avoid, and its Chinese name | [`concepts/glossary.md`](./concepts/glossary.md) |
 | Check exactly how a component behaves today | [`spec/`](./spec/README.md) |
 | Find out why something was built this way | [`adr/`](./adr/README.md) |
+| Find out how to contribute: questions, issues, pull requests | [`CONTRIBUTING.md`](../CONTRIBUTING.md) |
 | Set up a development machine, run the tests and checks | [`contributing/development.md`](./contributing/development.md) |
 | Write or translate a doc page | [`contributing/documentation.md`](./contributing/documentation.md) |
 | Open an issue and pick labels | [`contributing/issues-and-labels.md`](./contributing/issues-and-labels.md) |
