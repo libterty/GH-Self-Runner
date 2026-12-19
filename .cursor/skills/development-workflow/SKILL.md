@@ -1,83 +1,83 @@
 ---
 name: development-workflow
-description: 從接到任務到開 PR 的開發流程與完成定義（DoD）：依變更類型走哪條路、需求不清楚時先問什麼、什麼改動要包功能開關、 提交前要過哪些關卡、大改動怎麼開 subagent review、合併分支前要檢查什麼。開始實作一個功能、修 bug、重構，或準備 回報「做完了」之前使用。PRD 與 spec 的寫法見 create-prd、prd-to-spec、align-spec；commit 與 PR 的格式見 conventional-commits、generate-pr-message。
+description: 'The development flow from taking a task to opening a PR, and the definition of done: which path each kind of change takes, what to ask first when requirements are unclear, which changes go behind a feature switch, which gates to pass before committing, how to run subagent reviews for large changes, and what to check before merging a branch. Use it when starting a feature, a bug fix or a refactor, or before reporting "done". For PRDs and specs see create-prd, prd-to-spec and align-spec; for commit and PR formats see conventional-commits and generate-pr-message.'
 ---
-# 開發流程與完成定義
+# Development flow and definition of done
 
-## 依變更類型走不同的路
+## Each kind of change takes its own path
 
-| 變更 | 流程 |
+| Change | Path |
 |---|---|
-| 新功能、可觀察的行為改變 | `create-prd` → `prd-to-spec` → 實作 → `align-spec`（見 CLAUDE.md〈開發新需求〉） |
-| bug fix | 先寫出會失敗的測試或最小重現，再修；spec 寫錯就順手改 |
-| refactor | 外部行為不變；先確認既有測試涵蓋要動的地方，不夠就先補測試再動 |
-| 只改文件 | 照該類文件的 skill，不需要 PRD |
+| New feature, observable change in behavior | `create-prd`, then `prd-to-spec`, implement, then `align-spec` (see `CLAUDE.md#developing-a-new-feature`) |
+| Bug fix | Write a failing test or minimal reproduction first, then fix it; if the spec is wrong, fix it in the same change |
+| Refactor | External behavior stays the same; first confirm the existing tests cover what you will touch, and add tests before changing anything if they do not |
+| Docs only | Follow the skill for that kind of doc; no PRD |
 
-## 什麼要包功能開關、什麼部署就生效
+## What goes behind a feature switch and what takes effect on deploy
 
-上線前先判斷這次的每一項變更屬於哪一類，類型決定它要不要開關、要不要先驗收、要不要等誰同意：
+Before release, decide which kind each change is; the kind decides whether it needs a switch, acceptance first and someone's approval:
 
-| 類型 | 功能開關 | 先在預發環境驗收 | 要利害關係人同意 | 什麼時候對使用者生效 |
+| Kind | Feature switch | Accepted on pre-production first | Stakeholder approval | When users see it |
 |---|---|---|---|---|
-| 修正既有行為（含效能、安全性更新、套件升級，功能不變） | 不用 | 不一定 | 不用，但要列進上線清單 | 部署後 |
-| 新功能、功能調整（改 prompt 或設定讓某一類行為整體改變也算） | 要，預設關 | 要 | 要 | 同意後打開開關 |
-| 會讓某個功能對外開放的資料匯入 | 受那個功能的開關控制 | 要 | 要 | 同意後 |
+| Fix to existing behavior (including performance, security updates and package upgrades with the same features) | No | Not always | No, but it goes on the release list | After deploy |
+| New feature or feature change (a prompt or setting change that shifts a whole class of behavior counts too) | Yes, off by default | Yes | Yes | When the switch is turned on after approval |
+| Data import that opens a feature to users | Controlled by that feature's switch | Yes | Yes | After approval |
 
-- 開關是用來擋「還沒被同意的新行為」。修 bug 不要包開關，那只會多一條要維護的分支。風險高的修正可以加一個**預設開**的開關當回退手段，那不是用來等核准。
-- 類型由開發方在上線清單逐項標註；對方認為某項「修正」其實改了行為，就改列為功能調整。
-- 誰是「利害關係人」、預發環境是哪一個，寫在 CLAUDE.md〈上線與環境〉。沒有部署環境的專案沒有這一節，這張分類表也用不到。
-- **包了開關的功能，PRD 什麼時候算「已實作」**：程式已經 merge，而且驗收條件在開關打開的環境驗過。正式環境的開關還關著不影響這個判定。`align-spec` 收尾時，spec 要寫出這個開關：名稱、預設值、打開後的行為。之後在正式環境打開開關，只要更新 spec 裡的預設值或現況描述。
+- A switch holds back new behavior that is not approved yet. Do not put a bug fix behind a switch; that only adds a branch to maintain. A risky fix may get a switch that is **on by default** as a rollback, which is not about waiting for approval.
+- The developer labels each item on the release list with its kind; if the other side thinks a "fix" actually changes behavior, it becomes a feature change.
+- Who the stakeholders are and which environment is pre-production are written in `CLAUDE.md#environments-and-deployment`. A project without deployment environments has no such section and does not need this table.
+- **When a PRD behind a switch counts as implemented**: the code is merged and the acceptance criteria were verified in an environment with the switch on. The switch still being off in production does not change this. When `align-spec` wraps up, the spec names the switch: its name, its default and the behavior when it is on. Turning the switch on in production later only means updating the default or the current-state description in the spec.
 
-## 需求不清楚時先問
+## Ask first when requirements are unclear
 
-動手前，PRD 或 spec 有以下任何一種模糊，先問使用者，不要自己選一個假設就做：
+Before starting, if the PRD or spec is vague in any of these ways, ask the user instead of picking an assumption:
 
-- **錯誤路徑沒定義**：外部服務逾時、斷線、回傳非預期內容時要怎樣？
-- **合約沒對齊**：request 與 response 的欄位、型別、錯誤格式跟呼叫方講好了嗎？
-- **邊界條件沒寫**：未登入、權限不足、資源不存在、重複送出、併發修改時的預期行為。
-- **要不要抽象化說不準**：「以後會不會再加一個供應商」沒人說得準時，不要先抽一層，門檻見 `software-engineering-principles`〈只做目前需求要的（YAGNI）〉。
+- **Error paths not defined**: what happens when an external service times out, disconnects or returns something unexpected?
+- **Contract not agreed**: are the request and response fields, types and error format agreed with the caller?
+- **Edge cases not written**: expected behavior when not signed in, without permission, when the resource does not exist, on duplicate submission, on concurrent changes.
+- **Unclear whether to abstract**: when nobody can say whether another provider will be added, do not add a layer first; the threshold is in [Build only what the current requirement needs (YAGNI)](../software-engineering-principles/SKILL.md#build-only-what-the-current-requirement-needs-yagni).
 
-問法照協作慣例〈溝通〉：有互斥選項就給選項並標出推薦，一次最多四題。
+Ask following `.rulesync/rules/working-agreements.md#communication`: for mutually exclusive options, offer choices with the recommended one marked, at most four questions at a time.
 
-## 實作時
+## While implementing
 
-- 動手前先讀懂要改的那一塊：相關的 spec、呼叫端、測試。
-- 在主工作區改，讓使用者在 IDE 看得到 diff。
-- 一個 commit 一個邏輯完整的變更，見 `conventional-commits`。
-- Ansible（role、playbook、模板）與 Python 測試照 `code-quality-standards`、`file-naming-conventions`。改 role 或 playbook 時，先在 `tests/` 寫會失敗的測試（render 模板、解析 YAML、用 jinja 求值條件），再改檔；測試鎖不到的行為（權限、冷啟動、網路）要部署到 `local`（Mac 上的 OrbStack 機器）驗。
+- Before changing anything, understand the part you will change: the related spec, the callers and the tests.
+- Work in the main working tree so the user sees the diff in the IDE.
+- One commit is one logically complete change; see `conventional-commits`.
+- Ansible (roles, playbooks, templates) and Python tests follow `code-quality-standards`. When changing a role or playbook, first write a failing test in `tests/` (render the template, parse the YAML, evaluate the condition with jinja), then change the file; behavior the tests cannot pin down (permissions, cold start, network) is verified by deploying to `local` (the OrbStack machine on a Mac).
 
-## 完成定義：回報「做完了」之前
+## Definition of done: before reporting "done"
 
-1. **在 repo 根目錄跑過 `make check`**，每一項跑什麼以 `Makefile` 的 `check` target 為準。CI 也跑同一套，但不要等 CI 才發現。新增的程式碼要有測試。
-2. **牽涉權限、SDK 行為、網路、冷啟動時**，在部署環境打一次真實請求，理由見 CLAUDE.md〈驗證信心的層級〉。部署前提是程式已經 merge，見協作慣例〈哪些動作要當次授權〉。
-3. **文件同步**：行為變了就改 spec；操作方式變了就改 runbook；新的詞彙進 `docs/concepts/glossary.zh-TW.md`。改了一個設計決定時，把每份受影響的文件逐句重讀，不要只 grep 舊關鍵字。
-4. **大改動開 subagent review**，做法見下一節。小修正自己核對就好。
-5. **回報照實說**：哪些驗證跑了、結果是什麼；哪些沒跑、為什麼。
+1. **`make check` has run at the repository root**; the `check` target in the `Makefile` defines what each item runs. CI runs the same set, but do not wait for CI to find out. New code has tests.
+2. **When permissions, SDK behavior, network or cold start are involved**, send one real request in a deployed environment; the reason is in `CLAUDE.md#levels-of-verification-confidence`. Deploying requires the code to be merged; see `.rulesync/rules/working-agreements.md#actions-that-need-approval-each-time`.
+3. **Docs in step**: when behavior changes, update the spec; when operating steps change, update `docs/operations/`; new terms go into `docs/concepts/glossary.md`. Every English page change updates its `.zh-TW.md` page in the same change. When a design decision changes, reread every affected doc sentence by sentence instead of only grepping for the old keyword.
+4. **Large changes get a subagent review**, described in the next section. Small fixes you check yourself.
+5. **Report truthfully**: which verifications ran and their results; which did not run, and why.
 
-## 大改動的 review
+## Reviewing large changes
 
-功能或跨模組的大改動，實作完、開 PR 前：
+For a feature or a large cross-module change, after implementing and before opening the PR:
 
-1. 開 1～3 個 subagent，每個只看一個不重疊的面向，例如行為等價、架構與文件、測試品質。數量與模型以使用者當次說的為準。
-2. 每個 reviewer 只讀不改，回報要附檔案與行號、失敗情境、信心。
-3. 要跑突變測試的 reviewer 各自在自己的 worktree 裡做，不然會互相弄髒工作區。
-4. 修完重跑驗證，再開 PR。
+1. Start 1 to 3 subagents, each looking at one non-overlapping aspect, for example behavioral equivalence, architecture and docs, or test quality. The number and the model follow what the user says at the time.
+2. Each reviewer only reads and does not change anything, and reports with file and line, the failure scenario and its confidence.
+3. Reviewers that run mutation tests each work in their own worktree, or they dirty each other's working tree.
+4. After fixing, run the verification again, then open the PR.
 
-文件類的改動也一樣：`create-prd`、`prd-to-spec`、`align-spec` 寫完，開一個 subagent 檢查有沒有涵蓋 PRD 的每一列與每條驗收條件、有沒有照文字規則、有沒有漏改其他文件。
+Docs changes too: after writing with `create-prd`, `prd-to-spec` or `align-spec`, start one subagent to check that every row and acceptance criterion of the PRD is covered, that the writing rules are followed, and that no other doc was left unchanged.
 
-## 開 PR 與合併
+## Opening the PR and merging
 
-- PR 回 `main`，標題與描述用 `generate-pr-message`。一個功能拆成幾支疊著的 PR 時照 `docs/contributing/stacked-prs.zh-TW.md`。
-- 回報 CI 狀態看最新那次推送的結果。
-- **PR 上的 CI 跑在開 PR 時的 base 上。** 兩支各自綠的 PR 合在一起仍可能壞，合併後看一次 `main` 的 CI。
+- The PR targets `main`; the title and description use `generate-pr-message`. When one feature is split into several stacked PRs, follow `docs/contributing/stacked-prs.md`.
+- Report the CI status of the latest push.
+- **CI on a PR runs against the base as of when it ran.** Two PRs that are green on their own can still break together, so look at CI on `main` once after merging.
 
-### 合併前檢查會靜默撞號的東西
+### Before merging, check what collides silently
 
-這幾種衝突 git 不會報，因為兩邊改的是不同的檔案或同一張表的不同列：
+git does not report these conflicts, because the two sides changed different files or different rows of the same table:
 
-| 東西 | 會怎樣 | 怎麼查 |
+| What | What goes wrong | How to check |
 |---|---|---|
-| ADR 編號 | 兩支各新增同一個編號 | `ls docs/adr` 對一次最大編號 |
-| 索引表（`.rulesync/rules/overview.md` 的文件地圖、各 `README.md` 的一覽） | 一邊加的列在合併時被另一邊的版本蓋掉 | 合併後 `grep -c` 數一次列數，跟兩邊相加比 |
+| ADR numbers | Both sides add the same number | `ls docs/adr` and compare the highest number |
+| Index tables (the doc map in `.rulesync/rules/overview.md`, the tables in each `README.md`) | A row added on one side is overwritten by the other side's version | After the merge, count the rows with `grep -c` and compare with the sum of both sides |
 
-長命分支要先合併 `main` 再開 PR，上面兩項在合併之後再查一次。
+A long-lived branch merges `main` first and then opens the PR; check both items again after that merge.

@@ -1,100 +1,92 @@
 ---
 name: runbook
-description: 撰寫或改寫操作型文件：docs/operations/ 與 docs/getting-started/ 的步驟書（怎麼查、怎麼修、怎麼部署、出事怎麼辦）、docs/concepts/ 的概念說明、 給外部讀者的操作手冊，以及只寫指令的速查表。使用者說「寫成 runbook」「教我怎麼做」「這個流程記下來」「排查手冊」 「寫一份給客戶的操作手冊」「整理成速查表」，或你要把一段只存在對話裡的操作知識落成文件時使用。調查與量測的結果 （包含給客戶的調查報告）用 report；架構現況用 align-spec；決策記錄用 adr-madr。
+description: 'Write or rewrite procedural docs: step-by-step pages in docs/getting-started/ (first setup), docs/operations/ (how to check, fix, deploy, what to do when something breaks) and docs/contributing/ (development and release conventions), explanations in docs/concepts/, and command-only cheat sheets. Use when the user says "write this up as a runbook", "show me how to do it", "document this procedure", "troubleshooting guide", "make a cheat sheet", or when you are turning operating knowledge that exists only in a conversation into a doc. Investigation and measurement results go to report; how the system works to align-spec; decision records to adr-madr.'
 ---
-# Runbook 撰寫規範
+# Writing runbooks
 
-runbook 讓一個沒有前後文的人照著做，完成事情或查出真相。它不解釋架構，也不記錄決策。骨架是同目錄的 `template.md`。
+A runbook lets someone with no prior context follow it to get something done or find out what is wrong. It does not explain the architecture or record decisions. The skeleton is `template.md` in this directory.
 
-## 什麼該寫成 runbook
+Every page is English, plus a `.zh-TW.md` translation written in the same change with the `zh-tw-translation` skill. The rules for pairs are in `docs/contributing/documentation.md`.
 
-- 有明確步驟、會重複做的事：查 log、部署、發版、migration、排查某類故障
-- 目前只存在某個人腦中或某次對話裡的操作知識
-- 出事時會有人在壓力下照著做的東西
+## What becomes a runbook
 
-## 放哪裡
+- Things with clear steps that are done more than once: reading logs, deploying, releasing, rotating a credential, tracking down one kind of fault
+- Operating knowledge that today lives only in one person's head or one conversation
+- Anything someone will follow under pressure when something breaks
 
-| 這份文件是什麼 | 路徑 |
+## Where it goes
+
+| What the page is | Path |
 | --- | --- |
-| 出事或要做某件事時照著跑的步驟書 | `docs/operations/<主題>.md`（第一次上手的放 `docs/getting-started/`） |
-| 讀完知道這塊怎麼運作的概念說明 | `docs/concepts/<主題>.md` |
-| 給外部讀者（客戶、值班人員）的手冊 | `docs/operations/<主題>.client.md` |
-| 自己或同事操作時照著貼的速查表 | 跟著它服務的 runbook 放，或放使用者指定的位置 |
+| First setup: requirements, quick start, onboarding a repository | `docs/getting-started/<topic>.md` |
+| Steps to deploy, operate or fix the running system | `docs/operations/<topic>.md` |
+| Development, release and collaboration conventions | `docs/contributing/<topic>.md` |
+| An explanation that builds understanding of how a part works | `docs/concepts/<topic>.md` |
+| A cheat sheet you or a colleague paste from while operating | Next to the runbook it serves, or where the user says |
 
-寫完在 `docs/operations/README.zh-TW.md`（或 `docs/README.zh-TW.md`）的一覽加一列，並在 `.rulesync/rules/overview.md` 的〈文件地圖〉加一列，改完跑 `make rulesync`。不要直接改 `CLAUDE.md`，它是產生的。
+When you add a page, add a row to the index of its directory (for example `docs/operations/README.md` and its `.zh-TW.md`, or `docs/README.md`), and a row to the doc map in `.rulesync/rules/overview.md` (heading "Doc map"), then run `make rulesync`. Do not edit `CLAUDE.md` directly; it is generated.
 
-## 速查表只寫指令
+## Cheat sheets are commands only
 
-速查表是操作當下照著貼的，原因、坑與驗證紀錄已經在 runbook 裡。寫法跟 runbook 不同：
+A cheat sheet is pasted from while operating; the reasons, pitfalls and verification notes are already in the runbook. So it is written differently:
 
-- 只寫指令，用 bash 程式碼區塊，每一段配一行 `#` 說明。細節寫一行「細節：<runbook 路徑與章節>」指過去。
-- 讀者會整段貼進互動 shell 時，zsh 預設不認 `#` 註解，行尾註解會被當成參數。區塊第一行放 `setopt interactive_comments`，或乾脆不寫行尾註解。
-- 要放進剪貼簿的值（密碼、token）用 `jq -j`，不要 `jq -r`：`-r` 多一個換行，貼上去就是錯的值。
-- 改使用者既有的速查表時只動他點名的段落，沿用原本的寫法與長度。
+- Commands only, in bash code blocks, each block with a one-line `#` comment. For details, add one line "Details: <runbook path#anchor>".
+- When readers paste a whole block into an interactive shell: zsh does not accept `#` comments by default, so a trailing comment becomes an argument. Put `setopt interactive_comments` on the first line of the block, or write no trailing comments.
+- Copy values meant for the clipboard (passwords, tokens) with `jq -j`, not `jq -r`: `-r` adds a newline, and the pasted value is wrong.
+- When changing a user's existing cheat sheet, touch only the parts they named, and keep its style and length.
 
-## 兩種讀者，差別在內容不在語氣
+## Writing rules
 
-| | 內部 | 外部 |
-| --- | --- | --- |
-| 讀者 | 熟悉這個系統的工程師 | 不一定有開發背景的值班或營運人員 |
-| 操作方式 | CLI、腳本優先 | 介面操作，一步一個動作 |
-| 已知坑 | 寫症狀、原因、怎麼修 | 只寫會影響操作判斷的 |
-| 換環境對照 | 要寫 | 只列讀者會碰到的環境 |
-| 內部脈絡（帳號結構、內部工具、決策過程、票號） | 可以寫 | 一律拿掉 |
-| 沒實測過的內容 | 標明 | 標明 |
+### Structure
 
-## 文字規則
+- Start with one paragraph: who the page is for, what it covers, and where the related pages are. No summary paragraph.
+- Name `##` sections after the reader's action: "Deploy or redeploy", "Check health", "Rotate the PATs", "Roll back". Not after system components.
+- **A procedure the reader follows in order uses `Step N — <action>` headings** (`## Step 1 — Prepare the inventory`, or `###` inside a larger section). Other headings carry no numbers. Refer to a section as `path#anchor`.
+- Never put anything that changes later (a date, a version, a planned tag) in a heading: the anchor changes with it.
+- Facts that can be listed go in a table; steps go in a numbered list, one action per step.
 
-**結構**
+### Wording
 
-- 章節用 `## 1. 名稱` 編號，章節之間用 `---` 分隔。runbook 的章節是操作順序，所以編號；引用時仍寫標題名稱。
-- 章節用讀者的動作命名：「關閉步驟」「確認已生效」「還原步驟」。不用系統元件命名。
-- 開頭兩行：適用對象、這份文件涵蓋什麼。不寫摘要段落。
-- 能列舉的事實用表格；操作步驟用編號清單，一步一個動作。
+- No emoji or icons. Emphasis is bold only, at most once per paragraph; for warnings, start the sentence with "Note:" or "Key:".
+- No inflation, no filler ("It is worth noting that", "First, ... Next, ..."). Say what to do; do not first explain why the section exists.
 
-**用字**
+### Written for the reader
 
-- 不用 emoji 與圖示。強調只用粗體，一段最多一處。
-- 不誇飾，不寫 AI 腔（「值得注意的是」「首先／其次」），其他照 `zh-tw-natural-writing`。
-- 直接寫要做什麼，不先鋪陳為什麼要有這一節。
+- Write the reader's actions and what they will see, not what happens inside the system.
+- Every step must be checkable: what the screen or output looks like when it worked.
+- Where the reader may be unsure halfway through, say to stop, who to contact, and what information to bring.
 
-**以讀者為中心**
+## Content requirements
 
-- 寫讀者的動作與他會看到的畫面，不寫系統內部發生什麼。
-- 每一步都要能判斷成功或失敗：完成後畫面或輸出應該是什麼。
-- 讀者可能中途不確定時，寫明停下來怎麼辦、找誰、附什麼資訊。
+**Use values you actually looked up.** Write the real resource names, log paths and command output, not `<your-log-group>`. When a value really differs by environment, give the command that finds it and add a "What changes in another environment" table.
 
-## 內容要求
+**Commands must run as copied.** Use the CLI where there is one. For UI steps write the full path `A → B → C`, not "find it in the console".
 
-**值一律用實際撈出來的。** 寫真實的資源名稱、log 路徑、指令輸出，不寫 `<your-log-group>`。真的因環境而異，就給查出那個值的指令，並寫一節「換環境要換什麼」的對照表。
+**A known pitfall has three parts**: the symptom, the real cause, and how to confirm and fix it. Readers search from the symptom. When the error message points somewhere else, say so, for example "the message is `400 Bad Request` and does not mention permissions".
 
-**指令要能直接複製執行。** 能用 CLI 就給 CLI。介面操作寫完整路徑 `A → B → C`，不寫「去 console 找一下」。
+**Say which environment it applies to.** Many problems exist in only one environment; name it.
 
-**已知坑寫三件事**：症狀、真正的原因、怎麼確認與怎麼修。讀者是從症狀反查的。錯誤訊息會指向別的地方時要寫明，例如「訊息是 `400 Bad Request`，不會提到是權限問題」。
+**Say when you are not sure**: what was not run for real is "Not verified", what was inferred from reading code is "Static review only", what is still open is "To be confirmed", with how to confirm it.
 
-**標明適用環境。** 很多問題只存在某一個環境，寫清楚是哪一個。
+## Checklist
 
-**不確定就寫不確定**：沒實測的寫「未驗證」，靜態推論的寫「靜態查核」，還沒確認的寫「待確認」並說明怎麼確認。
+- [ ] Every identifier is a real value, or comes with the command that finds it
+- [ ] Commands run as copied, with no leftover placeholders
+- [ ] Every known pitfall has a symptom, a cause and a fix
+- [ ] It says which steps apply to only one environment; values that differ by environment have a table
+- [ ] Every step says what you see when it worked
+- [ ] What was not run for real is marked "Not verified"
+- [ ] No emoji, inflation or filler
+- [ ] Section names are the reader's actions; sequential procedures use `Step N —`
+- [ ] Added to the directory index and the doc map in `.rulesync/rules/overview.md`; relative links resolve
+- [ ] The `.zh-TW.md` translation changed in the same change, with the same headings
 
-## 寫完檢查
+## Rewriting an existing page
 
-- [ ] 每個識別碼都是實際值，或附了查出它的指令
-- [ ] 指令可以直接複製執行，沒有殘留的佔位符
-- [ ] 每個已知坑都有症狀、原因、怎麼修
-- [ ] 標明哪些只適用某一個環境；值會因環境不同時有對照表
-- [ ] 每一步都寫了成功時會看到什麼
-- [ ] 沒實測的部分標了未驗證
-- [ ] 沒有 emoji、誇飾、AI 腔
-- [ ] 章節名稱是讀者的動作
-- [ ] 外部版不含帳號結構、內部工具名稱、決策過程、票號
-- [ ] 已加進一覽與 `.rulesync/rules/overview.md` 的文件地圖，相對連結都指向存在的檔案
+- **Do not weaken a warning.** When you remove an icon, say the same weight in words; a common way is to move it into a "Notes" table or rewrite it as a sentence that starts in bold.
+- **Do not change facts.** If a statement is no longer true, raise it separately; do not adjust values or conclusions on the side.
+- **Keep the uncertainty labels.**
 
-## 改寫既有文件
+## Upkeep
 
-- **警告的強度不能變弱。** 拿掉圖示後用文字講出同樣的份量，常見的做法是搬進「注意事項」表格，或改寫成一句粗體開頭的句子。
-- **不要改事實。** 發現敘述不成立就另外提出，不要順手改數值或結論。
-- **沒把握的標註保留。**
-
-## 維護
-
-runbook 綁在具體的資源名稱、指令與介面上，比架構文件更容易過時。改動觸及 runbook 描述的流程時，同一個 PR 一起改。敘述不成立就直接改掉，不要疊層加註。
+A runbook is tied to concrete resource names, commands and screens, so it goes stale faster than architecture docs. When a change touches a procedure a runbook describes, change the runbook in the same pull request. When a statement is no longer true, rewrite it; do not add corrections on top.

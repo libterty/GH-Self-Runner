@@ -41,7 +41,7 @@ PRD、spec、ADR 怎麼新增，以及腳本會檢查的格式，寫在各目錄
 - 英文頁只連英文頁，切換列是唯一的例外。zh-TW 頁連到的頁面有 `.zh-TW.md` 時，一律連 `.zh-TW.md`。
 - 兩頁的結構要一樣：各層標題的數量、fenced code block 的數量、圖片目標、施工標籤、frontmatter 的 `status` 與 `date` 都相同。
 - **兩種語言在同一個變更裡一起改。** 只改一邊，檢查就會失敗。改名與刪除也要兩個檔案一起。
-- 先寫英文頁，再逐句翻成中文。中文照 `zh-tw-natural-writing` skill 寫。
+- 先寫英文頁，再逐句翻成中文。中文照 `zh-tw-translation` skill 寫。
 - 圖片放 `docs/images/`，兩種語言共用，所以圖裡的文字是英文。alt 文字要翻。
 - 書面文件不用 emoji。要強調就用粗體，或用「注意：」「關鍵：」開頭。
 

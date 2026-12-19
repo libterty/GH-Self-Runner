@@ -1,122 +1,126 @@
 ---
 name: handoff
 description: >-
-  context 快滿、即將壓縮之前，把手上任務的狀態寫成一份交接文件到 tmp/handoff/，給壓縮後的自己讀。使用者說
-  「寫交接」「/handoff」「快滿了先存一下」「壓縮前記錄一下」，或你看到 context 快滿而任務還沒結束時使用。
-  能活過這個任務的長期事實寫進 memory；操作步驟寫 docs/operations/；架構現況寫 docs/spec/。
+  When the context is nearly full and about to be compacted, write the state of the current task into a handoff file
+  under tmp/handoff/ for your post-compaction self to read. Use when the user says "write a handoff", "/handoff",
+  "save before it fills up" or "record this before compacting", or when you see the context is nearly full and the
+  task is not finished.
+  Long-lived facts that outlast this task go into memory; operating steps go into docs/operations/; how the system
+  works goes into docs/spec/.
 ---
 
-# 壓縮前的交接文件
+# Handoff before compaction
 
-## 寫給誰
+## Who it is for
 
-**壓縮之後的你自己**：記得這個 repo，但完全不記得這幾個小時發生了什麼。
+**Yourself after compaction**: you remember this repository but nothing about what happened in the last few hours.
 
-壓縮會把對話換成一份你控制不了的摘要。摘要通常留得住「做了什麼」，留不住下面三樣，而它們正是重做一遍最貴的：
+Compaction replaces the conversation with a summary you do not control. The summary usually keeps what was done, but loses the three things below, and they are exactly what is most expensive to redo:
 
-| 摘要幾乎一定會丟的 | 丟掉的後果 |
+| What the summary almost always loses | What happens without it |
 |---|---|
-| 試過但失敗的路 | 又去試一個已經證明行不通的方法 |
-| 使用者講過的否決與偏好 | 把使用者拒絕過的方案又端上去 |
-| 手上還沒收拾的狀態 | 忘了有未 commit 的改動、跑到一半的背景程序、目前連的是哪個環境 |
+| Paths that were tried and failed | You try a method already proven not to work |
+| Rejections and preferences the user stated | You offer a solution the user already rejected |
+| State not yet cleaned up | You forget uncommitted changes, a background process still running, or which environment you are connected to |
 
-成果查 git log 就有，這三樣查不到。交接文件的重點是保住這三樣。
+The results are in git log; these three are not. The handoff exists to keep these three.
 
-## 什麼時候寫
+## When to write one
 
-- 使用者叫 `/handoff`，或說「快滿了」「壓縮前存一下」
-- 你看到 context 快滿的提醒，而任務還沒結束
+- The user runs `/handoff`, or says the context is nearly full or to save before compacting
+- You see the context-nearly-full notice and the task is not finished
 
-任務已經做完、commit 了、沒有未竟事項時不要寫。
+Do not write one when the task is done, committed and has nothing left open.
 
-## 放哪、怎麼命名
-
-```
-tmp/handoff/YYYY-MM-DD-HHmm-<任務 slug>.md
-```
-
-- `tmp/` 在 `.gitignore` 裡，**交接文件不進 git**：它含未定的假設、失敗的嘗試與內部討論。
-- 時間用 `date +%Y-%m-%d-%H%M` 實際取。檔名可以字典序排序，最新那份就是 `ls tmp/handoff/ | tail -1`。
-- `<任務 slug>` 用目前分支名去掉前綴，例如 `feat/ABC-123-export-csv` → `export-csv`。
-
-## 每一份都要自足
-
-壓縮後的你只會讀最新那一份。動筆前先讀上一份，把**仍然有效**的內容搬進新檔，過期的刪掉或縮成一行：
-
-- 坑已經解掉了：刪
-- PR 已經合併：縮成一行，附 commit SHA
-- 假設已經驗證或推翻：移到對應章節並寫結論
-
-新舊檔內容重複是正常的，自足比精簡重要。
-
-## 結構
-
-依壓縮後的你讀取的順序排，第一行就要能接手：
-
-1. **一句話現況**：在做什麼、下一步具體是哪個動作
-2. **不要再試的路**：試過什麼、怎麼失敗、為什麼失敗
-3. **使用者明確講過的指示與否決**：包含「不要動 X」「先不要 commit」
-4. **任務狀態**：完成的、進行中的（做到哪一步）、還沒動的
-5. **已進的 PR 與 commit**：編號、真實的 SHA、一句話說明
-6. **踩到的坑**：症狀 → 原因 → 怎麼繞過
-7. **數據與發現**：結論，以及**這個數字從哪來**（哪次跑、樣本多少、什麼條件）
-8. **接手要先讀的檔案**：路徑、為什麼讀、讀哪一段
-9. **環境與沒收拾的狀態**：未 commit 的改動、背景程序、目前連的環境與帳號、開著的隧道或連線
-10. **未定的假設與待驗證項**
-
-沒內容的章節寫「無」，不要刪掉。空章節本身是資訊（「不要再試的路：無」代表這輪很順）。
-
-## 硬性要求
-
-**值一律用實際撈出來的。** PR 用 `gh pr list --state merged --limit 10`，commit 用 `git log --oneline`，分支用 `git branch --show-current`，時間用 `date`。憑印象寫的編號比沒寫更貴：壓縮後的你分不出真假，會直接拿去用。
+## Where it goes and what it is called
 
 ```
-好：#278（a1b2c3d）把重試設定補進每份設定範例
-壞：上禮拜合的那個設定 PR
+tmp/handoff/YYYY-MM-DD-HHmm-<task slug>.md
 ```
 
-**沒有出處的發現標「未驗證」。**
+- `tmp/` is in `.gitignore`; **handoffs are never committed**: they hold unsettled assumptions, failed attempts and internal discussion.
+- Take the time from `date +%Y-%m-%d-%H%M`. File names sort lexically, so the newest is `ls tmp/handoff/ | tail -1`.
+- `<task slug>` is the current branch name without its prefix, for example `feat/ABC-123-export-csv` becomes `export-csv`.
+
+## Every handoff stands on its own
+
+After compaction you read only the newest one. Before writing, read the previous one and carry over what **still holds**; delete what is stale or reduce it to one line:
+
+- A pitfall that is solved: delete it
+- A PR that is merged: one line with the commit SHA
+- An assumption that was confirmed or disproved: move it to the matching section with the conclusion
+
+Repetition between old and new files is fine; standing on its own matters more than being short.
+
+## Structure
+
+In the order your post-compaction self reads it, so the first line is enough to pick up:
+
+1. **Current state in one sentence**: what you are doing and the concrete next action
+2. **Paths not to try again**: what was tried, how it failed and why
+3. **Instructions and rejections the user stated explicitly**: including "do not touch X" and "do not commit yet"
+4. **Task status**: done, in progress (which step), not started
+5. **PRs and commits already in**: number, the real SHA, one sentence each
+6. **Pitfalls hit**: symptom, cause, workaround
+7. **Data and findings**: the conclusion and **where the number came from** (which run, sample size, conditions)
+8. **Files to read first**: path, why, which part
+9. **Environment and state not cleaned up**: uncommitted changes, background processes, the environment and account you are connected to, open tunnels or connections
+10. **Unsettled assumptions and items to verify**
+
+A section with nothing in it says "None"; do not delete it. An empty section is information too ("Paths not to try again: None" means this round went smoothly).
+
+## Hard requirements
+
+**Every value is one you actually fetched.** PRs from `gh pr list --state merged --limit 10`, commits from `git log --oneline`, the branch from `git branch --show-current`, the time from `date`. A number written from memory costs more than no number: your post-compaction self cannot tell it is wrong and will use it.
 
 ```
-好：路徑 F 的通過率約 0.72（本機，n=96，只跑一輪，雜訊未估），未驗證是否穩定
-壞：路徑 F 表現比較差
+Good: #278 (a1b2c3d) adds the retry settings to every example config
+Bad: the config PR merged last week
 ```
 
-**「不要再試的路」要寫到能阻止重做。** 只寫「試過 A，不行」，壓縮後的你會覺得「說不定是他做錯了」然後再試一次。要寫怎麼失敗的：
+**A finding without a source is marked "Not verified".**
 
 ```
-好：試過在路由前加關鍵字過濾，放棄。這類句子措辭變化太大，過濾把 12 個原本會過的案例擋掉，淨效果是負的。
-    要再碰這個方向，先解決「不看語意怎麼辨識這類句子」。
-壞：試過關鍵字過濾，效果不好。
+Good: path F passes about 0.72 of the time (local, n=96, one run, noise not estimated); not verified to be stable
+Bad: path F does worse
 ```
 
-**不要寫進去的**：repo 裡查得到的東西（架構、CLAUDE.md 的規則），大段程式碼（寫路徑與行號就好），客套話與進度百分比。
+**"Paths not to try again" must be specific enough to stop a retry.** Writing only "tried A, did not work" makes your post-compaction self think "maybe it was done wrong" and try again. Write how it failed:
 
-## 跟 memory 的分界
+```
+Good: tried a keyword filter before routing and dropped it. The wording of these sentences varies too much; the filter
+      blocked 12 cases that used to pass, a net loss. Before trying this direction again, solve "how to recognize these
+      sentences without looking at meaning".
+Bad: tried a keyword filter, it did not work well.
+```
 
-| | 寫哪裡 |
+**Leave out**: anything findable in the repository (architecture, the rules in CLAUDE.md), large blocks of code (give the path and line numbers), pleasantries and progress percentages.
+
+## The line between handoff and memory
+
+| | Where it goes |
 |---|---|
-| 活得過這個任務的事實（使用者偏好、專案常態約束、外部資源位置） | memory |
-| 只跟這條分支、這次任務有關的狀態 | `tmp/handoff/` |
+| Facts that outlive this task (user preferences, standing project constraints, locations of external resources) | memory |
+| State that concerns only this branch and this task | `tmp/handoff/` |
 
-判準：**下個月開一條無關的分支時還需要知道嗎？** 需要就進 memory，在 handoff 裡用一行指過去，不要兩邊各寫一份。
+The test: **would you need it next month on an unrelated branch?** If yes, it goes into memory, and the handoff points to it in one line; do not write it in both places.
 
-## 寫完之後
+## After writing
 
-在對話裡留這兩行，讓使用者壓縮完直接複製：
+Leave these two lines in the conversation so the user can copy them right after compaction:
 
 ```
-交接文件：tmp/handoff/<實際檔名>.md
-壓縮後貼這句給我：讀 tmp/handoff/ 最新那份交接文件，然後繼續。
+Handoff: tmp/handoff/<actual file name>.md
+After compacting, send me: read the newest handoff in tmp/handoff/ and continue.
 ```
 
-## 交出去之前
+## Before handing it over
 
-把自己當成只讀得到這份文件的人：
+Read it as someone who has only this file:
 
-- [ ] 讀完第一行，知道下一個動作是什麼
-- [ ] 「不要再試的路」具體到能阻止重做
-- [ ] 每個 PR 編號、SHA、數字都是這次真的撈出來的
-- [ ] 上一份仍然有效的內容都搬過來了
-- [ ] 沒有其實該進 memory 的長期事實
-- [ ] 檔案在 `tmp/` 底下，不會進 git
+- [ ] After the first line, you know the next action
+- [ ] "Paths not to try again" is specific enough to stop a retry
+- [ ] Every PR number, SHA and figure was actually fetched this time
+- [ ] Everything still valid from the previous handoff was carried over
+- [ ] No long-lived fact that belongs in memory
+- [ ] The file is under `tmp/` and will not be committed

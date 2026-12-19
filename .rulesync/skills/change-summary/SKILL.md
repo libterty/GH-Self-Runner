@@ -1,67 +1,68 @@
 ---
 name: change-summary
 description: >-
-  寫「一個變更一句話」的清單：release 的說明（tag 的 release notes）、changelog、發版通知、多個 PR 的彙整。使用者說
-  「這次 release 有哪些變更」「每個 PR 一句話總結」「寫 changelog」「整理發版內容」時使用。單一 PR 的標題與描述
-  用 generate-pr-message；commit message 用 conventional-commits。
+  Write "one sentence per change" lists: release notes for a tag, a changelog, a release announcement, or a summary of
+  several PRs. Use when the user says "what changed in this release", "one line per PR", "write the changelog" or
+  "put together the release notes". The title and description of a single PR use generate-pr-message; commit messages
+  use conventional-commits.
 ---
 
-# 變更摘要
+# Change summaries
 
-讀者是要決定「這次要不要部署、部署要多做什麼」的人，不是要理解 bug 怎麼發生的人。成因、症狀、重現次數、實測數字留在各 PR 自己的描述與 commit 裡，摘要只回答**改了什麼**。
+The reader is someone deciding whether to deploy this and what extra work the deployment needs, not someone trying to understand how a bug happened. Causes, symptoms, how often it reproduced and measured numbers stay in each PR's description and commits; the summary answers only **what changed**.
 
-## 句型
+## Sentence pattern
 
-一句話、動詞開頭、不加句號。動詞用「修正」「新增」「調整」「移除」「統一」「放寬」這類直述動詞：
+One sentence, starting with a verb, no trailing period. Use plain verbs such as "Fix", "Add", "Change", "Remove", "Unify" or "Relax":
 
 ```
-修正<出問題的行為>
-新增<東西>
-調整<設定或參數>，改用<新的做法>
+Fix <the behavior that was wrong>
+Add <the thing>
+Change <the setting or parameter> to <the new approach>
 ```
 
-30 個字以內。放不進去代表還沒收斂，不是需要換行。
+At most about 12 words. If it does not fit, the change is not understood well enough yet; it does not need a second line.
 
-## 只寫問題本身，不寫前後對比
+## Write the problem, not a before and after
 
-寫「原本錯在哪」，不寫「以前 A、現在 B」。對比句型會讓一行變兩倍長，而讀者要的只有前半。
+Write what was wrong, not "it used to do A, now it does B". The contrast doubles the length of the line, and the reader only needs the first half.
 
-| 不要 | 要 |
+| Do not | Do |
 | --- | --- |
-| 上傳失敗時不再默默略過，會告訴使用者哪個檔案沒傳成功 | 修正上傳失敗時沒有通知使用者 |
-| 搜尋結果改照更新時間排，之前是照建立時間 | 修正搜尋結果排序，改用更新時間 |
-| 匯出檔不再漏掉最後一頁的資料 | 修正匯出時漏掉最後一頁 |
-| 重試間隔從固定 1 秒改成指數退避，避免打爆下游 | 調整重試間隔，改用指數退避 |
+| Failed uploads are no longer skipped silently; the user is told which file did not upload | Fix missing notice when an upload fails |
+| Search results are now sorted by update time instead of creation time | Fix search result order to use update time |
+| Exports no longer miss the data on the last page | Fix exports missing the last page |
+| Retry interval changed from a fixed 1 second to exponential backoff to avoid overloading downstream | Change the retry interval to exponential backoff |
 
-## 不要的寫法
+## Patterns to avoid
 
-- 對比句型：「不再 X，而是 Y」「改成 Y，之前是 X」「原本 X，現在 Y」
-- 目的尾巴：「免得…」「避免…」「讓…」「以確保…」。摘要不解釋為什麼
-- 擬人化：「默默」「說一聲」「冒出」。系統行為用系統的詞寫
-- 把成因塞進摘要：「因為排序欄位被 LIMIT 截掉，所以…」
-- 一格塞好幾句。真的有兩件事就用頓號接：「修正名稱含空白時搜尋不到、並放寬查詢筆數上限」
-- emoji 與圖示
+- Contrast: "no longer X, instead Y", "now Y, previously X", "used to X, now Y"
+- A purpose tail: "so that...", "to avoid...", "to make sure...". A summary does not explain why
+- Personification: "quietly", "complains", "pops up". Describe system behavior in system terms
+- The cause packed into the summary: "because the sort column was cut off by LIMIT, ..."
+- Several sentences in one cell. If there really are two things, join them with "and": "Fix search for names with spaces and raise the query limit"
+- Emoji and icons
 
-## 每一項標出變更類型
+## Label the kind of every change
 
-摘要表多一欄「類型」，每一項標成「修正」「功能」或「資料開放」，分類與各自的上線條件見 `development-workflow`〈什麼要包功能開關、什麼部署就生效〉。標成「功能」的，同一列寫出它的開關名稱與預設值。讀的人靠這一欄決定哪些部署就生效、哪些要等同意才打開。
+The summary table has a Kind column, and each item is labeled Fix, Feature or Data opening; the kinds and their release conditions are in [What goes behind a feature switch and what takes effect on deploy](../development-workflow/SKILL.md#what-goes-behind-a-feature-switch-and-what-takes-effect-on-deploy). A Feature row also names its switch and default. Readers use this column to tell what takes effect on deploy and what waits for approval to be switched on.
 
-## 摘要以外要寫的
+## What to write besides the summary
 
-部署時會踩到的事另開一段，用完整句子寫：
+Things the deployment will run into go in a separate section, written in full sentences:
 
-- 資料庫 migration、設定或環境變數變更、外部契約變更：有就寫要做什麼、不做會停在什麼狀態；沒有也寫一句「這次沒有」
-- 部署順序有要求時寫明，例如「先換程式、再跑 migration」
-- 這次新增、可以直接拿來驗收的測試或案例
+- Database migrations, configuration or environment variable changes, external contract changes: if there are any, say what to do and what state things are left in if it is not done; if there are none, say so in one sentence
+- Any required deployment order, for example "deploy the code first, then run the migration"
+- Tests or cases added in this release that can be used directly for acceptance
 
-## release 說明的固定段落
+## Fixed sections of release notes
 
-這個 repo 只有 `main` 一條分支，release 是直接在 `main` 上打 tag `vX.Y.Z`。release 說明一律包含：
+This repository has only the `main` branch, and a release is a `vX.Y.Z` tag on `main`. Release notes always contain:
 
-1. 開頭一行：`<上一版> → vX.Y.Z，N 個 PR`
-2. `## 內容`：摘要表，一列一個 PR（`| PR | 類型 | 摘要 |`）
-3. 檔案數與增減行數（`git diff --shortstat <上一版>..origin/main`）
-4. `## 需要注意`：上一節那幾類事情
-5. `## Test plan`：勾選清單，最後一項是要打的 tag 與上一版版號
+1. A first line: `<previous version> -> vX.Y.Z, N PRs`
+2. `## Changes`: the summary table, one row per PR (`| PR | Kind | Summary |`)
+3. The number of files and lines added and removed (`git diff --shortstat <previous version>..origin/main`)
+4. `## Deployment notes`: the items from the previous section
+5. `## Test plan`: a checklist whose last item is the tag to create and the previous version
 
-PR 清單用 `git log --first-parent --oneline <上一版>..origin/main` 撈，不要憑印象列。
+Get the PR list with `git log --first-parent --oneline <previous version>..origin/main`; do not list from memory.

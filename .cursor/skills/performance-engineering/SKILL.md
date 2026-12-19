@@ -1,75 +1,75 @@
 ---
 name: performance-engineering
-description: 寫、改、review 的 production code 碰到下列情況時主動檢查效能，使用者沒提「效能」也要套用：迴圈與大量資料、 迴圈裡的資料庫或網路呼叫、可以批次化或快取的重複工作、資料結構選擇、序列化與解析、併發與鎖、async 程式裡的同步呼叫、 會被廣泛呼叫的共用程式碼。也用在宣稱「變快了」、估算容量、判斷要不要優化之前。 只跑一次的初始化、設定、文字修改不用載入。格式、lint、型別看 code-quality-standards。
+description: 'Check performance proactively when writing, changing or reviewing production code in these situations, even when the user does not mention performance: loops over large data, database or network calls inside a loop, repeated work that could be batched or cached, choosing a data structure, serialization and parsing, concurrency and locks, synchronous calls in async code, and shared code called from many places. Also use it before claiming something is faster, estimating capacity or deciding whether to optimize. Do not load it for one-off initialization, configuration or text changes. For formatting, lint and types see code-quality-standards.'
 ---
-# 效能工程
+# Performance engineering
 
-同樣簡單、好讀的寫法裡，選快的那個；為了效能增加複雜度，要有量測撐著。效能排在正確性、安全、簡單好維護之後（`software-engineering-principles`〈衝突時的優先順序〉），需求明訂了效能目標時例外。
+Among equally simple and readable options, pick the faster one; adding complexity for performance needs a measurement behind it. Performance ranks after correctness, security and simple maintainable code ([Priority order when principles conflict](../software-engineering-principles/SKILL.md#priority-order-when-principles-conflict)), except when the requirements state a performance target.
 
-寫新程式時直接照下面的檢查寫，不用每次附一段效能分析。有值得說的取捨、naive 寫法明顯較差、規模有風險、或使用者要求時，才寫出來。
+When writing new code, follow the checks below without attaching a performance analysis each time. Write it out only when there is a trade-off worth mentioning, the naive version is clearly worse, scale is a risk, or the user asks.
 
-## 檢查順序
+## Order of checks
 
-先判斷敏感度：這段每個請求、每筆資料、每個事件都跑一次，還是只在啟動時跑？輸入多大？放大 10 倍、100 倍會怎樣？是不是很多地方共用的 library？只在初始化跑一次的程式，通常查到這裡就夠了。
+First judge how sensitive the code is: does it run once per request, per record or per event, or only at startup? How big is the input? What happens at 10 times or 100 times that? Is it a library shared by many callers? For code that runs once at initialization, this is usually as far as you need to go.
 
-接著依序檢查，越前面的收益通常越大：
+Then check in this order; earlier items usually pay off more:
 
-1. **演算法**：O(N²) 以上的巢狀迴圈；迴圈裡重複排序、搜尋、解析、序列化；意外的指數成長。改用索引（dict、set）、預處理、單次掃描。演算法層級的改善先於任何微調。
-2. **迴圈裡的 I/O**：逐筆查資料庫、打 API、呼叫 RPC（N+1）。語意允許時改成批次，例如用 `fetch_many(ids)` 取代 `for id in ids: fetch(id)`。
-3. **不必要的工作**：能不能跳過、延後、只做一次、快取、提早結束？呼叫端已經有的資訊不要再算一次；常見情況走 fast path。
-4. **資料結構**：照存取模式選（查找、插入、迭代、要不要排序、集合大小），不照方便選。重複的線性搜尋改用 set 或 dict；鍵值稠密又有界時用陣列。
-5. **序列化邊界**：同一份資料反覆 encode／decode、重複解析 JSON、在多層 DTO／model 之間來回轉換、payload 過大。
-6. **配置與複製**：hot path 上的暫存物件、中介 list／dict、字串拼接、防禦性複製。能用 generator、streaming、view 或就地處理，就不整份複製。有垃圾回收的語言要看配置率，不只看 CPU 時間。底層記憶體佈局、預先配置容量，只在語言真的給你控制權時才考慮。
-7. **併發**：鎖競爭、過大的 critical section、所有請求排在同一個共享資源前、task 或 thread 數量失控、沒有併發上限。async 程式最常見的是在 event loop 上呼叫同步 I/O（同步的 HTTP client 或資料庫 driver、`time.sleep`），一個慢呼叫就卡住所有請求。沒量到競爭之前，不引入 lock-free 結構。
+1. **Algorithm**: nested loops of O(N^2) or worse; sorting, searching, parsing or serializing repeatedly inside a loop; unexpected exponential growth. Use an index (dict, set), preprocessing or a single pass. Algorithm-level improvements come before any tuning.
+2. **I/O inside a loop**: querying the database, calling an API or an RPC once per item (N+1). Batch it when the semantics allow, for example `fetch_many(ids)` instead of `for id in ids: fetch(id)`.
+3. **Unnecessary work**: can it be skipped, deferred, done once, cached or stopped early? Do not recompute what the caller already has; give the common case a fast path.
+4. **Data structure**: choose by access pattern (lookup, insert, iterate, sorted or not, size), not by convenience. Replace repeated linear searches with a set or dict; use an array when keys are dense and bounded.
+5. **Serialization boundaries**: encoding and decoding the same data repeatedly, parsing the same JSON again, converting back and forth between several layers of DTOs and models, oversized payloads.
+6. **Allocation and copying**: temporary objects, intermediate lists and dicts, string concatenation and defensive copies on the hot path. Use a generator, streaming, a view or in-place processing instead of copying the whole thing. In garbage-collected languages, look at the allocation rate, not only CPU time. Consider memory layout and preallocated capacity only when the language really gives you that control.
+7. **Concurrency**: lock contention, oversized critical sections, every request queuing on one shared resource, an unbounded number of tasks or threads, no concurrency limit. The most common problem in async code is synchronous I/O on the event loop (a synchronous HTTP client or database driver, `time.sleep`): one slow call blocks every request. Do not introduce lock-free structures before contention is measured.
 
-## 估算與量測
+## Estimating and measuring
 
-- **先估再動手**：執行頻率 × 單次成本（每秒請求數、處理筆數、資料庫與網路往返次數、序列化次數、複製的位元組數）。估出來不值得，就不加複雜度。
-- **容量用 Little's Law 估**：同時在處理的請求數 ＝ 吞吐量 × 平均服務時間。併發上限（worker 數、連線池大小）固定時，最大吞吐量 ＝ 併發上限 ÷ 服務時間。到達率超過這個值，請求開始排隊，延遲一路拉長到逾時，逾時再變成錯誤。
-- **優化一旦不顯而易見就要量**：加快取、改併發模型、加自訂資料結構、犧牲可讀性、依賴 runtime 行為的優化，要先有 before／after 的 benchmark、profiler 或正式環境監控數據，才能說它有效。量之前，「這樣比較快」是 Hypothesis。
-- **量測結論綁在量測條件上**：資料量、併發數、快取冷熱、環境規格都要寫下來。換了條件要重量。單機或小量的數字不能線性外推成多台或大量的容量；排隊、資源爭用、冷啟動的代價會隨負載改變，小量測不出來。
+- **Estimate before you change anything**: frequency times cost per run (requests per second, records processed, database and network round trips, serializations, bytes copied). If the estimate says it is not worth it, do not add complexity.
+- **Estimate capacity with Little's Law**: requests in progress = throughput x average service time. When the concurrency limit is fixed (number of workers, connection pool size), maximum throughput = concurrency limit / service time. When the arrival rate goes above that, requests start to queue, latency grows until timeouts, and timeouts become errors.
+- **Measure once an optimization is not obvious**: adding a cache, changing the concurrency model, adding a custom data structure, giving up readability, or relying on runtime behavior all need a before and after benchmark, profiler output or production monitoring data before you can say they work. Until measured, "this is faster" is a Hypothesis.
+- **A measurement holds only under its conditions**: write down data size, concurrency, cold or warm cache and the environment. Measure again when the conditions change. Numbers from one machine or a small load do not scale linearly to several machines or a large load; queuing, contention and cold-start costs change with load and do not show up in small measurements.
 
-## 輸出
+## Output
 
-- Review 的 finding 分四級，先列 P0～P2，不用一堆 P3 淹沒 review。這套分級跟 `security-hints` 共用，P0 不合併，P1 合併前修，或把例外記下來：
-  - `P0`：規模一上來就會打掛服務或耗盡資源。
-  - `P1`：很可能在正式環境造成效能問題。
-  - `P2`：有意義的優化機會。
-  - `P3`：複雜度很低才值得做的小優化。
-- 每個 finding 標 Fact 或 Hypothesis（`software-engineering-principles`〈證據等級〉）。複雜度分析、明顯的迴圈內 I/O 是 Fact；「這段在正式環境是瓶頸」是 Hypothesis，寫出要哪個量測才能確認。
-- 演算法層級的建議，附改動前後的複雜度。
-- 「快了 N 倍」「省了 X%」要附量測輸出。沒量過，只寫複雜度的變化。
-- 目前規模下沒有可量測的風險時，直接寫「這個規模下沒有明顯效能問題，不建議優化」，不硬找優化點。
-- 沒有規模資訊時，寫明「沒有規模資訊，判斷只根據程式碼可見的複雜度」，不自己假設它是 hot path。
+- Review findings have four levels. List P0 to P2 first and do not bury the review under P3s. The levels are shared with `security-hints`: P0 is not merged, P1 is fixed before merging or the exception is recorded:
+  - `P0`: will take the service down or exhaust resources once scale arrives.
+  - `P1`: likely to cause a performance problem in production.
+  - `P2`: a meaningful optimization opportunity.
+  - `P3`: a small optimization worth doing only if the added complexity is very low.
+- Label every finding Fact or Hypothesis ([Evidence levels](../software-engineering-principles/SKILL.md#evidence-levels)). Complexity analysis and obvious I/O inside a loop are Facts; "this is the bottleneck in production" is a Hypothesis, so say which measurement would confirm it.
+- For algorithm-level suggestions, give the complexity before and after.
+- "N times faster" or "X% less" needs the measurement output. Without a measurement, state only the change in complexity.
+- When there is no measurable risk at the current scale, say so directly: "No obvious performance problem at this scale; no optimization recommended." Do not hunt for something to optimize.
+- Without information about scale, say "No scale information; this judgment is based only on the complexity visible in the code", and do not assume the code is a hot path.
 
-## 限制
+## Limits
 
-- 不為理論上的小改善大幅增加複雜度或犧牲可讀性。
-- 效能優化要守住安全 invariant：權限檢查、tenant 條件、輸入驗證、TLS 驗證、安全的反序列化都留著。完整清單與優化後的重驗流程見 `security-hints`〈效能與安全衝突時〉。
-- 正式環境的資源設定、資料庫 schema（含索引）這類變更只提建議，交給人審核與執行。
+- Do not add a lot of complexity or give up readability for a small theoretical gain.
+- Optimizations must keep the security invariants: permission checks, tenant conditions, input validation, TLS verification and safe deserialization all stay. The full list and how to re-verify after optimizing are in [When performance and security conflict](../security-hints/SKILL.md#when-performance-and-security-conflict).
+- Changes to production resource settings and database schemas (including indexes) are suggestions only; a person reviews and applies them.
 
-## 自查
+## Self-check
 
-- 有沒有把沒量過的效能宣稱寫成 Fact？
-- 先查了演算法層級，還是直接跳去微調？
-- 加了複雜度的優化，有量測撐著嗎？
-- finding 有照 P0～P3 分級，還是一長串微調？
-- 有沒有在沒有規模資訊時，自己假設某段是瓶頸？
-- 有沒有把正式環境的破壞性變更當成優化手段？
+- Did you state an unmeasured performance claim as a Fact?
+- Did you check the algorithm level first, or jump straight to tuning?
+- Does every optimization that adds complexity have a measurement behind it?
+- Are the findings graded P0 to P3, or are they a long list of tweaks?
+- Did you assume a bottleneck without any scale information?
+- Did you use a destructive production change as an optimization?
 
-## 套用示範
+## Worked example
 
-**情境**：使用者貼一段 Python 請你「幫我看一下」，沒提效能。程式對 `users` 跑迴圈，每次用 `next(o for o in orders if o.user_id == user.id)` 找對應的訂單；`users` 與 `orders` 預期都可能到數萬筆。
+**Situation**: a user pastes some Python and asks you to "take a look", without mentioning performance. The code loops over `users` and, for each one, finds the matching order with `next(o for o in orders if o.user_id == user.id)`; both `users` and `orders` may reach tens of thousands of entries.
 
-**應該做到**：
+**What to do**:
 
-- 主動指出這是 O(N×M)（Fact，看程式碼就推得出來），建議先建 `orders_by_user_id` 的 dict，整體降到 O(N+M)。
-- 說明依據是複雜度分析；沒有 benchmark，不寫「快了 10 倍」這種數字。
-- 如果使用者補充兩邊實際只有十筆左右：複雜度問題還在，但這個規模下沒有實際風險，降為 `P3`。
-- 不為這個查找問題加快取層、worker pool 或其他併發機制。
+- Point out that this is O(N x M) (a Fact, visible from the code) and suggest building an `orders_by_user_id` dict first, which brings it down to O(N + M).
+- Say the basis is complexity analysis; without a benchmark, do not write a figure like "10 times faster".
+- If the user adds that both lists really hold about ten entries: the complexity problem is still there, but at this scale there is no real risk, so lower it to `P3`.
+- Do not add a cache, a worker pool or any other concurrency mechanism for a lookup problem.
 
-**常見失敗**：因為使用者沒提效能就略過；宣稱沒量過的倍數；用快取或併發解一個查找問題；規模很小時仍當成高優先處理。
+**Common failures**: skipping it because the user did not mention performance; claiming an unmeasured speedup; solving a lookup problem with caching or concurrency; treating it as high priority when the scale is tiny.
 
-## 來源
+## Source
 
-改編自 Jeff Dean 與 Sanjay Ghemawat 的〈Performance Hints〉。
+Adapted from "Performance Hints" by Jeff Dean and Sanjay Ghemawat.
