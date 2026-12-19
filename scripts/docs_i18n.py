@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
@@ -36,7 +37,9 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 # A code span: a backtick run closed by a run of the same length (may span lines in a paragraph).
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
-REF_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:[ \t]*(?:\n[ \t]*)?(<[^>\n]*>|\S+)", re.MULTILINE)
+REF_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:[ \t]*(?:\n[ \t]*)?(<[^>\n]*>|\S+)", re.MULTILINE)
+# `![alt][label]`, `![label][]` and `![label]`: the label that names the image's definition.
+IMAGE_REFERENCE = re.compile(r"!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()")
 HTML_ANCHOR = re.compile(r"""<a\s[^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 SCHEME = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)")
 MD_LINK_IN_HEADING = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
@@ -202,8 +205,13 @@ def parse_markdown(text: str) -> Parsed:
     prose = _prose_lines(text)
     links: list[Link] = []
     explicit: set[str] = set()
-    for start, paragraph in _paragraphs(prose):
-        stripped = _blank_code_spans(paragraph)
+    paragraphs = [(start, _blank_code_spans(p)) for start, p in _paragraphs(prose)]
+    image_labels = {
+        _label(m.group(2) or m.group(1))
+        for _, stripped in paragraphs
+        for m in IMAGE_REFERENCE.finditer(stripped)
+    }
+    for start, stripped in paragraphs:
         for offset, line in enumerate(stripped.split("\n")):
             explicit.update(HTML_ANCHOR.findall(line))
             links.extend(
@@ -211,8 +219,14 @@ def parse_markdown(text: str) -> Parsed:
             )
         for definition in REF_DEFINITION.finditer(stripped):
             line = start + stripped.count("\n", 0, definition.start())
-            links.append(Link(line, _clean(definition.group(1))))
+            image = _label(definition.group(1)) in image_labels
+            links.append(Link(line, _clean(definition.group(2)), image))
     return Parsed(links, _unique_slugs([t for _, t in _headings(prose)]), explicit)
+
+
+def _label(text: str) -> str:
+    """Reference labels match case-insensitively with whitespace collapsed."""
+    return " ".join(text.split()).casefold()
 
 
 def _is_local(target: str) -> bool:
@@ -226,8 +240,12 @@ def _clean(target: str) -> str:
     return MD_ESCAPE.sub(r"\1", target)
 
 
-def list_markdown(root: Path) -> list[str]:
-    """Tracked Markdown files as repo-relative POSIX paths (git when available)."""
+def list_markdown(root: Path, staged: bool = False) -> list[str]:
+    """Tracked Markdown files as repo-relative POSIX paths (git when available).
+
+    staged: the index decides what exists, so a file deleted or added only in the working tree
+    does not count.
+    """
     if (root / ".git").exists():
         out = subprocess.run(
             ["git", "ls-files", "-z", "*.md"],
@@ -239,7 +257,9 @@ def list_markdown(root: Path) -> list[str]:
         names = [n for n in out.split("\0") if n]
     else:
         names = [p.relative_to(root).as_posix() for p in root.rglob("*.md")]
-    kept = [n for n in names if not n.startswith(SKIP_PREFIXES) and (root / n).is_file()]
+    kept = [
+        n for n in names if not n.startswith(SKIP_PREFIXES) and (staged or (root / n).is_file())
+    ]
     return sorted(kept)
 
 
@@ -342,11 +362,21 @@ def needs_pair(name: str) -> bool:
     return key[:-3] in ROOT_PAGES
 
 
-def read_pending(root: Path) -> set[str]:
-    path = root / PENDING_FILE
-    if not path.is_file():
+def _read_index(root: Path, name: str) -> str | None:
+    """Content of `name` as staged, or None when the index has no such file."""
+    proc = subprocess.run(["git", "show", f":{name}"], cwd=root, capture_output=True, check=False)
+    return proc.stdout.decode("utf-8") if proc.returncode == 0 else None
+
+
+def read_pending(root: Path, staged: bool = False) -> set[str]:
+    if staged:
+        text = _read_index(root, PENDING_FILE)
+    else:
+        path = root / PENDING_FILE
+        text = path.read_text(encoding="utf-8") if path.is_file() else None
+    if text is None:
         return set()
-    lines = (ln.strip() for ln in path.read_text(encoding="utf-8").splitlines())
+    lines = (ln.strip() for ln in text.splitlines())
     return {ln for ln in lines if ln and not ln.startswith("#")}
 
 
@@ -442,7 +472,7 @@ def _switch_failure(name: str, key: str, text: str) -> str | None:
     return f"{name}:{start + 1}: switch line must be `{want}` (first line, after any frontmatter)"
 
 
-def _link_failures(root: Path, name: str, text: str) -> list[str]:
+def _link_failures(root: Path, name: str, text: str, exists: Callable[[Path], bool]) -> list[str]:
     """English pages link English pages; zh-TW pages link .zh-TW.md wherever it exists.
 
     A page that has no English version yet (the transition list) can only be reached through its
@@ -461,7 +491,7 @@ def _link_failures(root: Path, name: str, text: str) -> list[str]:
         if (
             not zh
             and path_part.endswith(ZH_SUFFIX)
-            and target.with_name(target.name[: -len(ZH_SUFFIX)] + ".md").is_file()
+            and exists(target.with_name(target.name[: -len(ZH_SUFFIX)] + ".md"))
         ):
             out.append(
                 f"{name}:{link.line}: link to {link.target} (English pages link English pages)"
@@ -469,7 +499,7 @@ def _link_failures(root: Path, name: str, text: str) -> list[str]:
         elif (
             zh
             and not path_part.endswith(ZH_SUFFIX)
-            and target.with_name(target.name[:-3] + ZH_SUFFIX).is_file()
+            and exists(target.with_name(target.name[:-3] + ZH_SUFFIX))
         ):
             out.append(
                 f"{name}:{link.line}: link to {link.target} (a {ZH_SUFFIX} version exists, link it)"
@@ -506,8 +536,8 @@ def changed_paths(root: Path, base: str | None, staged: bool) -> set[str]:
     return paths
 
 
-def list_pages(root: Path) -> list[str]:
-    return [n for n in list_markdown(root) if needs_pair(n)]
+def list_pages(root: Path, staged: bool = False) -> list[str]:
+    return [n for n in list_markdown(root, staged) if needs_pair(n)]
 
 
 @dataclass(frozen=True)
@@ -517,12 +547,22 @@ class CheckResult:
     failures: list[str]
 
 
-def check_pairs(root: Path, changed: set[str] | None) -> CheckResult:
-    pages = list_pages(root)
+def check_pairs(root: Path, changed: set[str] | None, staged: bool = False) -> CheckResult:
+    """staged: read existence, contents and the pending list from the index, not the disk."""
+    pages = list_pages(root, staged)
     present = set(pages)
-    pending = read_pending(root)
+    pending = read_pending(root, staged)
     failures: list[str] = []
-    texts = {n: (root / n).read_text(encoding="utf-8") for n in pages}
+    if staged:
+        index = set(list_markdown(root, staged=True))
+
+        def exists(path: Path) -> bool:
+            return _rel(root, path) in index
+
+        texts = {n: _read_index(root, n) or "" for n in pages}
+    else:
+        exists = Path.is_file
+        texts = {n: (root / n).read_text(encoding="utf-8") for n in pages}
     keys = sorted({page_key(n) for n in pages})
     checked = 0
     for key in keys:
@@ -544,7 +584,7 @@ def check_pairs(root: Path, changed: set[str] | None) -> CheckResult:
             missing = _zh_of(key) if sides == [key] else key
             problems.append(f"{sides[0]}: missing counterpart {missing}")
         for name in sides:
-            problems += _link_failures(root, name, texts[name])
+            problems += _link_failures(root, name, texts[name], exists)
         failures += problems
     for entry in sorted(pending - {page_key(n) for n in pages}):
         failures.append(f"{PENDING_FILE}: {entry}: names no existing page")
@@ -583,7 +623,7 @@ def run_check(root: Path, base: str | None, staged: bool) -> int:
     elif base or staged:
         print("--staged and a base ref need a git repository", file=sys.stderr)
         return 2
-    result = check_pairs(root, changed)
+    result = check_pairs(root, changed, staged)
     for line in result.failures:
         print(line)
     print(

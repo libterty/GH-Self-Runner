@@ -246,6 +246,22 @@ def test_image_targets_must_match_but_alt_may_differ(tmp_path):
     failed(tmp_path, needle="docs/a.zh-TW.md: image targets differ")
 
 
+def test_reference_style_images_count_as_image_targets(tmp_path):
+    write(tmp_path, {"docs/images/a.svg": "<svg/>", "docs/images/b.svg": "<svg/>"})
+    ref = "# T\n\n![alt][figure]\n\n[figure]: ./images/{}.svg\n"
+    write(tmp_path, pair("docs/a", en_body=ref.format("a"), zh_body=ref.format("a")))
+    assert run(tmp_path)[0] == 0
+    write(tmp_path, {"docs/a.zh-TW.md": zh("a", ref.format("b"))})
+    failed(tmp_path, needle="docs/a.zh-TW.md: image targets differ")
+
+
+def test_plain_reference_link_is_not_an_image_target(tmp_path):
+    write(tmp_path, {"docs/images/a.svg": "<svg/>"})
+    link = "# T\n\n[see][figure]\n\n[figure]: ./images/a.svg\n"
+    write(tmp_path, pair("docs/a", en_body=link, zh_body="# 標題\n\n文字\n"))
+    assert run(tmp_path)[0] == 0
+
+
 def test_planned_tag_sets_must_match(tmp_path):
     tag = "`[planned: 2026-01-01-x]`"
     write(tmp_path, pair("docs/a", en_body=f"# T\n\n{tag} text\n", zh_body="# 標題\n\n文字\n"))
@@ -350,6 +366,46 @@ def test_staged_mode_ignores_unstaged_changes(tmp_path):
     assert run(tmp_path, "--staged")[0] == 0
     git(tmp_path, "add", "docs/a.md")
     failed(tmp_path, "--staged", needle="docs/a.md changed without")
+
+
+def test_staged_mode_reads_staged_content_not_working_tree(tmp_path):
+    synced_repo(tmp_path)
+    broken = "# T\n\nno switch line\n"
+    write(tmp_path, {"docs/a.md": broken, "docs/a.zh-TW.md": zh("a", "# 標題\n\n改了\n")})
+    git(tmp_path, "add", "docs/a.md", "docs/a.zh-TW.md")
+    write(tmp_path, {"docs/a.md": en("a", "# T\n\nfixed only in the working tree\n")})
+    failed(tmp_path, "--staged", needle="docs/a.md:1: switch line must be")
+
+
+def test_staged_mode_ignores_a_broken_unstaged_draft(tmp_path):
+    synced_repo(tmp_path)
+    write(
+        tmp_path,
+        {"docs/a.md": en("a", "# T\n\nok\n"), "docs/a.zh-TW.md": zh("a", "# 標題\n\n好\n")},
+    )
+    git(tmp_path, "add", "docs/a.md", "docs/a.zh-TW.md")
+    write(tmp_path, {"docs/a.md": "# T\n\nunfinished draft\n"})
+    assert run(tmp_path, "--staged")[0] == 0
+
+
+def test_staged_mode_uses_the_staged_pending_list(tmp_path):
+    synced_repo(tmp_path)
+    write(tmp_path, {"docs/c.md": en("c")})
+    git(tmp_path, "add", "docs/c.md")
+    failed(tmp_path, "--staged", needle="docs/c.md: missing counterpart")
+    write(tmp_path, {"docs/.i18n-pending": "docs/c.md\n"})  # not staged: does not count
+    failed(tmp_path, "--staged", needle="docs/c.md: missing counterpart")
+    git(tmp_path, "add", "docs/.i18n-pending")
+    write(tmp_path, {"docs/.i18n-pending": ""})  # emptied in the working tree only
+    assert run(tmp_path, "--staged")[0] == 0
+
+
+def test_staged_mode_ignores_untracked_counterpart_in_working_tree(tmp_path):
+    synced_repo(tmp_path)
+    write(tmp_path, {"docs/c.md": en("c")})
+    git(tmp_path, "add", "docs/c.md")
+    write(tmp_path, {"docs/c.zh-TW.md": zh("c")})  # exists on disk, never staged
+    failed(tmp_path, "--staged", needle="docs/c.md: missing counterpart")
 
 
 def test_rename_must_happen_on_both_sides(tmp_path):
