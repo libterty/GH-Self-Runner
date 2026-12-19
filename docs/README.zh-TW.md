@@ -12,6 +12,7 @@
 | 從 Mac 部署主機、重跑其中一段、全部移除、處理部署失敗 | [`operations/deploy.zh-TW.md`](./operations/deploy.zh-TW.md) |
 | 共用池的日常維運：巡檢、調並行數、升版、換 PAT、回退 | [`operations/runner-pool.zh-TW.md`](./operations/runner-pool.zh-TW.md) |
 | 了解共用池怎麼運作、job 為什麼會排隊 | [`concepts/architecture.zh-TW.md`](./concepts/architecture.zh-TW.md) |
+| 查 inventory、共用池、觀測元件的變數與預設值，以及機密放在哪裡 | [`./configuration/`](./configuration/) |
 | 查網域詞彙、不要用的說法，以及它的英文名稱 | [`concepts/glossary.zh-TW.md`](./concepts/glossary.zh-TW.md) |
 | 確認某個元件現在的確切行為 | [`spec/`](./spec/README.zh-TW.md) |
 | 查當時為什麼這樣做 | [`adr/`](./adr/README.zh-TW.md) |
@@ -25,6 +26,7 @@
 |---|---|
 | [`getting-started/`](./getting-started/) | 第一次上手的步驟 |
 | [`concepts/`](./concepts/) | 架構與詞彙 |
+| [`configuration/`](./configuration/) | 變數與預設值、機密 |
 | [`operations/`](./operations/README.zh-TW.md) | 部署與維運的步驟、故障排除 |
 | [`spec/`](./spec/README.zh-TW.md) | 系統現在怎麼運作（真相來源） |
 | [`adr/`](./adr/README.zh-TW.md) | 當時為什麼這樣決定 |

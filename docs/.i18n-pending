@@ -5,4 +5,3 @@
 # languages exist. Part B of the docs migration empties this file and then deletes it.
 #
 # Chinese content lives in the .zh-TW.md file unless noted below.
-docs/concepts/architecture.md

@@ -481,7 +481,7 @@ GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。
 
 ## 設定
 
-決定共用池行為的值在 `group_vars/all/github_runner.yml`（預設值）與 `group_vars/all/versions.yml`（runner 版本），各環境在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫。主要的幾個：
+決定共用池行為的值在 `group_vars/all/github_runner.yml`（預設值）與 `group_vars/all/versions.yml`（runner 版本），各環境在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫。每個變數與預設值列在 [`../configuration/runner-pool.zh-TW.md`](../configuration/runner-pool.zh-TW.md)。主要的幾個：
 
 | 變數 | 預設值 | 管什麼 |
 |---|---|---|

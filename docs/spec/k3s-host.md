@@ -167,6 +167,8 @@ Changed is not decided from the apply output: client-side apply prints `configur
 
 ## Configuration
 
+The host, k3s and version variables and their defaults are listed in [`../configuration/inventory.md`](../configuration/inventory.md).
+
 ### Preflight checks
 
 Preflight (`roles/preflight`) only runs asserts. It changes nothing on the host and needs no root. Its play gathers only the most basic facts (`gather_subset: ["!all"]`), to compare the host architecture:

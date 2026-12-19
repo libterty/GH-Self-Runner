@@ -1,63 +1,63 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -90 1440 1410" width="1440" height="1410" font-family='"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Helvetica Neue", Arial, sans-serif'>
 <rect x="-10" y="-90" width="1440" height="1410" fill="#ffffff"/>
-<text x="20.0" y="-32.7" font-size="28" fill="#1e1e1e" text-anchor="start">全景：job 跑在主機上的 k3s，跟 GitHub 的連線都由叢集往外發起</text>
+<text x="20.0" y="-32.7" font-size="28" fill="#1e1e1e" text-anchor="start">Overview: jobs run in k3s; all GitHub connections go out from the cluster</text>
 <rect x="20.0" y="0.0" width="1380.0" height="235.0" rx="0.0" fill="#e7f5ff" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="36.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">GitHub：private repo（目前只有一個），每個 repo 兩個 scale set</text>
+<text x="36.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">GitHub: private repositories (one today), two scale sets per repository</text>
 <rect x="40.0" y="50.0" width="1340.0" height="170.0" rx="32.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="56.0" y="77.5" font-size="18" fill="#1e1e1e" text-anchor="start">libterty/floci-bedrock-cli-demo-ci</text>
 <rect x="60.0" y="100.0" width="380.0" height="100.0" rx="25.0" fill="#f1f3f5" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="250.0" y="135.6" font-size="16" fill="#1e1e1e" text-anchor="middle">scale set</text><text x="250.0" y="155.6" font-size="16" fill="#1e1e1e" text-anchor="middle">floci-bedrock-cli-demo-ci-push</text><text x="250.0" y="175.6" font-size="16" fill="#1e1e1e" text-anchor="middle">（push、workflow_dispatch）</text>
+<text x="250.0" y="135.6" font-size="16" fill="#1e1e1e" text-anchor="middle">scale set</text><text x="250.0" y="155.6" font-size="16" fill="#1e1e1e" text-anchor="middle">floci-bedrock-cli-demo-ci-push</text><text x="250.0" y="175.6" font-size="16" fill="#1e1e1e" text-anchor="middle">(push, workflow_dispatch)</text>
 <rect x="460.0" y="100.0" width="380.0" height="100.0" rx="25.0" fill="#f1f3f5" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="650.0" y="135.6" font-size="16" fill="#1e1e1e" text-anchor="middle">scale set</text><text x="650.0" y="155.6" font-size="16" fill="#1e1e1e" text-anchor="middle">floci-bedrock-cli-demo-ci-pr</text><text x="650.0" y="175.6" font-size="16" fill="#1e1e1e" text-anchor="middle">（pull_request、schedule）</text>
-<text x="880.0" y="126.6" font-size="15" fill="#495057" text-anchor="start">push、workflow_dispatch → &lt;repo&gt;-push</text><text x="880.0" y="145.4" font-size="15" fill="#495057" text-anchor="start">其他事件 → &lt;repo&gt;-pr</text><text x="880.0" y="164.1" font-size="15" fill="#495057" text-anchor="start">scale set 名稱就是 runs-on 唯一的標籤</text>
+<text x="650.0" y="135.6" font-size="16" fill="#1e1e1e" text-anchor="middle">scale set</text><text x="650.0" y="155.6" font-size="16" fill="#1e1e1e" text-anchor="middle">floci-bedrock-cli-demo-ci-pr</text><text x="650.0" y="175.6" font-size="16" fill="#1e1e1e" text-anchor="middle">(pull_request, schedule)</text>
+<text x="880.0" y="126.6" font-size="15" fill="#495057" text-anchor="start">push, workflow_dispatch → &lt;repo&gt;-push</text><text x="880.0" y="145.4" font-size="15" fill="#495057" text-anchor="start">other events → &lt;repo&gt;-pr</text><text x="880.0" y="164.1" font-size="15" fill="#495057" text-anchor="start">the scale set name is the only runs-on label</text>
 <rect x="20.0" y="470.0" width="1380.0" height="820.0" rx="0.0" fill="#f8f9fa" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="992.0" y="1274.5" font-size="20" fill="#495057" text-anchor="start">部署的主機上的 k3s（環境 local，單節點）</text>
+<text x="857.0" y="1274.5" font-size="20" fill="#495057" text-anchor="start">k3s on the host (environment local, single node)</text>
 <rect x="40.0" y="500.0" width="1340.0" height="415.0" rx="0.0" fill="#ebfbee" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="947.8" y="900.0" font-size="18" fill="#495057" text-anchor="start">namespace ci-runners（Pod Security restricted）</text>
+<text x="909.6" y="900.0" font-size="18" fill="#495057" text-anchor="start">namespace ci-runners (Pod Security restricted)</text>
 <rect x="70.0" y="565.0" width="360.0" height="100.0" rx="25.0" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="250.0" y="600.6" font-size="16" fill="#1e1e1e" text-anchor="middle">listener</text><text x="250.0" y="620.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Deployment ci-listener（1 個副本）</text><text x="250.0" y="640.6" font-size="16" fill="#1e1e1e" text-anchor="middle">分名額、建立與刪除 runner Pod</text>
+<text x="250.0" y="590.6" font-size="16" fill="#1e1e1e" text-anchor="middle">listener</text><text x="250.0" y="610.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Deployment ci-listener (1 replica)</text><text x="250.0" y="630.6" font-size="16" fill="#1e1e1e" text-anchor="middle">grants slots, creates and</text><text x="250.0" y="650.6" font-size="16" fill="#1e1e1e" text-anchor="middle">deletes runner Pods</text>
 <rect x="562.0" y="553.0" width="380.0" height="100.0" rx="25.0" fill="#fff3bf" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="556.0" y="559.0" width="380.0" height="100.0" rx="25.0" fill="#fff3bf" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="550.0" y="565.0" width="380.0" height="100.0" rx="25.0" fill="#fff3bf" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="740.0" y="600.6" font-size="16" fill="#1e1e1e" text-anchor="middle">runner Pod</text><text x="740.0" y="620.6" font-size="16" fill="#1e1e1e" text-anchor="middle">只接一個 job 的 JIT runner</text><text x="740.0" y="640.6" font-size="16" fill="#1e1e1e" text-anchor="middle">例：floci-bedrock-cli-demo-ci-push-d5703</text>
+<text x="740.0" y="600.6" font-size="16" fill="#1e1e1e" text-anchor="middle">runner Pod</text><text x="740.0" y="620.6" font-size="16" fill="#1e1e1e" text-anchor="middle">JIT runner that takes one job</text><text x="740.0" y="640.6" font-size="16" fill="#1e1e1e" text-anchor="middle">e.g. floci-bedrock-cli-demo-ci-push-d5703</text>
 <rect x="1030.0" y="565.0" width="330.0" height="100.0" rx="25.0" fill="#f1f3f5" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="1195.0" y="610.6" font-size="16" fill="#1e1e1e" text-anchor="middle">探測</text><text x="1195.0" y="630.6" font-size="16" fill="#1e1e1e" text-anchor="middle">CronJob ci-probe（每 5 分鐘）</text>
+<text x="1195.0" y="610.6" font-size="16" fill="#1e1e1e" text-anchor="middle">probe</text><text x="1195.0" y="630.6" font-size="16" fill="#1e1e1e" text-anchor="middle">CronJob ci-probe (every 5 minutes)</text>
 <rect x="90.0" y="765.0" width="320.0" height="80.0" rx="20.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="250.0" y="800.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Secret ci-listener-pat</text><text x="250.0" y="820.6" font-size="16" fill="#1e1e1e" text-anchor="middle">listener 的 GitHub PAT</text>
+<text x="250.0" y="800.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Secret ci-listener-pat</text><text x="250.0" y="820.6" font-size="16" fill="#1e1e1e" text-anchor="middle">the listener's GitHub PAT</text>
 <rect x="560.0" y="765.0" width="360.0" height="80.0" rx="20.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="740.0" y="800.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Secret jit-&lt;Pod 名稱&gt;</text><text x="740.0" y="820.6" font-size="16" fill="#1e1e1e" text-anchor="middle">一次性登入設定，跟著 Pod 建立與刪除</text>
+<text x="740.0" y="800.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Secret jit-&lt;Pod name&gt;</text><text x="740.0" y="820.6" font-size="16" fill="#1e1e1e" text-anchor="middle">one-time login config, lives with the Pod</text>
 <rect x="1040.0" y="765.0" width="310.0" height="80.0" rx="20.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="1195.0" y="800.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Secret ci-probe-pat</text><text x="1195.0" y="820.6" font-size="16" fill="#1e1e1e" text-anchor="middle">探測的 GitHub PAT</text>
+<text x="1195.0" y="800.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Secret ci-probe-pat</text><text x="1195.0" y="820.6" font-size="16" fill="#1e1e1e" text-anchor="middle">the probe's GitHub PAT</text>
 <rect x="70.0" y="955.0" width="360.0" height="70.0" rx="17.5" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="250.0" y="985.6" font-size="16" fill="#1e1e1e" text-anchor="middle">kubelet（主機上的 k3s 元件）</text><text x="250.0" y="1005.6" font-size="16" fill="#1e1e1e" text-anchor="middle">/stats/summary</text>
+<text x="250.0" y="985.6" font-size="16" fill="#1e1e1e" text-anchor="middle">kubelet (k3s component on the host)</text><text x="250.0" y="1005.6" font-size="16" fill="#1e1e1e" text-anchor="middle">/stats/summary</text>
 <rect x="40.0" y="1060.0" width="1340.0" height="170.0" rx="0.0" fill="#fff9db" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="56.0" y="1087.5" font-size="18" fill="#495057" text-anchor="start">namespace monitoring</text>
 <rect x="70.0" y="1110.0" width="330.0" height="90.0" rx="22.5" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="235.0" y="1150.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Alloy</text><text x="235.0" y="1170.6" font-size="16" fill="#1e1e1e" text-anchor="middle">收 ci-runners 的 Pod log</text>
+<text x="235.0" y="1150.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Alloy</text><text x="235.0" y="1170.6" font-size="16" fill="#1e1e1e" text-anchor="middle">collects ci-runners Pod logs</text>
 <rect x="540.0" y="1110.0" width="200.0" height="90.0" rx="22.5" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="640.0" y="1160.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Loki</text>
 <rect x="880.0" y="1100.0" width="480.0" height="110.0" rx="27.5" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="1120.0" y="1140.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Grafana</text><text x="1120.0" y="1160.6" font-size="16" fill="#1e1e1e" text-anchor="middle">dashboard ci-runner、告警規則群組 ci-runner</text><text x="1120.0" y="1180.6" font-size="16" fill="#1e1e1e" text-anchor="middle">告警只在 Grafana 的告警頁看得到</text>
+<text x="1120.0" y="1140.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Grafana</text><text x="1120.0" y="1160.6" font-size="16" fill="#1e1e1e" text-anchor="middle">dashboard ci-runner, alert rule group ci-runner</text><text x="1120.0" y="1180.6" font-size="16" fill="#1e1e1e" text-anchor="middle">alerts only show on Grafana's alerting page</text>
 <polyline points="250.0,565.0 250.0,220.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="255.9,232.7 250.0,220.0 244.1,232.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="262.0" y="313.6" font-size="14" fill="#495057" text-anchor="start">listener 往外連 GitHub：</text><text x="262.0" y="331.1" font-size="14" fill="#495057" text-anchor="start">建 scale set、等派 job、要 JIT 設定、</text><text x="262.0" y="348.6" font-size="14" fill="#495057" text-anchor="start">每 15 秒查排隊的 job</text>
+<text x="262.0" y="313.6" font-size="14" fill="#495057" text-anchor="start">listener connects out to GitHub:</text><text x="262.0" y="331.1" font-size="14" fill="#495057" text-anchor="start">creates scale sets, waits for jobs, gets</text><text x="262.0" y="348.6" font-size="14" fill="#495057" text-anchor="start">JIT configs, lists queued jobs every 15 s</text>
 <polyline points="740.0,553.0 740.0,220.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="745.9,232.7 740.0,220.0 734.1,232.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="752.0" y="393.6" font-size="14" fill="#495057" text-anchor="start">runner 往外連 GitHub：</text><text x="752.0" y="411.1" font-size="14" fill="#495057" text-anchor="start">接 job、回報結果</text>
+<text x="752.0" y="393.6" font-size="14" fill="#495057" text-anchor="start">runner connects out to GitHub:</text><text x="752.0" y="411.1" font-size="14" fill="#495057" text-anchor="start">takes the job, reports results</text>
 <polyline points="1195.0,565.0 1195.0,220.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="1200.9,232.7 1195.0,220.0 1189.1,232.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="1207.0" y="283.6" font-size="14" fill="#495057" text-anchor="start">探測往外連 GitHub：</text><text x="1207.0" y="301.1" font-size="14" fill="#495057" text-anchor="start">觸發 ci-probe.yml、</text><text x="1207.0" y="318.6" font-size="14" fill="#495057" text-anchor="start">查 run 與 job</text>
+<text x="1207.0" y="283.6" font-size="14" fill="#495057" text-anchor="start">probe connects out to GitHub:</text><text x="1207.0" y="301.1" font-size="14" fill="#495057" text-anchor="start">dispatches ci-probe.yml,</text><text x="1207.0" y="318.6" font-size="14" fill="#495057" text-anchor="start">reads runs and jobs</text>
 <polyline points="430.0,615.0 550.0,615.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="537.3,620.9 550.0,615.0 537.3,609.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="446.0" y="601.6" font-size="14" fill="#495057" text-anchor="start">建立、刪除</text>
+<text x="446.0" y="601.6" font-size="14" fill="#495057" text-anchor="start">create, delete</text>
 <polyline points="250.0,765.0 250.0,665.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/><polyline points="255.9,677.7 250.0,665.0 244.1,677.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="262.0" y="713.6" font-size="14" fill="#495057" text-anchor="start">以檔案掛載</text>
+<text x="262.0" y="713.6" font-size="14" fill="#495057" text-anchor="start">mounted as a file</text>
 <polyline points="740.0,765.0 740.0,665.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/><polyline points="745.9,677.7 740.0,665.0 734.1,677.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="752.0" y="713.6" font-size="14" fill="#495057" text-anchor="start">以環境變數交給 runner</text>
+<text x="752.0" y="713.6" font-size="14" fill="#495057" text-anchor="start">given to the runner as an env var</text>
 <polyline points="1195.0,765.0 1195.0,665.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/><polyline points="1200.9,677.7 1195.0,665.0 1189.1,677.7" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="1207.0" y="713.6" font-size="14" fill="#495057" text-anchor="start">以檔案掛載</text>
+<text x="1207.0" y="713.6" font-size="14" fill="#495057" text-anchor="start">mounted as a file</text>
 <polyline points="70.0,640.0 54.0,640.0 54.0,990.0 70.0,990.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="57.3,995.9 70.0,990.0 57.3,984.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="70.0" y="938.6" font-size="14" fill="#495057" text-anchor="start">每 30 秒讀節點使用率（可用記憶體與 CPU 用量）</text>
+<text x="70.0" y="938.6" font-size="14" fill="#495057" text-anchor="start">reads node usage (available memory, CPU) every 30 s</text>
 <polyline points="700.0,915.0 700.0,1045.0 330.0,1045.0 330.0,1110.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/><polyline points="324.1,1097.3 330.0,1110.0 335.9,1097.3" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="712.0" y="948.6" font-size="14" fill="#495057" text-anchor="start">listener 與探測把 JSON 事件印到 stdout</text>
+<text x="712.0" y="948.6" font-size="14" fill="#495057" text-anchor="start">listener and probe print JSON events to stdout</text>
 <polyline points="400.0,1155.0 540.0,1155.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="527.3,1160.9 540.0,1155.0 527.3,1149.1" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="440.0" y="1141.7" font-size="14" fill="#495057" text-anchor="start">送 log</text>
+<text x="440.0" y="1141.7" font-size="14" fill="#495057" text-anchor="start">ship logs</text>
 <polyline points="880.0,1155.0 740.0,1155.0" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><polyline points="752.7,1149.1 740.0,1155.0 752.7,1160.9" fill="none" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="790.0" y="1141.7" font-size="14" fill="#495057" text-anchor="start">查詢</text>
+<text x="790.0" y="1141.7" font-size="14" fill="#495057" text-anchor="start">query</text>
 </svg>

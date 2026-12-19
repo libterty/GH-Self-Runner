@@ -167,6 +167,8 @@ changed 不看 apply 的輸出判斷：對 ValidatingAdmissionPolicy 這類會�
 
 ## 設定
 
+主機、k3s 與版本的變數和預設值列在 [`../configuration/inventory.zh-TW.md`](../configuration/inventory.zh-TW.md)。
+
 ### preflight 的檢查
 
 preflight（`roles/preflight`）只有 assert，不改主機、不需要 root。它的 play 只收集最基本的 facts（`gather_subset: ["!all"]`），用來核對主機的架構：
