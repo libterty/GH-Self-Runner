@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -159,3 +160,16 @@ def test_release_runbook_is_the_main_only_version():
         assert needed in text, f"runbook-release.md 少了 {needed}"
     # 只用 main：沒有 dev → main 的 release PR
     assert "dev → main" not in text
+
+
+@pytest.mark.parametrize("name", ["LICENSE", "CODE_OF_CONDUCT.md", "SECURITY.md", "MAINTAINERS.md"])
+def test_open_source_files_exist_at_the_root(name):
+    assert (ROOT / name).is_file(), f"根目錄少了 {name}"
+
+
+def test_license_is_mit_and_matches_pyproject():
+    text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert text.startswith("MIT License\n")
+    assert "Copyright (c) 2026 libterty" in text
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["license"] == "MIT"
