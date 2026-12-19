@@ -7,7 +7,7 @@ notes: "repo 的每一位 admin 都能讓自己改過的 workflow 在主機上�
 
 # self-hosted runner 放在正式主機，只跑 CI、不放 secret、由 Ansible 升版
 
-> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 ## Context and Problem Statement
 
@@ -73,7 +73,7 @@ runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放
 
 * `tests/test_ci_workflow.py` 擋下可能跑在 self-hosted 的 job 帶 `write` 權限、引用 secret、呼叫 reusable workflow、`run` 裡有 `sudo`、`deploy-` 或不帶 `--syntax-check` 的 `ansible-playbook`；也擋下任何 workflow 用 `pull_request_target` 或 `workflow_run` 觸發。這是防手誤的護欄，不是隔離邊界。
 * `tests/test_github_runner.py` 鎖住 systemd 單元的隔離設定、`--disableupdate`、註冊 token 的 `no_log`、只裝在正式主機。
-* 安裝之後在主機上手動觸發 `.github/workflows/runner-selftest.yml`，以 `gh-runner` 身分確認拿不到 root、k3s、機密檔、GPU 與叢集網路。規格見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+* 安裝之後在主機上手動觸發 `.github/workflows/runner-selftest.yml`，以 `gh-runner` 身分確認拿不到 root、k3s、機密檔、GPU 與叢集網路。規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 ## Pros and Cons of the Options
 
@@ -117,6 +117,6 @@ runner 的 DNS 用專用的公網 nameserver（`1.1.1.1`、`8.8.8.8`），不放
 ## More Information
 
 * PRD：原 repo 的 `2026-12-10-self-hosted-ci-runner`（沒有搬過來）
-* 規格：[`../spec/ci-runner.md`](../spec/ci-runner.md)
+* 規格：[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)
 * 打包與「主機不連 registry」的決定：原 repo 的 airgap 打包決策（依 digest 釘住，沒有搬過來）
 * 「主機上沒有 GitHub 的憑證」的出處：原 repo 的服務 repo 以 submodule 納入的決策（沒有搬過來）

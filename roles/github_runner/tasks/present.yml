@@ -1,4 +1,4 @@
-# Deploy the shared pool (docs/spec/ci-runner.md). Order:
+# Deploy the shared pool (docs/spec/ci-runner.zh-TW.md). Order:
 # check the config and private repos → the listener PAT (stop if it is missing, nothing changed yet) → confirm Grafana has the dashboard and
 # alert sidecars
 # (read-only, stop if missing) → import the runner and tools images →
@@ -73,7 +73,7 @@
     fail_msg: >-
       No PAT for the listener (CI_LISTENER_PAT is not set and nothing was entered at the prompt): the listener cannot run without it, so
       nothing was deployed,
-      and neither the cluster nor the host was changed. Create a fine-grained PAT following docs/runbook/runbook-ci-runner.md
+      and neither the cluster nor the host was changed. Create a fine-grained PAT following docs/operations/runner-pool.zh-TW.md
       (select only the repos the shared pool serves; Administration write, Actions read), export CI_LISTENER_PAT and rerun.
     quiet: true
 

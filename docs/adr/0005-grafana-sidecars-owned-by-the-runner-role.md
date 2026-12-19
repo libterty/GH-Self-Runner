@@ -52,7 +52,7 @@ notes: "Grafana 的 Pod 多兩個 container（各 128Mi），本機要多約 256
 
 ### Confirmation
 
-`tests/test_lgtm_charts.py` render 真的 chart：兩個原生 sidecar、沒有重複的 container、startupProbe 的埠、只收帶 label 的 ConfigMap、startupProbe 至少 5 分鐘、整份 RBAC 沒有 `secrets`。`tests/test_ci_grafana.py` 驗 ConfigMap 的模板與資料夾 annotation、present 的前置檢查、absent 的順序與條件（含規則已經沒了時跳過 `deleteRules`），並把 `grafana_api.py` 對本機的假 Grafana 實際跑一遍（含清單查詢失敗時不刪資料夾）。2026-12-18 在 `local` 部署與移除過一次，結果見 `docs/spec/observability.md`〈驗證到哪裡〉。
+`tests/test_lgtm_charts.py` render 真的 chart：兩個原生 sidecar、沒有重複的 container、startupProbe 的埠、只收帶 label 的 ConfigMap、startupProbe 至少 5 分鐘、整份 RBAC 沒有 `secrets`。`tests/test_ci_grafana.py` 驗 ConfigMap 的模板與資料夾 annotation、present 的前置檢查、absent 的順序與條件（含規則已經沒了時跳過 `deleteRules`），並把 `grafana_api.py` 對本機的假 Grafana 實際跑一遍（含清單查詢失敗時不刪資料夾）。2026-12-18 在 `local` 部署與移除過一次，結果見 `docs/spec/observability.zh-TW.md`〈驗證到哪裡〉。
 
 ## Pros and Cons of the Options
 

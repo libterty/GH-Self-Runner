@@ -1,4 +1,4 @@
-{#- Lock down the Pods the listener creates and the Secrets it writes (docs/spec/ci-runner.md〈權限分開〉). Parameter: github_runner_image (the runner image, name plus tag).
+{#- Lock down the Pods the listener creates and the Secrets it writes (docs/spec/ci-runner.zh-TW.md〈權限分開〉). Parameter: github_runner_image (the runner image, name plus tag).
       Two policies plus bindings: ci-runner-pod-template governs Pods, ci-listener-secrets governs Secrets (explained above that one).
 
       A listener that can create Pods can have a Pod mount any Secret in the same namespace, use any ServiceAccount, request a GPU,

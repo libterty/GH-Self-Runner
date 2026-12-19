@@ -1,4 +1,4 @@
-{# The ci-runners namespace and what must be blocked before the listener starts (docs/spec/ci-runner.md〈部署與註冊〉):
+{# The ci-runners namespace and what must be blocked before the listener starts (docs/spec/ci-runner.zh-TW.md〈部署與註冊〉):
       - Namespace: Pod Security enforce restricted (warn and audit too); a Pod missing non-root, no privilege escalation or seccomp cannot be created.
       - ResourceQuota: the sum of all Pods' limits and the Pod count (〈資源上限〉). With it, a Pod without requests and limits is rejected.
       - ServiceAccount ci-runner: used by the runner Pods the listener creates (admission only allows it), bound to no Role, no token mounted.

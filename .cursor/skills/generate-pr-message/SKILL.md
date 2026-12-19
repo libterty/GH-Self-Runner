@@ -49,4 +49,4 @@ git diff "$BASE"...HEAD
 
 ## 4. 輸出
 
-先給使用者看標題與描述，確認後再用 `gh pr create --base <base> --title ... --body-file ...` 開。stacked PR 另外照 `docs/runbook/runbook-stacked-prs.md` 掛 label 與串 stack。
+先給使用者看標題與描述，確認後再用 `gh pr create --base <base> --title ... --body-file ...` 開。stacked PR 另外照 `docs/contributing/stacked-prs.zh-TW.md` 掛 label 與串 stack。

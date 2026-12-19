@@ -1,5 +1,5 @@
 # Image gh-self-runner-runner for the self-hosted CI runner (used by the StatefulSet in roles/github_runner). Built and packaged by bundle.yml;
-# the host does not pull it from a registry. See docs/spec/ci-runner.md for the spec and docs/adr/0002-ci-runner-as-resident-pods-in-k3s.md for the decision.
+# the host does not pull it from a registry. See docs/spec/ci-runner.zh-TW.md for the spec and docs/adr/0002-ci-runner-as-resident-pods-in-k3s.md for the decision.
 #
 # The base is the official actions-runner image, pinned by the digest of the linux/amd64 manifest (not the multi-platform index).
 # The tag must match github_runner_version in group_vars/all/versions.yml (locked by tests/test_ci_runner_image.py).

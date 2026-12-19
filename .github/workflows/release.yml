@@ -1,6 +1,6 @@
 name: Release
 
-# 只用 main 一條分支：要發版時手動執行，在 main 的 HEAD 建 tag 與 GitHub Release。步驟見 docs/runbook/runbook-release.md。
+# 只用 main 一條分支：要發版時手動執行，在 main 的 HEAD 建 tag 與 GitHub Release。步驟見 docs/contributing/release.zh-TW.md。
 # 一律跑在 GitHub-hosted 的 ubuntu-latest：它有 contents: write，不能跑在共用池（tests/test_ci_workflow.py 擋）。
 #
 # 版號由人決定：這支不讀 commit 推算版號、不維護 CHANGELOG、不改 pyproject.toml 的 version。

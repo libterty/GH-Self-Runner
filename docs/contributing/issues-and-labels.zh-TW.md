@@ -40,7 +40,7 @@
 | `refactor` | issue、PR | 外部行為不變的程式重整。重構範本會自動掛 |
 | `chore` | issue、PR | 工具、CI、依賴、打包這類雜項。雜項範本會自動掛 |
 | `bug` | issue、PR | 實際行為跟 spec 不一樣。Bug 範本會自動掛 |
-| `documentation` | issue、PR | 只改文件、不改行為（PRD、spec、runbook、guide 的修訂）。手動掛 |
+| `documentation` | issue、PR | 只改文件、不改行為（PRD、spec 與操作、概念文件的修訂）。手動掛 |
 | `question` | issue | 需要有人回答才能往下走的問題，答完就關 |
 | `duplicate` | issue | 跟另一個 issue 重複。掛完留言寫是哪一個，再關掉 |
 | `wontfix`、`invalid` | issue | 決定不做、或不成立。掛完留言寫原因，再關掉 |

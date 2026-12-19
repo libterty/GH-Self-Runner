@@ -43,7 +43,7 @@ description: >-
    ```
 
    標籤指向不存在的 PRD 會被擋下；通過後看板會更新。
-6. **開一個 subagent 檢查**：spec 有沒有涵蓋 PRD 決策表的每一列與每條驗收條件、有沒有照文字規則、有沒有漏改其他文件（CONTEXT.md、其他 spec、runbook）。
+6. **開一個 subagent 檢查**：spec 有沒有涵蓋 PRD 決策表的每一列與每條驗收條件、有沒有照文字規則、有沒有漏改其他文件（docs/concepts/glossary.zh-TW.md、其他 spec、runbook）。
 7. **給提出者預覽**：列出改了哪幾份、每份新增或改變了什麼行為。確認後用 `conventional-commits` 提交（`docs(spec): ...`）。
 
 開發完成後用 `align-spec` 收尾。

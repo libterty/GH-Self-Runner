@@ -2,7 +2,7 @@
 
 適用對象：要從 Mac 部署、更新或移除 GH-Self-Runner 的管理者。會用終端機、SSH、sudo 與 kubectl，Mac 上有這個 repo 的 clone。
 
-這份文件說明怎麼在 Mac 上打包、把 k3s、觀測元件（Loki、Grafana、Alloy）與 CI runner 共用池部署到一台 Linux 主機，怎麼確認生效，以及怎麼移除。共用池本身的日常操作（PAT、並行數、回退、故障）見 [`runbook-ci-runner.md`](./runbook-ci-runner.md)；系統怎麼運作見 [`../spec/k3s-host.md`](../spec/k3s-host.md)、[`../spec/observability.md`](../spec/observability.md)、[`../spec/ci-runner.md`](../spec/ci-runner.md)。
+這份文件說明怎麼在 Mac 上打包、把 k3s、觀測元件（Loki、Grafana、Alloy）與 CI runner 共用池部署到一台 Linux 主機，怎麼確認生效，以及怎麼移除。共用池本身的日常操作（PAT、並行數、回退、故障）見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)；系統怎麼運作見 [`../spec/k3s-host.zh-TW.md`](../spec/k3s-host.zh-TW.md)、[`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)、[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 **目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊還沒在 `local` 上從頭跑通過。** 程式與設定已經照 OrbStack 的機器改過（arm64 的 k3s 與 helm、amd64 的映像、不用 AppArmor 與 PSI、2 個 runner 的資源與 quota），但還沒有真的部署過，下面寫的輸出是預期值。下面這些只有部署才驗得到：
 
@@ -113,7 +113,7 @@ cat bundle/ci-runner-image bundle/ci-tools-image
 
 ## 3. 存 PAT（第一次或換 PAT 時）
 
-共用池的 listener 與探測各要一把 GitHub fine-grained PAT，權限見 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈準備 GitHub token〉。存一次就好，之後每次部署都從加密檔讀：
+共用池的 listener 與探測各要一把 GitHub fine-grained PAT，權限見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)〈準備 GitHub token〉。存一次就好，之後每次部署都從加密檔讀：
 
 ```bash
 make ci-pat-store FOR=both
@@ -200,7 +200,7 @@ sudo k3s kubectl -n ci-runners get deploy,cronjob,pods
 | `get configmap -l …` | dashboard 那行是 `grafana-dashboard-ci-runner` 一份，告警那行是 `grafana-alert-ci-runner` 一份（`deploy-runner` 跑過才有） |
 | `ci-runners` | `ci-listener` 是 `1/1`；`ci-probe` 的 CronJob 在（沒給探測的 PAT 時沒有） |
 
-共用池更細的檢查照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈確認健康〉。
+共用池更細的檢查照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)〈確認健康〉。
 
 ### Grafana
 
@@ -269,7 +269,7 @@ Ansible 本身跑不動（例如 k3s 起不來導致 `Wait until the node is Rea
 
 ### 只拿掉共用池
 
-照 [`runbook-ci-runner.md`](./runbook-ci-runner.md)〈全部移除〉。核心是：
+照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)〈全部移除〉。核心是：
 
 ```bash
 make remove-runner ENV=local

@@ -4,7 +4,7 @@
 
 什麼時候看：部署或升版共用池、準備或更換 GitHub PAT、Grafana 的 CI 告警響了、CI 一直排隊、要調整並行數、要把 CI 暫時退回 GitHub-hosted，或要把整個共用池拿掉時。
 
-加一個 repo 與拿掉一個 repo 見 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md)；k3s、觀測元件與打包見 [`runbook-deploy.md`](./runbook-deploy.md)；系統怎麼運作見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+加一個 repo 與拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；k3s、觀測元件與打包見 [`deploy.zh-TW.md`](deploy.zh-TW.md)；系統怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 **目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器），而且這份手冊的部署步驟還沒在 `local` 上從頭跑通過**：程式與設定已經照 OrbStack 的機器改過，部署驗證排在之後的本機驗收，跑過之後把結果補進這份手冊。
 
@@ -179,7 +179,7 @@ make deploy-runner ENV=local
 
 **listener 重建時，新的 job 會在 GitHub 排隊一段時間。** Deployment 用 `Recreate`，舊的 listener 先收到 SIGTERM、關掉 session，新的再起來，到新的 listener 印出每個 scale set 一筆 `reconciled` 之前，新的 job 留在 GitHub 排隊（要多久沒量過）。已經在跑的 runner Pod 不受影響。
 
-要連 k3s 與觀測元件一起部署時，改跑 `make deploy-site ENV=local`，見 [`runbook-deploy.md`](./runbook-deploy.md)〈部署〉。
+要連 k3s 與觀測元件一起部署時，改跑 `make deploy-site ENV=local`，見 [`deploy.zh-TW.md`](deploy.zh-TW.md)〈部署〉。
 
 ---
 
@@ -203,7 +203,7 @@ make deploy-runner ENV=local
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=1h | grep -o '"event":"[a-z_]*"' | sort | uniq -c
    ```
 
-   正常時只有 `slot_granted`、`pod_created`、`job_started`、`job_completed`，偶爾有 `capacity_limit`；listener 剛啟動時另有 `listener_start` 與 `reconciled`。看到 `session_*`、`poll_failed`、`demand_*`、`pod_create_failed`、`pod_*_reclaimed`、`pod_retries_exhausted`，照〈常見故障〉處理。每個事件的意思見 [`../spec/ci-runner.md`](../spec/ci-runner.md)〈stdout 事件〉。
+   正常時只有 `slot_granted`、`pod_created`、`job_started`、`job_completed`，偶爾有 `capacity_limit`；listener 剛啟動時另有 `listener_start` 與 `reconciled`。看到 `session_*`、`poll_failed`、`demand_*`、`pod_create_failed`、`pod_*_reclaimed`、`pod_retries_exhausted`，照〈常見故障〉處理。每個事件的意思見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈stdout 事件〉。
 3. 每個 scale set 都連上了（listener 啟動時每個印一筆 `reconciled`）：
 
    ```bash
@@ -233,7 +233,7 @@ make deploy-runner ENV=local
    ```
 
    `pods` 的 Used 是「listener 1 個 + 探測 0 或 1 個 + 正在跑或 Pending 的 runner」，不會超過 Hard（預設 22，看 inventory 有沒有覆寫 `github_runner_quota_pods`）。
-7. Grafana：照 [`runbook-deploy.md`](./runbook-deploy.md)〈確認已生效〉開 Grafana。
+7. Grafana：照 [`deploy.zh-TW.md`](deploy.zh-TW.md)〈確認已生效〉開 Grafana。
    - **Alerting → Alert rules** 的 `CI` 資料夾裡「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」是 Normal（「Job may be stuck (not implemented)」與「Queue time exceeds SLO」是 Paused，正常）。
    - **Dashboards → CI → CI runner** 的「Probe success rate」是 100%。
 8. GitHub 上（在 Mac 上）：
@@ -473,7 +473,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 
 ## 11. 全部移除
 
-要把整個共用池拿掉時做。只拿掉一個 repo 見 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md)。
+要把整個共用池拿掉時做。只拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)。
 
 1. 先照〈回退到 GitHub-hosted〉把每個被服務 repo 的 `CI_SELF_HOSTED` 改成 `false`，不然移除之後 job 會一直排隊。
 2. 在 Mac 上：
@@ -492,13 +492,13 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
    sudo k3s kubectl -n monitoring get configmap grafana-dashboard-ci-runner grafana-alert-ci-runner
    ```
 
-   每一行都是 `Error from server (NotFound)`。Grafana 裡也沒有 `CI` 資料夾與那五條規則（port-forward 看 Alerting → Alert rules，做法見 [`runbook-deploy.md`](./runbook-deploy.md)〈Grafana〉）。namespace 停在 `Terminating` 超過幾分鐘就停下來查，**不要手動拿掉 finalizer**。
+   每一行都是 `Error from server (NotFound)`。Grafana 裡也沒有 `CI` 資料夾與那五條規則（port-forward 看 Alerting → Alert rules，做法見 [`deploy.zh-TW.md`](deploy.zh-TW.md)〈Grafana〉）。namespace 停在 `Terminating` 超過幾分鐘就停下來查，**不要手動拿掉 finalizer**。
 4. 刪 GitHub 上的 scale set：請 repo admin 到每個被服務 repo 的 **Settings → Actions → Runners**，刪掉 `<repo>-push` 與 `<repo>-pr`（這個畫面還沒實測，以 GitHub 實際的按鈕為準）。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在清單上。
 5. 在 GitHub 的 **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 刪掉兩把 PAT，再刪掉 Mac 上的 `inventories/local/ci-runner.vault` 與它的備份。**Secret 刪掉不代表 PAT 失效。**
 
 之後要再裝，從〈部署或重新部署〉開始，要 listener 的 PAT；listener 啟動時找不到 scale set 會自己建。
 
-主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時，`absent` 會一起刪掉（核心裡載入過就先卸載）。要連 k3s 與觀測元件一起拿掉見 [`runbook-deploy.md`](./runbook-deploy.md)〈移除〉。
+主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時，`absent` 會一起刪掉（核心裡載入過就先卸載）。要連 k3s 與觀測元件一起拿掉見 [`deploy.zh-TW.md`](deploy.zh-TW.md)〈移除〉。
 
 ---
 
@@ -563,14 +563,14 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | --- | --- | --- |
 | 告警「Runner cannot pick up jobs」Firing，探測的 `result` 是 `timeout` | runner 接不到探測 job：listener 有問題，或 job 在排隊 | 照〈listener 起不來或一直重啟〉與〈CI 排隊或並行數不對〉查 listener。探測 job 走 push 那一級，只有名額全被佔滿 15 分鐘以上才會因為排隊而逾時 |
 | 告警「Probe is not running」Firing | 20 分鐘內沒有 `probe_cycle`：CronJob 不在（部署時沒給探測的 PAT，playbook 印了 `[SKIPPED]`）、Pod 起不來、log 沒進 Loki，或探測一輪還沒跑完（每個 repo 最多等 15 分鐘） | 「Runner cannot pick up jobs」也在響時，先照那一列查 listener。只有這條在響時，`sudo k3s kubectl -n ci-runners get cronjob/ci-probe` 與 `sudo k3s kubectl -n ci-runners get pods -l app.kubernetes.io/component=probe`。沒有 CronJob 就確認加密檔裡有探測的 PAT（沒有就 `make ci-pat-store FOR=probe`），再重跑 `make deploy-runner ENV=local`；Pod 有在跑就看 Alloy |
-| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 404 或 422 | 那個 repo 的預設分支上沒有 `ci-probe.yml`，或 `github_runner_probe_refs` 指到不存在的分支 | `gh api 'repos/libterty/floci-bedrock-cli-demo-ci/contents/.github/workflows/ci-probe.yml?ref=main' --jq .name`。沒有就照 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md) 補上 |
+| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 404 或 422 | 那個 repo 的預設分支上沒有 `ci-probe.yml`，或 `github_runner_probe_refs` 指到不存在的分支 | `gh api 'repos/libterty/floci-bedrock-cli-demo-ci/contents/.github/workflows/ci-probe.yml?ref=main' --jq .name`。沒有就照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 補上 |
 | 探測的 `result` 是 `dispatch_failed`，`http_status` 是 401 或 403 | 探測的 PAT 失效或少了 Actions 寫入 | 照〈換 token〉換掉（探測不用重啟） |
 
 ### job 在 runner 上失敗
 
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
-| 某個 job 在 runner 上紅、在 GitHub-hosted 綠 | runner 映像缺了 `ubuntu-latest` 預裝的工具，或工具版本不同；runner Pod 裡也沒有 docker | 看 log 找 `command not found`。照 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md) 補上；要 `docker run` 的 job 留在 `ubuntu-latest` |
+| 某個 job 在 runner 上紅、在 GitHub-hosted 綠 | runner 映像缺了 `ubuntu-latest` 預裝的工具，或工具版本不同；runner Pod 裡也沒有 docker | 看 log 找 `command not found`。照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 補上；要 `docker run` 的 job 留在 `ubuntu-latest` |
 | job 被 OOM kill 而失敗 | 那個 job 用超過 2Gi。Memory QoS 會先在約 1.9Gi 拖慢它，但超過 `memory.max` 仍會被殺 | 重跑。常發生就評估調高每個 Pod 的上限，要一起改 `pod.go` 與 `github_runner_pod_resources`，同樣受 quota 總額限制 |
 | job 在 runner 上查不到 DNS | runner Pod 只用 `1.1.1.1`、`8.8.8.8`，主機連不到這兩個的 53 | 在主機上 `dig @1.1.1.1 github.com` 與 `dig @8.8.8.8 github.com`。都查不到是網路擋了對外的 DNS |
 | job 查不到內網的主機名稱或叢集的 Service | runner 用公網 DNS、NetworkPolicy 擋掉所有私有網段，這是設計 | 不用修。CI 的 job 不該連內網或叢集裡的服務 |
@@ -579,7 +579,7 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 
 ## 13. 遇到這些情況請停止操作
 
-- 有人要把共用池服務的 repo 改成 public。先照 [`runbook-ci-runner-add-repo.md`](./runbook-ci-runner-add-repo.md) 從共用池拿掉，再改。部署時的 private 檢查只在跑 `make deploy-runner` 那一刻有效，之後才改成 public 不會被擋。
+- 有人要把共用池服務的 repo 改成 public。先照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 從共用池拿掉，再改。部署時的 private 檢查只在跑 `make deploy-runner` 那一刻有效，之後才改成 public 不會被擋。
 - 隔離的自我檢查有任何一項 `[FAIL]`，卻有人要繼續用共用池或把 `CI_SELF_HOSTED` 設成 `true`。
 - 有人要讓 runner 上的 job 用 secret、`write` 權限、docker 或跑部署。
 - PAT 被貼到聊天室、issue 或其他留存的地方。立刻在 GitHub 撤銷那把 PAT，照〈換 token〉換新，並請 repo admin 到 **Settings → Actions → Runners** 確認沒有多出不認得的 runner 或 scale set。

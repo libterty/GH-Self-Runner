@@ -3,7 +3,7 @@ name: adr-madr
 description: >-
   用 MADR 格式寫架構決策記錄（ADR）到 docs/adr/。做了一個難以反悔、有真實替代方案的技術決策，或使用者說
   「寫 ADR」「把這個決定記下來」「為什麼當初這樣選要留紀錄」時使用；也用在一份新決策取代舊 ADR 時。系統現況
-  寫 docs/spec/（align-spec），當次需求寫 docs/PRD/（create-prd），都不是 ADR。
+  寫 docs/spec/（align-spec），當次需求寫 docs/prd/（create-prd），都不是 ADR。
 ---
 
 # ADR 撰寫規範（MADR）
@@ -40,7 +40,7 @@ ADR 記錄**當時為什麼這樣選**。系統現在怎麼運作寫在 `docs/sp
 - `decision-makers`、`consulted`、`informed` 只在有明確的人時才填，沒有就刪掉那一行，不要猜名字。
 - **內文用中文，MADR 的 `##` 區塊標題維持英文**（`Context and Problem Statement`、`Considered Options`…），相容標準 ADR 工具。
 - `Considered Options` 與 `Pros and Cons of the Options` 至少要有採用的方案與**一個被拒絕的方案**。寫不出被拒絕的方案，通常代表這件事不需要 ADR。
-- 用詞與 `CONTEXT.md` 一致。中文照 `zh-tw-natural-writing`。
+- 用詞與 `docs/concepts/glossary.zh-TW.md` 一致。中文照 `zh-tw-natural-writing`。
 
 ## 決策變了
 

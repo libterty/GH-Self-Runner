@@ -2,7 +2,7 @@
 
 Spec 描述**系統現在怎麼運作**，是長期維護的真相來源。讀者是一個沒有前後文、要靠這份文件判斷系統行為的工程師。
 
-這裡不放需求與驗收條件（[`../PRD/`](../PRD/)）、決策理由與歷史（[`../adr/`](../adr/)）、操作步驟（[`../runbook/`](../runbook/)）、調查結果（`docs/reports/`，留在本機、不進版控）。
+這裡不放需求與驗收條件（[`../prd/`](../prd/)）、決策理由與歷史（[`../adr/`](../adr/)）、操作步驟（[`../operations/`](../operations/)）、調查結果（`docs/reports/`，留在本機、不進版控）。
 
 ## 建檔
 
@@ -34,9 +34,9 @@ spec 同時寫已上線的行為與已定案、還沒做的行為。還沒做的
 <!-- BEGIN_SPEC_DASHBOARD -->
 | Domain file | Title | PRDs in progress |
 |---|---|---|
-| [`ci-runner.md`](./ci-runner.md) | CI 的 self-hosted runner 共用池 | None |
-| [`k3s-host.md`](./k3s-host.md) | 主機與 k3s | None |
-| [`observability.md`](./observability.md) | 觀測元件 | None |
+| [`ci-runner.zh-TW.md`](./ci-runner.zh-TW.md) | CI 的 self-hosted runner 共用池 | None |
+| [`k3s-host.zh-TW.md`](./k3s-host.zh-TW.md) | 主機與 k3s | None |
+| [`observability.zh-TW.md`](./observability.zh-TW.md) | 觀測元件 | None |
 <!-- END_SPEC_DASHBOARD -->
 
 ## 自動化治理

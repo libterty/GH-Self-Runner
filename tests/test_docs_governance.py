@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 from helpers import ROOT
 
-PRD = "docs/PRD/2026-01-01-sample.md"
-ARCHIVED = "docs/PRD/__ARCHIVED__/2026-01-01-sample.md"
-PRD_README = "docs/PRD/README.md"
+PRD = "docs/prd/2026-01-01-sample.md"
+ARCHIVED = "docs/prd/__ARCHIVED__/2026-01-01-sample.md"
+PRD_README = "docs/prd/README.md"
 
 # 每行內容都不一樣，封存時整份換掉，git 的改名偵測就認不出來，會拆成 D＋A 兩筆。
 ORIGINAL = "".join(f"原始內容第 {i} 行\n" for i in range(40))
@@ -85,8 +85,8 @@ def test_pre_commit_refuses_when_readme_has_unstaged_changes(repo: Path):
     readme = repo / PRD_README
     dirty = readme.read_text() + "\n使用者還沒暫存的改動\n"
     readme.write_text(dirty)
-    _write(repo, "docs/PRD/2026-02-02-other.md", ORIGINAL)
-    _git(repo, "add", "docs/PRD/2026-02-02-other.md")
+    _write(repo, "docs/prd/2026-02-02-other.md", ORIGINAL)
+    _git(repo, "add", "docs/prd/2026-02-02-other.md")
     index_before = _git(repo, "diff", "--cached", "--name-status")
 
     result = subprocess.run(
@@ -110,17 +110,17 @@ def test_lock_allows_archive_detected_as_rename(repo: Path):
 
 
 def test_lock_blocks_renaming_while_archiving(repo: Path):
-    _archive(repo, "docs/PRD/__ARCHIVED__/2026-01-01-renamed.md", ORIGINAL)
+    _archive(repo, "docs/prd/__ARCHIVED__/2026-01-01-renamed.md", ORIGINAL)
     _assert_lock(repo, allowed=False, expected_status="R100")
 
 
 def test_lock_blocks_renaming_while_archiving_with_rewrite(repo: Path):
-    _archive(repo, "docs/PRD/__ARCHIVED__/2026-01-01-renamed.md", REWRITTEN)
+    _archive(repo, "docs/prd/__ARCHIVED__/2026-01-01-renamed.md", REWRITTEN)
     _assert_lock(repo, allowed=False, expected_status=f"D\t{PRD}")
 
 
 def test_lock_blocks_archiving_into_a_deeper_directory(repo: Path):
-    _archive(repo, "docs/PRD/__ARCHIVED__/2026/2026-01-01-sample.md", REWRITTEN)
+    _archive(repo, "docs/prd/__ARCHIVED__/2026/2026-01-01-sample.md", REWRITTEN)
     _assert_lock(repo, allowed=False, expected_status=f"D\t{PRD}")
 
 
@@ -333,6 +333,57 @@ def test_spec_rejects_zh_tw_page_without_english_page(repo: Path):
     assert "no English page" in result.stdout
 
 
+def _pending_spec_repo(repo: Path, *, listed: str | None = f"{D}/spec/ci.md") -> Path:
+    """The transition state: a Chinese-only spec page, optionally listed in docs/.i18n-pending."""
+    _spec_repo(repo)
+    (repo / f"{D}/spec/ci.md").unlink()
+    entries = f"# pages still waiting for their counterpart\n{listed}\n" if listed else ""
+    _write(repo, f"{D}/.i18n-pending", entries)
+    return repo
+
+
+def test_spec_accepts_zh_tw_page_listed_in_i18n_pending(repo: Path):
+    _pending_spec_repo(repo)
+
+    result = _run(repo, "spec")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    en = (repo / f"{D}/spec/README.md").read_text()
+    # The English dashboard still lists the page, pointing at the only file there is.
+    assert "[`ci.zh-TW.md`](./ci.zh-TW.md) | CI 規格 |" in en
+    assert "2026-01-01-sample" in en
+    assert _run(repo, "spec", "check").returncode == 0
+
+
+def test_spec_checks_the_tags_of_a_pending_zh_tw_page(repo: Path):
+    _pending_spec_repo(repo)
+    (repo / PRD).unlink()
+
+    result = _run(repo, "spec", "check")
+
+    assert result.returncode != 0
+    assert "PRD that does not exist" in result.stdout
+
+
+def test_spec_pending_list_does_not_excuse_other_pages(repo: Path):
+    _pending_spec_repo(repo, listed=f"{D}/spec/other.md")
+
+    result = _run(repo, "spec", "check")
+
+    assert result.returncode != 0
+    assert "has no English page" in result.stdout
+
+
+def test_spec_rejects_zh_tw_page_when_pending_list_is_missing(repo: Path):
+    _pending_spec_repo(repo, listed=None)
+    (repo / f"{D}/.i18n-pending").unlink()
+
+    result = _run(repo, "spec", "check")
+
+    assert result.returncode != 0
+    assert "has no English page" in result.stdout
+
+
 def test_spec_rejects_tag_in_heading(repo: Path):
     _spec_repo(repo)
     en = repo / f"{D}/spec/ci.md"
@@ -483,7 +534,7 @@ def test_prd_rejects_todo_placeholder(repo: Path):
 
 
 def test_prd_validate_rejects_zh_tw_file(repo: Path):
-    zh = f"{D}/PRD/2026-01-01-sample.zh-TW.md"
+    zh = f"{D}/prd/2026-01-01-sample.zh-TW.md"
     _write(repo, zh, _prd_text())
 
     result = _run(repo, "prd", "validate", zh)
@@ -494,12 +545,12 @@ def test_prd_validate_rejects_zh_tw_file(repo: Path):
 
 def test_prd_check_rejects_zh_tw_file_but_allows_readme_and_playbook(repo: Path):
     _write(repo, PRD, _prd_text())
-    _write(repo, f"{D}/PRD/README.zh-TW.md", _readme("PRD", "需求"))
-    _write(repo, f"{D}/PRD/playbook.zh-TW.md", "# 手冊\n")
+    _write(repo, f"{D}/prd/README.zh-TW.md", _readme("PRD", "需求"))
+    _write(repo, f"{D}/prd/playbook.zh-TW.md", "# 手冊\n")
     _run(repo, "prd", "dashboard")
     assert _run(repo, "prd", "check").returncode == 0
 
-    _write(repo, f"{D}/PRD/2026-01-01-sample.zh-TW.md", _prd_text())
+    _write(repo, f"{D}/prd/2026-01-01-sample.zh-TW.md", _prd_text())
     result = _run(repo, "prd", "check")
 
     assert result.returncode != 0
@@ -508,15 +559,15 @@ def test_prd_check_rejects_zh_tw_file_but_allows_readme_and_playbook(repo: Path)
 
 
 def test_prd_dashboard_is_written_to_both_readmes(repo: Path):
-    _write(repo, f"{D}/PRD/README.md", _readme("PRD"))
-    _write(repo, f"{D}/PRD/README.zh-TW.md", _readme("PRD", "需求"))
+    _write(repo, f"{D}/prd/README.md", _readme("PRD"))
+    _write(repo, f"{D}/prd/README.zh-TW.md", _readme("PRD", "需求"))
     _write(repo, PRD, _prd_text("partially-implemented"))
 
     result = _run(repo, "prd", "dashboard")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    en = (repo / f"{D}/PRD/README.md").read_text()
-    zh = (repo / f"{D}/PRD/README.zh-TW.md").read_text()
+    en = (repo / f"{D}/prd/README.md").read_text()
+    zh = (repo / f"{D}/prd/README.zh-TW.md").read_text()
     assert "### partially-implemented" in en
     assert "| Date | Title | File |" in en
     assert "| 2026-01-01 | Sample |" in en
@@ -526,12 +577,12 @@ def test_prd_dashboard_is_written_to_both_readmes(repo: Path):
 
 
 def test_prd_empty_dashboard_message_is_english(repo: Path):
-    _write(repo, f"{D}/PRD/README.md", _readme("PRD"))
+    _write(repo, f"{D}/prd/README.md", _readme("PRD"))
     (repo / PRD).unlink()
 
     _run(repo, "prd", "dashboard")
 
-    assert "No PRDs in progress." in (repo / f"{D}/PRD/README.md").read_text()
+    assert "No PRDs in progress." in (repo / f"{D}/prd/README.md").read_text()
 
 
 def test_prd_messages_are_english(repo: Path):
@@ -546,13 +597,13 @@ def test_prd_messages_are_english(repo: Path):
 
 
 def test_pre_commit_refuses_when_zh_tw_readme_has_unstaged_changes(repo: Path):
-    zh = f"{D}/PRD/README.zh-TW.md"
+    zh = f"{D}/prd/README.zh-TW.md"
     _write(repo, zh, _readme("PRD", "需求"))
     _git(repo, "add", zh)
     _git(repo, "commit", "-q", "-m", "zh readme")
     (repo / zh).write_text((repo / zh).read_text() + "\nunstaged\n")
-    _write(repo, f"{D}/PRD/2026-02-02-other.md", _prd_text())
-    _git(repo, "add", f"{D}/PRD/2026-02-02-other.md")
+    _write(repo, f"{D}/prd/2026-02-02-other.md", _prd_text())
+    _git(repo, "add", f"{D}/prd/2026-02-02-other.md")
 
     result = subprocess.run(
         ["bash", ".githooks/pre-commit"], cwd=repo, capture_output=True, text=True
@@ -563,10 +614,10 @@ def test_pre_commit_refuses_when_zh_tw_readme_has_unstaged_changes(repo: Path):
 
 
 def test_pre_commit_refuses_untracked_zh_tw_readme(repo: Path):
-    zh = f"{D}/PRD/README.zh-TW.md"
+    zh = f"{D}/prd/README.zh-TW.md"
     _write(repo, zh, _readme("PRD", "需求") + "\ndraft\n")
-    _write(repo, f"{D}/PRD/2026-02-02-other.md", _prd_text())
-    _git(repo, "add", f"{D}/PRD/2026-02-02-other.md")
+    _write(repo, f"{D}/prd/2026-02-02-other.md", _prd_text())
+    _git(repo, "add", f"{D}/prd/2026-02-02-other.md")
 
     result = subprocess.run(
         ["bash", ".githooks/pre-commit"], cwd=repo, capture_output=True, text=True
@@ -579,7 +630,7 @@ def test_pre_commit_refuses_untracked_zh_tw_readme(repo: Path):
 
 
 def test_pre_commit_stages_regenerated_zh_tw_readmes(repo: Path):
-    for rel in (f"{D}/PRD/README", f"{D}/spec/README", f"{D}/adr/README"):
+    for rel in (f"{D}/prd/README", f"{D}/spec/README", f"{D}/adr/README"):
         marker = rel.split("/")[1].upper()
         _write(repo, f"{rel}.md", _readme(marker))
         _write(repo, f"{rel}.zh-TW.md", _readme(marker, "說明"))
@@ -587,10 +638,10 @@ def test_pre_commit_stages_regenerated_zh_tw_readmes(repo: Path):
     _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text(title="第一份"))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "readmes", "--no-verify")
-    _write(repo, f"{D}/PRD/2026-02-02-other.md", _prd_text())
+    _write(repo, f"{D}/prd/2026-02-02-other.md", _prd_text())
     _write(repo, f"{D}/adr/0002-second.md", _adr_text(title="Second"))
     _write(repo, f"{D}/adr/0002-second.zh-TW.md", _adr_text(title="第二份"))
-    _git(repo, "add", f"{D}/PRD/2026-02-02-other.md", f"{D}/adr")
+    _git(repo, "add", f"{D}/prd/2026-02-02-other.md", f"{D}/adr")
 
     result = subprocess.run(
         ["bash", ".githooks/pre-commit"], cwd=repo, capture_output=True, text=True
@@ -598,6 +649,6 @@ def test_pre_commit_stages_regenerated_zh_tw_readmes(repo: Path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     staged = _git(repo, "diff", "--cached", "--name-only").split()
-    assert f"{D}/PRD/README.zh-TW.md" in staged
+    assert f"{D}/prd/README.zh-TW.md" in staged
     assert f"{D}/adr/README.zh-TW.md" in staged
     assert _git(repo, "diff", "--name-only").strip() == ""

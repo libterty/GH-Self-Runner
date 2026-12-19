@@ -26,15 +26,15 @@ status 寫在 frontmatter，只有五種值：
 
 ## 搬進 `__ARCHIVED__/` 要順手做的事
 
-封存用 `git mv docs/PRD/<名>.md docs/PRD/__ARCHIVED__/<名>.md`，**檔名要一模一樣**。檔名鎖只放行「原檔名多一層 `__ARCHIVED__/`」這一種搬法，順手改名或搬到更深的目錄會被擋下。
+封存用 `git mv docs/prd/<名>.md docs/prd/__ARCHIVED__/<名>.md`，**檔名要一模一樣**。檔名鎖只放行「原檔名多一層 `__ARCHIVED__/`」這一種搬法，順手改名或搬到更深的目錄會被擋下。
 
 搬一層之後，所有用路徑指向它的地方都要改：
 
 | 引用來源 | 舊 | 新 |
 |---|---|---|
-| `docs/` 底下其他目錄（`spec/`、`adr/`、`runbook/`…） | `../PRD/<名>.md` | `../PRD/__ARCHIVED__/<名>.md` |
-| `docs/PRD/` 根目錄的其他 PRD | `./<名>.md` | `./__ARCHIVED__/<名>.md` |
-| 程式碼註解、測試、腳本（從 repo 根算） | `docs/PRD/<名>.md` | `docs/PRD/__ARCHIVED__/<名>.md` |
+| `docs/` 底下其他目錄（`spec/`、`adr/`、`operations/`…） | `../prd/<名>.md` | `../prd/__ARCHIVED__/<名>.md` |
+| `docs/prd/` 根目錄的其他 PRD | `./<名>.md` | `./__ARCHIVED__/<名>.md` |
+| 程式碼註解、測試、腳本（從 repo 根算） | `docs/prd/<名>.md` | `docs/prd/__ARCHIVED__/<名>.md` |
 | 被搬的那份，指向 `docs/` 其他目錄 | `../spec/…` | `../../spec/…` |
 | 被搬的那份，指向仍在根目錄的 PRD | `./<名>.md` | `../<名>.md` |
 | 被搬的那份，指向已封存的 PRD | `./__ARCHIVED__/<名>.md` | `./<名>.md` |

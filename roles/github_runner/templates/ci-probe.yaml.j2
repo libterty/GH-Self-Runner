@@ -1,4 +1,4 @@
-{# Probe for runner availability (docs/spec/ci-runner.md; ci-scheduler/cmd/probe). Parameter: github_runner_tools_image.
+{# Probe for runner availability (docs/spec/ci-runner.zh-TW.md; ci-scheduler/cmd/probe). Parameter: github_runner_tools_image.
       - ServiceAccount ci-probe: no token mounted; the probe only talks to GitHub, not to the kube API.
       - CronJob ci-probe: one round every 5 minutes; for each repo in turn it dispatches ci-probe.yml, measures the queue time and prints JSON to stdout.
           concurrencyPolicy Forbid: if the previous round has not finished, skip this one instead of stacking Pods. backoffLimit 0: do not rerun on failure (a rerun would

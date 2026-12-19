@@ -1,6 +1,6 @@
 ---
 name: create-prd
-description: 把一個新功能的想法問成標準 PRD，寫進 docs/PRD/。使用者說「建立 PRD」「寫需求文件」「我想做一個新功能」， 或要開始一個新功能卻還沒有 PRD 時使用。bug fix、refactor、純文件修改不需要 PRD；PRD 已經確認、要寫進 spec 時改用 prd-to-spec。
+description: 把一個新功能的想法問成標準 PRD，寫進 docs/prd/。使用者說「建立 PRD」「寫需求文件」「我想做一個新功能」， 或要開始一個新功能卻還沒有 PRD 時使用。bug fix、refactor、純文件修改不需要 PRD；PRD 已經確認、要寫進 spec 時改用 prd-to-spec。
 ---
 # 建立 PRD
 
@@ -14,14 +14,14 @@ PRD 是一份**變更提案**：這次要做什麼、不做什麼、怎樣算做
 
 ## 流程
 
-1. **問需求**：照 `docs/PRD/playbook.md`〈需求探索〉的七個問題分批問。需求探索一次只問 2～3 題，比協作慣例的上限（四題）少，因為這些是開放式問題。使用者一開始就回答過的題目跳過。
+1. **問需求**：照 `docs/prd/playbook.md`〈需求探索〉的七個問題分批問。需求探索一次只問 2～3 題，比協作慣例的上限（四題）少，因為這些是開放式問題。使用者一開始就回答過的題目跳過。
 2. **審邊界**：讀 `README.md` 與 `docs/spec/` 相關的檔案，再照 playbook〈邊界審查〉的面向追問：錯誤處理、上下游、權限與資料隔離、相容性。
-3. **建草稿**：複製 `docs/PRD/_template.md` 成 `docs/PRD/YYYY-MM-DD-<kebab-case>.md`（日期用 `date +%F` 取），status 留「草稿」。照範本註解把答案填進各區塊。
+3. **建草稿**：複製 `docs/prd/_template.md` 成 `docs/prd/YYYY-MM-DD-<kebab-case>.md`（日期用 `date +%F` 取），status 留「草稿」。照範本註解把答案填進各區塊。
 4. **補邊界條件**：重看 Given-When-Then 表，錯誤路徑、併發衝突、重複請求、權限不足各有沒有一列。沒有就補。
 5. **驗證**：
 
    ```bash
-   bash scripts/docs-governance-prd.sh validate docs/PRD/<檔名>.md
+   bash scripts/docs-governance-prd.sh validate docs/prd/<檔名>.md
    ```
 
    沒過就修到過。commit 時 pre-commit hook 會清掉範本的 HTML 註解並重產看板。

@@ -147,15 +147,15 @@ def test_overview_has_the_required_sections():
 
 
 def test_release_workflow_points_at_the_release_runbook():
-    """只用 main：release.yml 在 main 的 HEAD 打 tag，步驟寫在 runbook-release.md。"""
+    """只用 main：release.yml 在 main 的 HEAD 打 tag，步驟寫在 contributing/release.zh-TW.md。"""
     text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert "docs/runbook/runbook-release.md" in text
+    assert "docs/contributing/release.zh-TW.md" in text
     assert "ref: main" in text
 
 
 def test_release_runbook_is_the_main_only_version():
-    text = (ROOT / "docs" / "runbook" / "runbook-release.md").read_text(encoding="utf-8")
-    for needed in ("origin/main", "release.yml", "runbook-deploy.md"):
-        assert needed in text, f"runbook-release.md 少了 {needed}"
+    text = (ROOT / "docs" / "contributing" / "release.zh-TW.md").read_text(encoding="utf-8")
+    for needed in ("origin/main", "release.yml", "deploy.zh-TW.md"):
+        assert needed in text, f"release.zh-TW.md 少了 {needed}"
     # 只用 main：沒有 dev → main 的 release PR
     assert "dev → main" not in text

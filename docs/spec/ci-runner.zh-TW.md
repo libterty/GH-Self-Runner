@@ -2,7 +2,7 @@
 
 這份文件負責共用池本身：k3s 裡 namespace `ci-runners` 的 listener、依需求建出來的 runner Pod 與探測 CronJob，包括部署、排程、名額、權限、隔離、伸縮、升版、回退與移除；被服務的 repo 怎麼用開關在共用池與 GitHub-hosted 之間切換；listener 與探測的 PAT 怎麼加密放在管理者的 Mac、怎麼交給部署。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`，環境只有 `local`。
 
-主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.md`](./k3s-host.md)；Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard（由 `github_runner` role 部署與移除）見 [`observability.md`](./observability.md)〈CI 的告警與 dashboard〉與〈CI 內容的部署與移除〉。操作步驟見 [`../runbook/runbook-ci-runner.md`](../runbook/runbook-ci-runner.md) 與 [`../runbook/runbook-ci-runner-add-repo.md`](../runbook/runbook-ci-runner-add-repo.md)，決策理由見 [`../adr/`](../adr/)。給被服務的 repo 用的 workflow 範本在 `examples/consumer-workflows/`。
+主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)；Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard（由 `github_runner` role 部署與移除）見 [`observability.zh-TW.md`](observability.zh-TW.md)〈CI 的告警與 dashboard〉與〈CI 內容的部署與移除〉。操作步驟見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) 與 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)，決策理由見 [`../adr/`](../adr/)。給被服務的 repo 用的 workflow 範本在 `examples/consumer-workflows/`。
 
 ## 1. 核心名詞定義
 
@@ -90,7 +90,7 @@ GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deplo
 2. 檢查 repo 清單（名稱格式、不重複、跟 URL 的 repo 名稱相同）與資源總額（見〈資源上限〉），放不進就停下，什麼都還沒改。
 3. 不帶憑證讀 `https://api.github.com/repos/<owner>/<repo>`，每個 repo 都回 404 才當成 private；回 200 代表 public，其他狀態碼（含 403 的 rate limit）或連不上也停下，什麼都不部署。
 4. 取得 listener 的 PAT（加密檔、環境變數 `CI_LISTENER_PAT`、不回顯的提示，依序找）。都沒有就停下，叢集與主機都沒有改。
-5. 照 `bundle/ci-runner-image` 與 `bundle/ci-tools-image` 的紀錄匯入兩個映像（`roles/airgap_images`，見 [`k3s-host.md`](./k3s-host.md)〈airgap 匯入映像〉）。紀錄的內容不符 `<名稱>:<tag>` 的格式就停下，提示重跑 `make deploy-bundle`。
+5. 照 `bundle/ci-runner-image` 與 `bundle/ci-tools-image` 的紀錄匯入兩個映像（`roles/airgap_images`，見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)〈airgap 匯入映像〉）。紀錄的內容不符 `<名稱>:<tag>` 的格式就停下，提示重跑 `make deploy-bundle`。
 6. 套用 namespace `ci-runners`（Pod Security enforce、warn、audit 都是 `restricted`），再套用 ResourceQuota、ServiceAccount `ci-runner`、runner 的 NetworkPolicy、PriorityClass。
 7. 讀節點的 IPv4 InternalIP，套用 listener 與探測的 NetworkPolicy。
 8. 套用兩組 admission 規則（ValidatingAdmissionPolicy `ci-runner-pod-template` 與 `ci-listener-secrets`，各帶同名的 Binding），要在 listener 啟動前就生效。
@@ -125,7 +125,7 @@ GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deplo
 
 ### 換 PAT
 
-PAT 到期前、權限要調整，或懷疑外洩時，照 [`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈換 token〉換：
+PAT 到期前、權限要調整，或懷疑外洩時，照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)〈換 token〉換：
 
 1. 在 GitHub 建新的 PAT，`make ci-pat-store` 存進加密檔。
 2. `make deploy-runner ENV=<環境>`。PAT 的雜湊變了，Pod 範本的 annotation `gh-self-runner/pat-sha256` 跟著變，listener 重建。
@@ -327,7 +327,7 @@ ephemeral-storage 的 limits 合計比磁碟大：每個 runner 的 25Gi 寫在 
 
 - playbook 在套用前把「硬上限個 runner 加 listener 加探測」的 CPU、記憶體、ephemeral-storage 合計與 Pod 數算一遍，超過總額就停下。**ResourceQuota 擋的是新 Pod：超過總額時，多出來的 runner Pod 只是建不起來，listener 記 `pod_create_failed`，不會停下來。**
 - listener 的 Deployment 用 `Recreate`：20 個 runner、listener、探測都在時 Pod 數已滿，RollingUpdate 多出來的那一個 Pod 會被 quota 擋住。
-- runner、listener、探測都用 PriorityClass `ci-runner-low`：值 `-100`，比沒設 PriorityClass 的 Pod（0）低，`preemptionPolicy: Never`。節點資源不夠時 runner Pod 停在 Pending 等，不搶佔其他 Pod；kubelet 因記憶體吃緊要趕 Pod 時，同樣超用 requests 的情況下先趕 CI。kernel 的 OOM killer 不看 PriorityClass，看的是 QoS，見 [`k3s-host.md`](./k3s-host.md)〈資源保護〉。
+- runner、listener、探測都用 PriorityClass `ci-runner-low`：值 `-100`，比沒設 PriorityClass 的 Pod（0）低，`preemptionPolicy: Never`。節點資源不夠時 runner Pod 停在 Pending 等，不搶佔其他 Pod；kubelet 因記憶體吃緊要趕 Pod 時，同樣超用 requests 的情況下先趕 CI。kernel 的 OOM killer 不看 PriorityClass，看的是 QoS，見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)〈資源保護〉。
 - runner Pod 是 Burstable，kubelet 的 Memory QoS 替它設 `memory.high = request + 0.9 x (limit - request)`：記憶體逼近上限時先被拖慢，超過 `memory.max` 仍會被 OOM kill，那個 job 失敗。
 - 一個 job 寫超過 ephemeral-storage 的 limit 或 emptyDir 的 `sizeLimit` 時，kubelet 逐出那個 Pod。上限值是暫定，還沒依 nodefs 與資料目錄是否同一顆磁碟重訂。
 
@@ -372,7 +372,7 @@ GIVEN 某個被服務 repo 的 `CI_SELF_HOSTED` 是 `true`，WHEN listener 起�
 
 - 那個 repo 要上共用池的 job 一直排隊。
 - 那個 repo 的 required check 不會出結果，直到 GitHub 的排隊逾時（24 小時，未對照官方文件驗證）把 job 取消。
-- 探測逾時，「Runner cannot pick up jobs」告警在 15 分鐘內 Firing（見 [`observability.md`](./observability.md)〈CI 的告警與 dashboard〉）。
+- 探測逾時，「Runner cannot pick up jobs」告警在 15 分鐘內 Firing（見 [`observability.zh-TW.md`](observability.zh-TW.md)〈CI 的告警與 dashboard〉）。
 
 PAT 到期、被撤銷，或建立者失去 repo admin 時，listener 開不了 session、發不了 JIT 設定、REST 也查不到排隊，CI 一直排隊。
 
@@ -394,9 +394,9 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | 要做什麼 | 怎麼做 | 系統行為 |
 |---|---|---|
 | 拿掉一個 repo | 從 repo 清單拿掉，跑 `make deploy-runner` | listener 的設定少了那個 repo，listener 重建後不再連它的兩個 scale set。GitHub 上的兩個 scale set 不會自動刪 |
-| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）；印出要到 GitHub 手動刪除的 scale set；最後清 Grafana 裡 CI 的內容：先刪五條告警規則並確認 Grafana 已經沒有，才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失後刪空的 `CI` 資料夾（細節見 [`observability.md`](./observability.md)〈CI 內容的部署與移除〉；Grafana 不存在時只警告，Grafana 還是沒有 sidecar 的舊版時停下並要求先跑 `make deploy-observability`）。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼：加密檔弄丟或忘了 vault 密碼時仍然能移除 |
+| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，等最多 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）；印出要到 GitHub 手動刪除的 scale set；最後清 Grafana 裡 CI 的內容：先刪五條告警規則並確認 Grafana 已經沒有，才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失後刪空的 `CI` 資料夾（細節見 [`observability.zh-TW.md`](observability.zh-TW.md)〈CI 內容的部署與移除〉；Grafana 不存在時只警告，Grafana 還是沒有 sidecar 的舊版時停下並要求先跑 `make deploy-observability`）。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼：加密檔弄丟或忘了 vault 密碼時仍然能移除 |
 
-GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，移除時 playbook 不碰 GitHub，由 repo admin 照 [`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈全部移除〉在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
+GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，移除時 playbook 不碰 GitHub，由 repo admin 照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)〈全部移除〉在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
 
 **repo 要改成 public 之前，必須先從共用池拿掉那個 repo。** public repo 的 fork PR 可以在 runner Pod 裡執行程式碼，而改成 public 這個動作本身不會有任何警告。部署時的 private 檢查只在跑 `make deploy-runner` 那一刻有效，之後才改成 public 的 repo 不會被擋。
 
@@ -411,11 +411,11 @@ GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪，
 - `/etc/resolv.conf` 的 nameserver 剛好是 `1.1.1.1 8.8.8.8`，沒有 search domain。
 - `getent hosts api.github.com` 成功，連 `api.github.com:443` 成功。
 
-輸入怎麼填見 [`runbook-ci-runner.md`](../runbook/runbook-ci-runner.md)〈跑隔離的自我檢查〉。
+輸入怎麼填見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)〈跑隔離的自我檢查〉。
 
 ### 量排隊時間與 runner 能不能接 job
 
-量兩套分開的數字，只告警，不自動取消、不自動重跑。不接 GitHub 的 webhook：網路只放行連出去，webhook 打不進來。數字都以 JSON 事件印到 stdout，Alloy 收 `ci-runners` 的 Pod stdout 送 Loki，Grafana 的告警與 dashboard 直接查 Loki（見 [`observability.md`](./observability.md)）。
+量兩套分開的數字，只告警，不自動取消、不自動重跑。不接 GitHub 的 webhook：網路只放行連出去，webhook 打不進來。數字都以 JSON 事件印到 stdout，Alloy 收 `ci-runners` 的 Pod stdout 送 Loki，Grafana 的告警與 dashboard 直接查 Loki（見 [`observability.zh-TW.md`](observability.zh-TW.md)）。
 
 **runner 能不能接 job（探測）**
 
@@ -467,7 +467,7 @@ fine-grained PAT 若不被 `actions/scaleset` 接受，退路是不用 scale set
 
 ### 叢集裡的物件
 
-namespace `ci-runners` 裡的物件都帶 `gh-self-runner/managed-by: gh-self-runner`（見 [`k3s-host.md`](./k3s-host.md)〈label〉）：
+namespace `ci-runners` 裡的物件都帶 `gh-self-runner/managed-by: gh-self-runner`（見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)〈label〉）：
 
 | 物件 | 名稱 | 內容 |
 |---|---|---|
@@ -483,7 +483,7 @@ namespace `ci-runners` 裡的物件都帶 `gh-self-runner/managed-by: gh-self-ru
 | CronJob | `ci-probe` | 見〈量排隊時間與 runner 能不能接 job〉 |
 | Pod | runner，每個 job 一個 | 由 listener 建，label `app.kubernetes.io/name: ci-runner`、`app.kubernetes.io/component: runner`、`gh-self-runner/managed-by`、`gh-self-runner/scale-set: <scale set 名稱>`、`gh-self-runner/job-repo`、`gh-self-runner/job-ref`（listener 沒有傳，值是空的）、`gh-self-runner/job-event`（`push` 或 `pr`），以及同名的 annotation；環境變數 `GH_SELF_RUNNER_IMAGE`（runner 映像的名稱加 tag）、`GH_SELF_RUNNER_JOB_REPO`、`GH_SELF_RUNNER_JOB_REF`、`GH_SELF_RUNNER_JOB_EVENT`；映像是 runner 映像，`imagePullPolicy: Never` |
 
-`monitoring` namespace 裡有兩份 `github_runner` 放的 ConfigMap：`grafana-dashboard-ci-runner`（CI dashboard）與 `grafana-alert-ci-runner`（五條告警規則），帶 `gh-self-runner/managed-by`，Grafana 的 sidecar 收進去（見 [`observability.md`](./observability.md)〈CI 內容的部署與移除〉）。部署前會先確認 Grafana 有收它們的 sidecar，沒有就停下。
+`monitoring` namespace 裡有兩份 `github_runner` 放的 ConfigMap：`grafana-dashboard-ci-runner`（CI dashboard）與 `grafana-alert-ci-runner`（五條告警規則），帶 `gh-self-runner/managed-by`，Grafana 的 sidecar 收進去（見 [`observability.zh-TW.md`](observability.zh-TW.md)〈CI 內容的部署與移除〉）。部署前會先確認 Grafana 有收它們的 sidecar，沒有就停下。
 
 cluster 層級的物件：PriorityClass `ci-runner-low`；ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；ValidatingAdmissionPolicy 與 ValidatingAdmissionPolicyBinding `ci-runner-pod-template`、`ci-listener-secrets`。共用池在主機上不放任何檔案。
 
@@ -548,7 +548,7 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 - 排隊時間的對帳（2026-12-18）：同一個 push 的 `smoke`（`ubuntu-latest`，14:41:14 開始）沒有被報告，`lint`（`<repo>-push`，14:41:33 開始）由 14:45 那一輪報告（窗口 `[14:40, 14:45)`），14:50 那一輪沒有重複報 `lint`，只報 14:48:19 開始的 `ci-ok`。真實 API 回的 job `labels` 就是 scale set 名稱。
 - `runner-selftest.yml` 16 項全部通過（非 root、NoNewPrivs、沒有 ServiceAccount token、連不上 docker.sock、kill 得了子程序、連不上叢集與主機、DNS 只用公網 nameserver）。
 - Grafana 的 `CI` 資料夾有 dashboard「CI runner」與 5 條告警規則，規則的 health 都是 `ok`；dashboard 的 12 個查詢都不報錯，排隊時間、探測、名額這幾類有資料，失敗、取消、被 repo 上限擋下這三類的計數在當時沒有事件，是 0 筆。
-- `make remove-runner ENV=local` 刪掉 `ci-runners`、PriorityClass `ci-runner-low`、兩條 admission 規則與 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`，也清掉 Grafana 裡 CI 的五條告警規則、dashboard 與兩份 ConfigMap（Grafana 這段在 `local` 驗到哪裡見 [`observability.md`](./observability.md)〈驗證到哪裡〉）。
+- `make remove-runner ENV=local` 刪掉 `ci-runners`、PriorityClass `ci-runner-low`、兩條 admission 規則與 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`，也清掉 Grafana 裡 CI 的五條告警規則、dashboard 與兩份 ConfigMap（Grafana 這段在 `local` 驗到哪裡見 [`observability.zh-TW.md`](observability.zh-TW.md)〈驗證到哪裡〉）。
 
 `local` 驗不到、或還沒驗的：
 

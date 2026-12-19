@@ -36,7 +36,7 @@ body:
     id: prd
     attributes:
       label: PRD (maintainers)
-      description: Optional. Link to the PRD under `docs/PRD/` once one exists. Leave empty if you are not a maintainer.
+      description: Optional. Link to the PRD under `docs/prd/` once one exists. Leave empty if you are not a maintainer.
   - type: checkboxes
     id: checks
     attributes:

@@ -1,6 +1,6 @@
 """共用池的 Grafana 內容（dashboard 與告警規則）由 github_runner role 擁有。
 
-規格見 docs/spec/observability.md〈CI 的告警與 dashboard〉，決策見 docs/adr/0005。
+規格見 docs/spec/observability.zh-TW.md〈CI 的告警與 dashboard〉，決策見 docs/adr/0005。
 這裡驗：
 - 兩份 ConfigMap 的模板（帶 label、內容就是 repo 裡的檔案）與移除時只含 deleteRules 的那一份；
 - present：套用前先唯讀確認 Grafana 有兩個 sidecar，沒有就停；

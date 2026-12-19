@@ -283,7 +283,7 @@ def test_no_task_pulls_an_image_from_a_registry() -> None:
         assert not PULL.search(dump(task)), f"{rel(path)}: {task['name']}"
 
 
-# 例外：共用池部署前不帶憑證查 GitHub API，確認 repo 是 private（docs/spec/ci-runner.md
+# 例外：共用池部署前不帶憑證查 GitHub API，確認 repo 是 private（docs/spec/ci-runner.zh-TW.md
 # 〈部署與註冊〉）。只讀、不下載任何東西；映像仍然只從 bundle/ 匯入。只有這個 role，不擴大到別的
 OUTBOUND_ROLES = {"bundle", "github_runner"}
 
