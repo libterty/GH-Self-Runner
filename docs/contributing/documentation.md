@@ -45,8 +45,6 @@ Rules for each pair:
 - Images live in `docs/images/` and are shared by both languages, so the text inside an image is English. Translate the alt text.
 - No emoji in written docs. For emphasis use bold, or start the sentence with "Note:" or "Key:".
 
-During the migration to English, [`docs/.i18n-pending`](../.i18n-pending) lists the pages that have no English version yet. A listed page may miss one of its two files and may still be in Chinese, and it is not held to the sync rule. Once both files exist, remove its line; the check fails while a complete pair is still listed. While a page is on the list, English pages link its `.zh-TW.md` file.
-
 ## Refer to a section
 
 Refer to a section by path and anchor, for example `docs/spec/ci-runner.md#resource-limits`. The anchor is GitHub's slug of the heading: lowercase, punctuation removed, spaces turned into `-`, Chinese characters kept, and `-1`, `-2` appended to repeated headings.

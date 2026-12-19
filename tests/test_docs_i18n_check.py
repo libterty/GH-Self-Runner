@@ -162,10 +162,10 @@ def test_zh_page_linking_english_page_with_zh_version_fails(tmp_path):
 
 
 def test_zh_page_linking_english_only_page_is_fine(tmp_path):
-    write(tmp_path, {"docs/.i18n-pending": "docs/b.md\n"})
-    write(tmp_path, {"docs/b.md": "# 中文\n"})
+    write(tmp_path, {"docs/prd/b.md": "# T\n"})  # a PRD is exempt from pairing
     write(
-        tmp_path, pair("docs/a", zh_body="# 標題\n\n[b](./b.md)\n", en_body="# T\n\n[b](./b.md)\n")
+        tmp_path,
+        pair("docs/a", zh_body="# 標題\n\n[b](./prd/b.md)\n", en_body="# T\n\n[b](./prd/b.md)\n"),
     )
     code, failures, _ = run(tmp_path)
     assert (code, failures) == (0, [])
@@ -280,32 +280,22 @@ def test_other_frontmatter_fields_may_differ(tmp_path):
     assert run(tmp_path)[0] == 0
 
 
-# ---- pending list ----
+# ---- no transition list ----
 
 
-def test_pending_entry_exempts_missing_pair_and_content(tmp_path):
-    write(tmp_path, {"docs/.i18n-pending": "# comment\ndocs/a.md\ndocs/b.md\n"})
-    write(tmp_path, {"docs/a.zh-TW.md": "# 標題\n", "docs/b.md": "# 中文\n"})
-    code, failures, counts = run(tmp_path)
-    assert (code, failures) == (0, [])
-    assert counts[0] == 2
+def test_a_leftover_pending_file_exempts_nothing(tmp_path):
+    write(tmp_path, {"docs/.i18n-pending": "docs/a.md\ndocs/b.md\n"})
+    write(tmp_path, {"docs/a.zh-TW.md": "# 標題\n", "docs/b.md": "# T\n"})
+    code, failures, _ = run(tmp_path)
+    assert code == 1
+    assert any("docs/a.zh-TW.md: missing counterpart docs/a.md" in f for f in failures)
+    assert any("docs/b.md: missing counterpart docs/b.zh-TW.md" in f for f in failures)
+    assert not any(".i18n-pending" in f for f in failures)
 
 
-def test_pending_entry_with_a_matching_pair_must_be_removed(tmp_path):
-    write(tmp_path, pair("docs/a"))
-    write(tmp_path, {"docs/.i18n-pending": "docs/a.md\n"})
-    failed(tmp_path, needle="docs/.i18n-pending: docs/a.md: pair is complete, remove it")
-
-
-def test_pending_entry_with_both_files_but_different_structure_stays_exempt(tmp_path):
+def test_a_pair_with_different_structure_always_fails(tmp_path):
     write(tmp_path, pair("docs/a", en_body="# T\n", zh_body="# 標題\n\n## 節\n"))
-    write(tmp_path, {"docs/.i18n-pending": "docs/a.md\n"})
-    assert run(tmp_path)[0] == 0
-
-
-def test_pending_entry_naming_no_file_fails(tmp_path):
-    write(tmp_path, {"docs/.i18n-pending": "docs/gone.md\n"})
-    failed(tmp_path, needle="docs/gone.md: names no existing page")
+    assert run(tmp_path)[0] == 1
 
 
 # ---- strict sync ----
@@ -388,18 +378,6 @@ def test_staged_mode_ignores_a_broken_unstaged_draft(tmp_path):
     assert run(tmp_path, "--staged")[0] == 0
 
 
-def test_staged_mode_uses_the_staged_pending_list(tmp_path):
-    synced_repo(tmp_path)
-    write(tmp_path, {"docs/c.md": en("c")})
-    git(tmp_path, "add", "docs/c.md")
-    failed(tmp_path, "--staged", needle="docs/c.md: missing counterpart")
-    write(tmp_path, {"docs/.i18n-pending": "docs/c.md\n"})  # not staged: does not count
-    failed(tmp_path, "--staged", needle="docs/c.md: missing counterpart")
-    git(tmp_path, "add", "docs/.i18n-pending")
-    write(tmp_path, {"docs/.i18n-pending": ""})  # emptied in the working tree only
-    assert run(tmp_path, "--staged")[0] == 0
-
-
 def test_staged_mode_ignores_untracked_counterpart_in_working_tree(tmp_path):
     synced_repo(tmp_path)
     write(tmp_path, {"docs/c.md": en("c")})
@@ -439,13 +417,11 @@ def test_delete_must_happen_on_both_sides(tmp_path):
     assert run(tmp_path, "main")[0] == 0
 
 
-def test_pending_and_exempt_pages_skip_sync(tmp_path):
+def test_exempt_pages_skip_sync(tmp_path):
     repo(
         tmp_path,
         {
             **pair("docs/b"),
-            "docs/.i18n-pending": "docs/p.md\n",
-            "docs/p.zh-TW.md": "# 中文\n",
             "docs/prd/x.md": "# T\n",
             "docs/spec/_template.md": "# T\n",
         },
@@ -453,7 +429,7 @@ def test_pending_and_exempt_pages_skip_sync(tmp_path):
     git(tmp_path, "checkout", "-q", "-b", "topic")
     write(
         tmp_path,
-        {"docs/p.zh-TW.md": "# 改\n", "docs/prd/x.md": "# U\n", "docs/spec/_template.md": "# U\n"},
+        {"docs/prd/x.md": "# U\n", "docs/spec/_template.md": "# U\n"},
     )
     git(tmp_path, "commit", "-qam", "edit exempt")
     assert run(tmp_path, "main")[0] == 0
