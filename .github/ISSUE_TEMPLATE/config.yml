@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/libterty/GH-Self-Runner/security/advisories/new
     about: Do not open a public issue for security problems. Report them privately here.
   - name: Documentation
-    url: https://github.com/libterty/GH-Self-Runner/tree/main/docs
+    url: https://github.com/libterty/GH-Self-Runner/blob/main/docs/README.md
     about: Setup, operation and contribution guides.
