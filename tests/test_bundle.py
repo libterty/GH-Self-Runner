@@ -1,7 +1,8 @@
-"""bundle role 與 bundle.yml：在 Mac（localhost）打包 airgap 要用的東西。
+"""bundle role and bundle.yml: package everything airgap needs on the Mac (localhost).
 
-task 逐個走訪、when 與模板用 jinja2 實際求值，不跑 docker、skopeo 或 helm，也不連外網。
-runner 映像的 tag、tarball 與紀錄檔的斷言在 test_ci_runner_image.py。
+Tasks are walked one by one, and when and templates are evaluated with jinja2; no docker, skopeo or
+helm runs and nothing touches the internet.
+Assertions on the runner image tag, tarball and record file are in test_ci_runner_image.py.
 """
 
 from __future__ import annotations
@@ -32,7 +33,8 @@ BUNDLE_DEFAULTS = ROLES / "bundle" / "defaults" / "main.yml"
 BUNDLE_YML = ROOT / "bundle.yml"
 Task = dict[str, Any]
 
-# 打包的第三方映像：每份清單的名稱。images.yml 多了一份而這裡沒列，會被 test_packs_exactly 抓到
+# Third-party images that are packed: the name of each list. If images.yml gains a list that is not
+# listed here, test_packs_exactly catches it
 IMAGE_LISTS = ["lgtm_images"]
 
 
@@ -42,7 +44,7 @@ def _tasks() -> list[Task]:
 
 def _named(prefix: str) -> Task:
     matches = [t for t in _tasks() if t["name"].startswith(prefix)]
-    assert len(matches) == 1, f"{prefix!r} 找到 {len(matches)} 個"
+    assert len(matches) == 1, f"{prefix!r} matched {len(matches)} times"
     return matches[0]
 
 
@@ -58,7 +60,8 @@ def _defaults() -> dict[str, Any]:
 
 
 def _variables() -> dict[str, Any]:
-    """group_vars 與 bundle 的 defaults 合併後的變數，playbook_dir 當成 repo 根目錄。"""
+    """Variables after merging group_vars and the bundle defaults, with playbook_dir as the repo
+    root."""
     merged: dict[str, Any] = {"playbook_dir": str(ROOT)}
     for path in sorted(GROUP_VARS.glob("*.yml")):
         merged.update(load_yaml(path))
@@ -67,7 +70,8 @@ def _variables() -> dict[str, Any]:
 
 
 def _render(template: str, **extra: Any) -> str:
-    """把一個值反覆 render 到不再含 {{（變數互相引用時要多輪）。"""
+    """Render a value repeatedly until it no longer contains {{ (variables that reference each other
+    need several passes)."""
     variables = {**_variables(), **extra}
     text = template
     for _ in range(6):
@@ -86,7 +90,9 @@ def test_bundle_yml_runs_only_the_bundle_role_on_localhost() -> None:
     (play,) = playbook_plays(BUNDLE_YML)
     assert play["hosts"] == "localhost"
     assert play["connection"] == "local"
-    assert play.get("become") is not True, "打包不需要 root，也不准用 root 跑 docker build"
+    assert play.get("become") is not True, (
+        "packaging does not need root, and docker build must not run as root"
+    )
     assert play["roles"] == [{"role": "bundle"}]
 
 
@@ -98,19 +104,22 @@ def test_bundle_uses_skopeo_oci_archive_and_buildx_and_writes_to_tmp_first() -> 
     assert "docker://" in skopeo[0] and "oci-archive:" in skopeo[0] and "@" in skopeo[0]
     assert ".tar.tmp" in skopeo[0]
     builds = [t for t in texts if "docker buildx build" in t]
-    assert len(builds) == 2  # runner 與工具映像
+    assert len(builds) == 2  # the runner image and the tool image
     for build in builds:
         assert "dest=" in build and ".tmp" in build
-    # 寫完才改成正式檔名：中途失敗不會留下一個看起來完整的 tarball
+    # Rename to the final name only after writing: a mid-way failure does not leave a tarball that
+    # looks complete
     renames = [t for t in texts if t.startswith("mv ") and ".tmp" in t]
     assert len(renames) == 3
     for task in tasks:
         if argv_text(task).startswith(("skopeo copy", "docker buildx build")):
-            assert "creates" in task[module_of(task)]  # 已經有正式檔案就不重做
+            assert (
+                "creates" in task[module_of(task)]
+            )  # the final file already exists, so do not redo it
 
 
 # ---------------------------------------------------------------------------
-# 打包的第三方映像：images.yml 每份清單的聯集
+# Third-party images that are packed: the union of every list in images.yml
 # ---------------------------------------------------------------------------
 
 THIRD_PARTY_TASKS = (
@@ -122,22 +131,23 @@ THIRD_PARTY_TASKS = (
 
 def test_bundle_packs_exactly_the_union_of_image_lists() -> None:
     images = group_vars("images.yml")
-    # 一：images.yml 有的清單就是 IMAGE_LISTS，沒有漏掉的
+    # One: the lists in images.yml are exactly IMAGE_LISTS, none missing
     assert sorted(images) == sorted(IMAGE_LISTS)
-    # 二：三個 task 都迴圈同一個變數，那個變數是每份清單的聯集
+    # Two: all three tasks loop over the same variable, and that variable is the union of every list
     variable = _defaults()["bundle_third_party_images"]
     for name in IMAGE_LISTS:
         assert re.search(rf"\b{name}\b", variable), name
     assert len(re.findall(r"\b\w+_images\b", variable)) == len(IMAGE_LISTS), variable
     for prefix in THIRD_PARTY_TASKS:
         assert _named(prefix)["loop"] == "{{ bundle_third_party_images }}", prefix
-    # 三：求值之後，打包的 ref 一個不少、沒有重複，也不含本機 build 的映像（那兩個另外 build）
+    # Three: after evaluation, no packed ref is missing or duplicated, and none is a locally built
+    # image (those two are built separately)
     packed = jinja_env().compile_expression(variable.strip().removeprefix("{{").removesuffix("}}"))(
         **{name: images[name] for name in IMAGE_LISTS}
     )
     refs = [image["ref"] for image in packed]
     expected = sorted(image["ref"] for name in IMAGE_LISTS for image in images[name])
-    print(f"打包 {len(refs)} 個第三方映像，images.yml 共 {len(expected)} 個")
+    print(f"packed {len(refs)} third-party images, images.yml has {len(expected)} in total")
     assert len(expected) == 5
     assert sorted(refs) == expected
     assert len(set(refs)) == len(refs)
@@ -145,7 +155,7 @@ def test_bundle_packs_exactly_the_union_of_image_lists() -> None:
 
 
 # ---------------------------------------------------------------------------
-# helm、k3s、chart：下載、驗 sha256
+# helm, k3s, charts: download and verify sha256
 # ---------------------------------------------------------------------------
 
 
@@ -172,7 +182,8 @@ def _k3s_role_copy(name: str) -> dict[str, str]:
 
 
 def _render_arch(source: str, arch: str) -> str:
-    """bundle 的路徑用 item、role 的路徑用 host_arch：同一個架構代進去要得到同一個路徑。"""
+    """The bundle paths use item and the role paths use host_arch: the same architecture must
+    produce the same path."""
     versions = _versions()
     return render_string(
         source,
@@ -186,7 +197,8 @@ def _render_arch(source: str, arch: str) -> str:
 
 
 def test_the_bundle_downloads_k3s_and_helm_for_every_host_architecture() -> None:
-    """bundle.yml 不讀 inventory，所以每個架構都下載；部署時依 host_arch 取用。"""
+    """bundle.yml does not read the inventory, so it downloads every architecture; a deploy picks
+    one by host_arch."""
     versions = _versions()
     assert versions["bundle_host_archs"] == HOST_ARCHS
     assert set(versions["k3s_binary_names"]) == set(HOST_ARCHS)
@@ -200,7 +212,8 @@ def test_the_bundle_downloads_k3s_and_helm_for_every_host_architecture() -> None
 
 
 def test_each_architecture_has_its_own_bundle_paths() -> None:
-    """同一個 bundle 目錄同時放兩種架構：每個下載與解壓縮的路徑都要帶架構，不互相覆蓋。"""
+    """One bundle directory holds both architectures: every download and extraction path must
+    include the architecture so they do not overwrite each other."""
     paths: dict[str, list[str]] = {}
     for arch in HOST_ARCHS:
         paths[arch] = [
@@ -276,7 +289,8 @@ def test_the_k3s_binary_name_follows_the_host_architecture() -> None:
     assert versions["k3s_binary_names"] == {"amd64": "k3s", "arm64": "k3s-arm64"}
     assert versions["k3s_binary_name"] == "{{ k3s_binary_names[host_arch] }}"
     assert versions["host_arch"] == "amd64"
-    # 映像維持 amd64：images.yml 的 digest 與 Dockerfile 的底層映像都是 linux/amd64
+    # Images stay amd64: the digests in images.yml and the Dockerfile base images are all
+    # linux/amd64
     assert versions["image_arch"] == "amd64"
     assert "target_arch" not in versions
 
@@ -301,9 +315,10 @@ def test_the_helm_directory_for_the_version_is_created_before_unpacking() -> Non
 
 
 def test_a_new_helm_version_is_unpacked_again_and_installed() -> None:
-    """creates 與 helm role 的 src 都要含 helm_version。
+    """Both creates and the helm role's src must contain helm_version.
 
-    不含的話升版後舊的 helm 還在，不會重新解壓縮，主機也會繼續裝到舊版。
+    Otherwise after an upgrade the old helm is still there, is not extracted again, and the host
+    keeps installing the old version.
     """
     unpack = _named("Unpack helm for each host architecture")["ansible.builtin.command"]
     assert "{{ helm_version }}" in unpack["creates"]
@@ -324,10 +339,10 @@ def test_bundle_pulls_the_pinned_lgtm_charts_and_checks_each_sha256() -> None:
     assert verify["changed_when"] is False
     assert verify["check_mode"] is False
     assert "lgtm_charts[item].sha256" in verify["ansible.builtin.command"]["stdin"]
-    # 下載在核對之前，SHA256SUMS 最後才寫（涵蓋 charts/）
+    # Download comes before verification, and SHA256SUMS is written last (it covers charts/)
     assert _index("Download each LGTM chart") < _index("Verify the sha256 of each LGTM chart")
     assert _index("Verify the sha256 of each LGTM chart") < _index("Write SHA256SUMS")
-    # 打包的 chart 清單跟觀測元件安裝的是同一份
+    # The packed chart list is the same one the observability components install
     assert group_vars("lgtm.yml")["lgtm_releases"] == list(
         group_vars("versions.yml")["lgtm_charts"]
     )
@@ -342,7 +357,8 @@ def test_bundle_saves_the_lgtm_images_like_the_other_third_party_images() -> Non
 
 
 # ---------------------------------------------------------------------------
-# SHA256SUMS：奇怪的檔名、只在真的有變時回報 changed、涵蓋 chart 與映像
+# SHA256SUMS: odd file names, report changed only when something really changed, covers charts and
+# images
 # ---------------------------------------------------------------------------
 
 
@@ -380,10 +396,12 @@ def test_sha256sums_handles_odd_file_names_and_only_reports_a_real_change(tmp_pa
         "ci-runner-image",
         "images/a b.tar",
         "images/c.tar",
-    ]  # 不含 .tmp 與 SHA256SUMS 自己，路徑相對於 bundle_dir
+    ]  # excludes .tmp and SHA256SUMS itself, paths relative to bundle_dir
     before = (tmp_path / "SHA256SUMS").stat().st_mtime_ns
     second = _run_sums(tmp_path)
-    assert "changed" not in second  # 內容沒變：不換檔、不回報 changed
+    assert (
+        "changed" not in second
+    )  # content unchanged: the file is not replaced and changed is not reported
     assert (tmp_path / "SHA256SUMS").stat().st_mtime_ns == before
     (tmp_path / "images" / "c.tar").write_text("three")
     assert "changed" in _run_sums(tmp_path)
@@ -402,12 +420,12 @@ def test_the_chart_tarballs_land_in_sha256sums(tmp_path: Path) -> None:
         line.split(maxsplit=1)[1].lstrip("*")
         for line in (tmp_path / "SHA256SUMS").read_text().splitlines()
     ]
-    print(f"SHA256SUMS 有 {len(paths)} 行：{paths}")
+    print(f"SHA256SUMS has {len(paths)} lines: {paths}")
     assert len(paths) == 3
     for name in chart_files:
         assert f"charts/{name}" in paths
     assert "images/docker.io_grafana_loki_3.6.11.tar" in paths
-    # airgap_images 與 observability_fs 靠「charts/<檔名>」這個路徑格式找那一行
+    # airgap_images and observability_fs find that line through the "charts/<file name>" path format
     chart_task = tasks_in(ROLES / "observability_fs" / "tasks" / "chart.yml")[1]
     assert "'  charts/'" in str(chart_task["ansible.builtin.assert"]["that"])
 
@@ -422,8 +440,8 @@ def test_the_bundle_tools_are_checked_before_downloading_anything() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 權限：umask 是 002 時，skopeo、docker 寫出的檔案是 group 可寫，
-# airgap_images 匯入前的檢查會擋下來（以前的部署實際遇到）
+# Permissions: when umask is 002, files written by skopeo and docker are group-writable,
+# and the check before the airgap_images import rejects them (seen in an earlier deploy)
 # ---------------------------------------------------------------------------
 
 
@@ -438,7 +456,7 @@ def test_bundle_files_are_made_private_before_sha256sums() -> None:
     assert _index("Move the finished CI tools tarball into place") < _index(
         "Take group and other access off every bundle file"
     )
-    # SHA256SUMS 自己也不能是 group 可寫
+    # SHA256SUMS itself must not be group-writable either
     assert "umask 077" in _sums_command()
 
 
@@ -467,7 +485,7 @@ def test_the_private_step_fixes_umask_002_files_and_only_reports_a_real_change(
     assert "images/a.tar" in first
     assert loose.stat().st_mode & 0o777 == 0o600
     assert tight.stat().st_mode & 0o777 == 0o600
-    assert run().strip() == ""  # 第二次沒有要改的：不回報 changed
+    assert run().strip() == ""  # nothing to change the second time: changed is not reported
     task = _named("Take group and other access off every bundle file")
     assert "stdout" in str(task["changed_when"])
 
@@ -486,9 +504,10 @@ def test_sha256sums_is_written_without_group_write_under_umask_002(tmp_path: Pat
 
 
 def test_skopeo_keeps_the_registry_manifest_so_the_pinned_digest_still_matches() -> None:
-    # registry 上是 Docker v2 manifest 的映像（例如 Loki、Grafana），
-    # 存成 oci-archive 時 skopeo 預設會轉成 OCI manifest，digest 就跟 images.yml 釘的不一樣，
-    # airgap_images 的 digest 檢查會擋下來（以前的部署實際遇到）
+    # For an image whose manifest on the registry is Docker v2 (for example Loki, Grafana),
+    # skopeo converts it to an OCI manifest by default when saving as oci-archive, so the digest
+    # differs from the one pinned in images.yml,
+    # and the airgap_images digest check rejects it (seen in an earlier deploy)
     argv = _named("Save each third-party image as an OCI archive")["ansible.builtin.command"][
         "argv"
     ]
@@ -500,7 +519,7 @@ def test_skopeo_keeps_the_registry_manifest_so_the_pinned_digest_still_matches()
 
 
 # ---------------------------------------------------------------------------
-# 工具映像（images/ci-tools/、ci-scheduler/）：建置、紀錄檔、tag
+# Tool images (images/ci-tools/, ci-scheduler/): build, record file, tag
 # ---------------------------------------------------------------------------
 
 TOOLS_DOCKERFILE = ROOT / "images" / "ci-tools" / "Dockerfile"
@@ -524,8 +543,8 @@ def _tools_tag(dockerfile: str, sources_hash: str) -> str:
 def test_the_tools_tag_is_a_12_char_hash_of_the_dockerfile_and_the_sources() -> None:
     tag = _tools_tag("FROM x", "aaaa")
     assert re.fullmatch(r"[0-9a-f]{12}", tag), tag
-    assert _tools_tag("FROM y", "aaaa") != tag  # Dockerfile 變了
-    assert _tools_tag("FROM x", "bbbb") != tag  # ci-scheduler/ 變了
+    assert _tools_tag("FROM y", "aaaa") != tag  # the Dockerfile changed
+    assert _tools_tag("FROM x", "bbbb") != tag  # ci-scheduler/ changed
     assert _tools_tag("FROM x", "aaaa") == tag
 
 
@@ -558,11 +577,11 @@ def test_the_tools_sources_hash_changes_with_the_file_contents(tmp_path: Path) -
     first = run()
     assert re.fullmatch(r"[0-9a-f]{64}", first), first
     (src / "cmd" / "probe" / "main_test.go").write_text("package main // edited\n")
-    assert run() == first  # 測試檔不影響映像
+    assert run() == first  # test files do not affect the image
     (src / "cmd" / "probe" / "main.go").write_text("package main // edited\n")
     assert run() != first
     (src / "go.mod").write_text("module x\n")
-    assert run() != first  # 新增檔案也算
+    assert run() != first  # adding a file counts too
 
 
 def test_bundle_builds_the_tools_image_from_the_scheduler_dir_and_writes_the_record() -> None:
@@ -620,7 +639,7 @@ def _from_lines(path: Path) -> list[str]:
 
 def test_every_from_of_the_tools_dockerfile_is_pinned_by_digest() -> None:
     froms = _from_lines(TOOLS_DOCKERFILE)
-    print(f"FROM 共 {len(froms)} 行：{froms}")
+    print(f"FROM has {len(froms)} lines: {froms}")
     assert len(froms) == 2
     for line in froms:
         assert re.search(r"@sha256:[0-9a-f]{64}( AS \w+)?$", line), line
@@ -631,14 +650,14 @@ def test_the_tools_dockerfile_builds_a_static_binary_into_a_nonroot_distroless_i
     builder, final = _from_lines(TOOLS_DOCKERFILE)
     match = re.search(r"golang:(\d+)\.(\d+)", builder)
     assert match, builder
-    assert (int(match[1]), int(match[2])) >= (1, 27)  # actions/scaleset 需要 go 1.27 以上
+    assert (int(match[1]), int(match[2])) >= (1, 27)  # actions/scaleset needs go 1.27 or newer
     assert builder.endswith(" AS builder") or " AS builder" in builder
     assert "gcr.io/distroless/static-debian12:nonroot@sha256:" in final
     assert "CGO_ENABLED=0" in text
     assert "go build" in text and "./cmd/..." in text
     assert "/listener" in text and "/probe" in text
     assert re.search(r"^USER 65532:65532$", text, re.MULTILINE)
-    assert "ENTRYPOINT" not in text  # Pod 的 command 指定 /listener 或 /probe
+    assert "ENTRYPOINT" not in text  # the Pod's command specifies /listener or /probe
     assert "How to look it up" in text and re.search(r"20\d\d-\d\d-\d\d", text)
 
 

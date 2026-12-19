@@ -1,4 +1,5 @@
-"""ci-scheduler/（CI runner 的 listener 與探測，Go）接進 make check 與 make doctor。"""
+"""ci-scheduler/ (the CI runner's listener and probe, in Go) is wired into make check and make
+doctor."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ GO_MOD = REPO_ROOT / "ci-scheduler" / "go.mod"
 
 def _target_line(name: str) -> str:
     match = re.search(rf"^{name}:(.*)$", MAKEFILE.read_text(encoding="utf-8"), re.MULTILINE)
-    assert match, f"Makefile 沒有 {name} 這個 target"
+    assert match, f"the Makefile has no {name} target"
     return match.group(1)
 
 
@@ -25,7 +26,8 @@ def test_go_check_formats_vets_and_tests_with_the_race_detector() -> None:
     recipe = text.split("\ngo-check:\n", 1)[1].split("\n\n", 1)[0]
     assert "gofmt -l" in recipe
     assert "go vet ./..." in recipe
-    # 有 cgo 就帶 -race；沒有 C 編譯器（self-hosted runner）時改跑不帶 -race，並印出原因
+    # With cgo, pass -race; without a C compiler (self-hosted runner) run without -race and print
+    # the reason
     assert 'if [ "$$(go env CGO_ENABLED)" = 1 ]; then' in recipe
     assert "go test -race ./...;" in recipe
     assert "go test ./...;" in recipe

@@ -37,7 +37,7 @@ PRD、spec、ADR 怎麼新增，以及腳本會檢查的格式，寫在各目錄
 
 每一對的規則：
 
-- 第一行（有 frontmatter 的話放在 frontmatter 後面）是切換列。英文頁是 `**English** | [繁體中文](./page.zh-TW.md)`，zh-TW 頁是 `[English](./page.md) | **繁體中文**`。
+- 第一行（有 frontmatter 的話放在 frontmatter 後面）是切換列。英文頁是 `**English** | [<zh-TW name>](./page.zh-TW.md)`，zh-TW 頁是 `[English](./page.md) | **<zh-TW name>**`，其中 `<zh-TW name>` 是語言名稱「Traditional Chinese」的繁體中文寫法。
 - 英文頁只連英文頁，切換列是唯一的例外。zh-TW 頁連到的頁面有 `.zh-TW.md` 時，一律連 `.zh-TW.md`。
 - 兩頁的結構要一樣：各層標題的數量、fenced code block 的數量、圖片目標、施工標籤、frontmatter 的 `status` 與 `date` 都相同。
 - **兩種語言在同一個變更裡一起改。** 只改一邊，檢查就會失敗。改名與刪除也要兩個檔案一起。

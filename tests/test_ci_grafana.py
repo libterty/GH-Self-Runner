@@ -1,13 +1,18 @@
-"""共用池的 Grafana 內容（dashboard 與告警規則）由 github_runner role 擁有。
+"""The pool's Grafana content (dashboards and alert rules) is owned by the github_runner role.
 
-規格見 docs/spec/observability.md#ci-alerts-and-dashboard，決策見 docs/adr/0005。
-這裡驗：
-- 兩份 ConfigMap 的模板（帶 label、內容就是 repo 裡的檔案）與移除時只含 deleteRules 的那一份；
-- present：套用前先唯讀確認 Grafana 有兩個 sidecar，沒有就停；
-- absent：先刪規則、確認 Grafana 真的沒有了、才刪 ConfigMap，再等 dashboard 消失、刪空的 CI 資料夾；
-- 進 Grafana 容器跑的 API 腳本（files/grafana_api.py），用本機的假 Grafana 實際跑。
-刻意不測、只能在部署環境驗的：kubectl exec 進原生 sidecar、sidecar 實際同步與 reload、
-Grafana 對 deleteRules 與資料夾刪除的實際行為（docs/spec/observability.md#verification-status）。
+The spec is docs/spec/observability.md#ci-alerts-and-dashboard, the decision is docs/adr/0005.
+What is verified here:
+- the templates of the two ConfigMaps (with labels, content equal to the files in the repo), and on
+removal the one that holds only deleteRules;
+- present: before applying, read-only check that Grafana has both sidecars, and stop if not;
+- absent: delete the rules first, confirm Grafana really has none, only then delete the ConfigMaps,
+then wait for the dashboard to disappear and delete the empty CI folder;
+- the API script that runs inside the Grafana container (files/grafana_api.py), run for real against
+a local fake Grafana.
+Deliberately not tested, only verifiable in a deployed environment: kubectl exec into the native
+sidecar, the sidecar's actual sync and reload,
+and Grafana's actual behavior for deleteRules and folder deletion
+(docs/spec/observability.md#verification-status).
 """
 
 from __future__ import annotations
@@ -56,7 +61,7 @@ UIDS = [
     "ci-runner-pod-unschedulable",
 ]
 BOTH = "grafana grafana-init-sc-alerts grafana-init-sc-dashboard"
-# 移除前查到的規則狀態：rc 1 是還有規則，rc 0 是已經都沒了
+# Rule state queried before removal: rc 1 means rules still exist, rc 0 means they are all gone
 PRESENT = {"github_runner_grafana_rules_present": {"rc": 1}}
 GONE = {"github_runner_grafana_rules_present": {"rc": 0}}
 
@@ -76,7 +81,8 @@ def _vars(**overrides: Any) -> dict[str, Any]:
 
 
 def _lookup(variables: dict[str, Any]) -> Any:
-    """Ansible 的 lookup：file 讀控制端的檔案，template 用同一組變數渲染模板；去掉結尾換行。"""
+    """Ansible's lookup: file reads a file on the control node, template renders a template with the
+    same variables; the trailing newline is stripped."""
 
     def lookup(kind: str, path: str) -> str:
         if kind == "ansible.builtin.template":
@@ -89,7 +95,7 @@ def _lookup(variables: dict[str, Any]) -> Any:
 
 def _named(path: Path, name: str) -> Task:
     matches = [t for t in tasks_in(path) if t["name"] == name]
-    assert len(matches) == 1, f"{path.name}: {name!r} 找到 {len(matches)} 個"
+    assert len(matches) == 1, f"{path.name}: {name!r} matched {len(matches)} times"
     return matches[0]
 
 
@@ -98,7 +104,7 @@ def _names(path: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# ConfigMap 的模板
+# ConfigMap templates
 # ---------------------------------------------------------------------------
 
 
@@ -140,14 +146,16 @@ def test_the_dashboard_and_the_alerts_become_two_labelled_configmaps_in_monitori
         lgtm["lgtm_grafana_alert_label"]: "true",
         "gh-self-runner/managed-by": "gh-self-runner",
     }
-    # dashboard 放進哪個資料夾由 ConfigMap 自己帶：observability 的 values 裡沒有 CI 的名稱
+    # Which folder the dashboard goes into is carried by the ConfigMap itself: the observability
+    # values hold no CI names
     assert dashboard["metadata"]["annotations"] == {
         lgtm["lgtm_grafana_folder_annotation"]: runner["github_runner_grafana_folder"],
     }
 
 
 def test_the_dashboard_label_is_the_one_the_old_configmap_had() -> None:
-    """升級時 sidecar 認領同名、同 label 的既有 ConfigMap，不會多出第二份 dashboard。"""
+    """On upgrade the sidecar claims the existing ConfigMap with the same name and label, so no
+    second dashboard appears."""
     assert (
         group_vars("lgtm.yml")["lgtm_grafana_dashboard_label"] == "gh-self-runner/grafana-dashboard"
     )
@@ -172,9 +180,10 @@ def test_the_configmaps_hold_the_dashboard_file_and_the_rendered_alerts() -> Non
 
 
 def test_the_configmap_keeps_go_templates_quotes_and_backslashes_intact() -> None:
-    """告警的 annotation 可以寫 Grafana 的 Go 模板（兩個左大括號）：ConfigMap 原樣帶過去，
-    不再經過 chart 的 tpl，所以不需要避開。"""
-    tricky = 'apiVersion: 1\n# {{ $labels.repo }} "引號" \\ 反斜線\n'
+    """Alert annotations may use Grafana Go templates (two left braces): the ConfigMap passes them
+    through unchanged,
+    they no longer go through the chart's tpl, so they need no escaping."""
+    tricky = 'apiVersion: 1\n# {{ $labels.repo }} "quote" \\ backslash\n'
     key = group_vars("github_runner.yml")["github_runner_grafana_alerts_key"]
 
     def lookup(kind: str, path: str) -> str:
@@ -200,7 +209,8 @@ def test_the_removal_configmap_has_the_same_name_labels_and_key_but_only_delete_
     lgtm = group_vars("lgtm.yml")
     doc = _delete_only()
     same = _configmaps()[runner["github_runner_grafana_alerts_configmap"]]
-    # 同名、同 label、同 key：sidecar 把檔案換掉，不是多放一個檔案（兩個檔案的規則會互相衝突）
+    # Same name, same label, same key: the sidecar replaces the file instead of adding another (two
+    # files' rules would conflict)
     assert doc["metadata"] == same["metadata"]
     assert list(doc["data"]) == list(same["data"])
     content = yaml.safe_load(doc["data"][runner["github_runner_grafana_alerts_key"]])
@@ -233,7 +243,7 @@ def test_the_alert_file_and_the_dashboard_folder_are_the_same_folder() -> None:
 
 
 # ---------------------------------------------------------------------------
-# present：套用前先唯讀確認 Grafana 有兩個 sidecar
+# present: before applying, read-only check that Grafana has both sidecars
 # ---------------------------------------------------------------------------
 
 
@@ -253,7 +263,8 @@ def test_present_checks_grafana_before_it_changes_anything_and_applies_at_the_en
         for t in _present()
         if t.get("ansible.builtin.include_tasks") == "grafana_apply.yml"
     )
-    # 檢查在任何寫入之前（PAT 都問完、映像還沒匯入），套用在共用池都部署完之後
+    # The check comes before any write (all PATs asked, images not imported yet); the apply comes
+    # after the whole shared pool is deployed
     assert names.index("Stop when there is no listener PAT") < names.index(check)
     assert names.index(check) < names.index("Import the runner image from the bundle")
     assert names.index(apply) > names.index("Deploy the probe")
@@ -283,13 +294,15 @@ def test_the_check_is_read_only_and_survives_a_missing_cluster() -> None:
     [
         (BOTH, False, False),
         ("grafana grafana-init-sc-dashboard grafana-init-sc-alerts", False, False),
-        # Deployment 不存在（--ignore-not-found 印空）：observability 還沒裝
+        # The Deployment does not exist (--ignore-not-found prints nothing): observability is not
+        # installed yet
         ("", False, True),
-        # 舊版的 release：有 Deployment，沒有 sidecar
+        # An old release: there is a Deployment but no sidecars
         ("grafana", False, True),
         ("grafana grafana-init-sc-dashboard", False, True),
         ("grafana grafana-init-sc-alerts", False, True),
-        # dry-run 不停：這次部署不會改叢集，observability 可能是同一次 site.yml 才裝的
+        # A dry run does not stop: this deploy does not change the cluster, and observability may be
+        # installed in the same site.yml run
         ("", True, False),
         ("grafana", True, False),
     ],
@@ -338,7 +351,8 @@ def test_the_apply_renders_both_configmaps_first_and_uses_kube() -> None:
 
 
 # ---------------------------------------------------------------------------
-# absent：刪規則、確認、才刪 ConfigMap，再等 dashboard、刪空的資料夾
+# absent: delete rules, confirm, only then delete the ConfigMaps, then wait for the dashboard and
+# delete the empty folder
 # ---------------------------------------------------------------------------
 
 REMOVE = TASKS / "grafana_remove.yml"
@@ -366,8 +380,10 @@ def test_without_grafana_only_the_stale_configmaps_are_removed_and_it_says_so() 
     assert when_holds(warn, **base, github_runner_grafana_read={"stdout": ""})
     assert not when_holds(warn, **base, github_runner_grafana_read={"stdout": BOTH})
     assert not when_holds(warn, **{**_vars(), "kube_cluster_reachable": False})
-    # Deployment 不在，但 namespace 可能還在、ConfigMap 可能還在：之後裝 observability 會把它們
-    # 重新放進 Grafana，所以照樣刪（--ignore-not-found，兩個都不在也不會失敗）
+    # The Deployment is gone, but the namespace and ConfigMaps may still be there: installing
+    # observability later would
+    # put them back into Grafana, so delete them anyway (--ignore-not-found, so it does not fail
+    # when both are absent)
     delete = _named(REMOVE, "Delete the leftover Grafana ConfigMaps when Grafana is gone")
     argv = delete["ansible.builtin.command"]["argv"]
     assert kubectl_verb(argv_text(delete)) == "delete"
@@ -394,14 +410,15 @@ def test_an_old_grafana_without_sidecars_stops_after_the_pool_is_gone() -> None:
     assert not holds("grafana")
     assert not holds("grafana grafana-init-sc-dashboard")
     assert "make deploy-observability" in stop["ansible.builtin.assert"]["fail_msg"]
-    # Grafana 根本不在時不是這個停點（那是上面那條警告）
+    # This is not the stop point when Grafana is absent altogether (that is the warning above)
     base = {**_vars(), "kube_cluster_reachable": True}
     assert not when_holds(stop, **base, github_runner_grafana_read={"stdout": ""})
     assert when_holds(stop, **base, github_runner_grafana_read={"stdout": "grafana"})
 
 
 def _flow() -> list[Task]:
-    """有 Grafana 時才走的那一串（都帶 github_runner_grafana_has_sidecars 之類的條件）。"""
+    """The chain that runs only when Grafana exists (all carry conditions such as
+    github_runner_grafana_has_sidecars)."""
     return tasks_in(REMOVE)
 
 
@@ -412,12 +429,15 @@ def test_the_removal_runs_in_the_order_delete_confirm_then_remove() -> None:
         "Render the alert ConfigMap that only deletes the rules",
         "Find out whether the cluster can be read",
         "Read the sidecars of the Grafana Deployment",
-        # 規則已經沒了就不再建 deleteRules 那一份：重跑移除時 changed=0
+        # If the rules are already gone, do not build the deleteRules-only ConfigMap again:
+        # changed=0 when removal is rerun
         "Check whether Grafana still has the CI alert rules",
-        # 先把 ConfigMap 換成只有 deleteRules 的那一份：sidecar 寫檔並 reload，Grafana 才會刪規則
+        # First replace the ConfigMap with the deleteRules-only one: the sidecar writes the file and
+        # reloads, and only then does Grafana delete the rules
         "Replace the alert ConfigMap with one that only deletes the rules",
         "Wait until Grafana has deleted every alert rule",
-        # 確認之後才刪 ConfigMap：檔案消失不會讓 Grafana 刪 provisioning 建的規則
+        # Delete the ConfigMap only after confirming: a file disappearing does not make Grafana
+        # delete provisioned rules
         "Delete the alert ConfigMap",
         "Delete the dashboard ConfigMap",
         "Wait until Grafana has deleted the dashboard",
@@ -436,7 +456,7 @@ def test_the_rule_removal_is_applied_through_kube_from_a_rendered_fact() -> None
     assert apply["vars"]["kube_manifest"] == "{{ github_runner_grafana_delete_manifest }}"
     names = _names(REMOVE)
     assert names.index(render["name"]) < names.index(apply["name"])
-    # 只在 Grafana 有 sidecar 時才做
+    # Done only when Grafana has the sidecars
     ready = {**_vars(), "kube_cluster_reachable": True, **PRESENT}
     assert when_holds(apply, **ready, github_runner_grafana_read={"stdout": BOTH})
     assert not when_holds(apply, **ready, github_runner_grafana_read={"stdout": ""})
@@ -451,8 +471,9 @@ def _exec_argv(task: Task) -> list[str]:
 
 def test_every_api_call_goes_through_the_alerts_sidecar_with_the_script_on_stdin() -> None:
     calls = [t for t in _flow() if "exec" in argv_text(t).split()[:3]]
-    print(f"進 Grafana 容器的 task：{[t['name'] for t in calls]}")
-    # 先查規則、等規則消失、等 dashboard 消失、刪資料夾
+    print(f"tasks that run in the Grafana container: {[t['name'] for t in calls]}")
+    # First query the rules, wait for them to disappear, wait for the dashboard to disappear, delete
+    # the folder
     assert len(calls) == 4
     for task in calls:
         argv = _exec_argv(task)
@@ -460,7 +481,8 @@ def test_every_api_call_goes_through_the_alerts_sidecar_with_the_script_on_stdin
         assert argv[argv.index("--namespace") + 1] == "{{ lgtm_namespace }}"
         assert argv[argv.index("--container") + 1] == "{{ github_runner_grafana_alerts_sidecar }}"
         assert "deployment/{{ github_runner_grafana_deployment }}" in argv
-        # 腳本從 stdin 讀（python3 -），帳密只在容器自己的環境變數裡，不經過 Ansible
+        # The script is read from stdin (python3 -), and the credentials exist only in the
+        # container's own environment variables, not through Ansible
         dash = argv.index("--", argv.index("--container"))
         assert argv[dash + 1 : dash + 3] == ["python3", "-"]
         assert "grafana_api.py" in task["ansible.builtin.command"]["stdin"]
@@ -481,8 +503,11 @@ def test_the_rules_are_confirmed_gone_with_a_bounded_retry_and_failure_is_loud()
         runner["github_runner_grafana_alerts_wait_retries"]
         * runner["github_runner_grafana_wait_delay_seconds"]
     )
-    assert 30 <= total <= 300, "有逾時，但不能短到來不及 reload"
-    # rc 1 是「還在」：繼續等；0 成功、2 是真的出錯：不重試，直接進 failed_when
+    assert 30 <= total <= 300, (
+        "there is a timeout, but it must not be so short that reload cannot finish"
+    )
+    # rc 1 means "still there": keep waiting; 0 is success and 2 is a real error: do not retry, go
+    # straight to failed_when
     until = jinja_env().compile_expression(wait["until"])
     assert [until(**{wait["register"]: {"rc": rc}}) for rc in (0, 1, 2)] == [True, False, True]
     failed = jinja_env().compile_expression(wait["failed_when"])
@@ -532,7 +557,7 @@ def test_the_ci_folder_is_deleted_by_title_only_when_empty_and_a_leftover_only_w
     argv = _exec_argv(delete)
     assert argv[argv.index("-") + 1] == "delete-empty-folder"
     assert argv[argv.index("-") + 2] == "{{ github_runner_grafana_folder }}"
-    # 3 是資料夾裡還有東西：不是錯誤，警告並留著
+    # 3 means the folder still has content: not an error, warn and keep it
     assert delete["failed_when"] == f"{delete['register']}.rc not in [0, 3]"
     warn = _named(REMOVE, "Warn that the CI folder was kept")
     assert "[WARNING]" in warn["ansible.builtin.debug"]["msg"]
@@ -546,23 +571,26 @@ def test_the_ci_folder_is_deleted_by_title_only_when_empty_and_a_leftover_only_w
     done = {**base, delete["register"]: {"rc": 0, "stdout": "deleted"}}
     assert when_holds(warn, **kept)
     assert not when_holds(warn, **done)
-    # --check 時 command 沒有執行，不看它的結果
+    # Under --check the command did not run, so do not look at its result
     assert not when_holds(warn, **{**kept, "ansible_check_mode": True})
 
 
 def test_a_second_removal_skips_the_delete_rules_configmap_when_the_rules_are_gone() -> None:
-    """重跑 make remove-runner：規則上一次就刪掉了。
+    """Rerun make remove-runner: the rules were already deleted last time.
 
-    不再建只有 deleteRules 的那一份再刪掉，第二次跑 changed=0。
+    It does not build the deleteRules-only ConfigMap and delete it again, so the second run has
+    changed=0.
     """
     check = _named(REMOVE, "Check whether Grafana still has the CI alert rules")
     argv = _exec_argv(check)
     assert argv[argv.index("-") + 1] == "alert-rules-gone"
     assert check["register"] == "github_runner_grafana_rules_present"
     assert check["changed_when"] is False
-    # 唯讀，--check 也要查，dry-run 才看得出會不會改
+    # Read-only, so it is also queried under --check, letting a dry run show whether anything would
+    # change
     assert check["check_mode"] is False
-    # 0 都沒了、1 還有：兩個都是正常結果；2 是連不上或帳密不對
+    # 0 means all gone and 1 means some remain: both are normal results; 2 means unreachable or
+    # wrong credentials
     assert check["failed_when"] == f"{check['register']}.rc not in [0, 1]"
     base = {
         **_vars(),
@@ -579,8 +607,10 @@ def test_a_second_removal_skips_the_delete_rules_configmap_when_the_rules_are_go
         task = _named(REMOVE, name)
         assert when_holds(task, **base, **PRESENT), name
         assert not when_holds(task, **base, **GONE), name
-    # 刪 ConfigMap 與資料夾不看這個結果：上一次中斷時它們可能還在，留著會被 sidecar 放回 Grafana。
-    # 東西不在時 --ignore-not-found 沒有輸出、資料夾腳本不印「已刪除」，都不算 changed
+    # Deleting the ConfigMaps and the folder does not look at this result: they may still be there
+    # after an interrupted run, and leaving them lets the sidecar put them back into Grafana.
+    # When the objects are absent, --ignore-not-found prints nothing and the folder script does not
+    # print "deleted", so neither counts as changed
     for name in ("Delete the alert ConfigMap", "Delete the dashboard ConfigMap"):
         task = _named(REMOVE, name)
         assert when_holds(task, **base, **GONE), name
@@ -588,7 +618,8 @@ def test_a_second_removal_skips_the_delete_rules_configmap_when_the_rules_are_go
 
 
 def test_the_removal_does_nothing_without_a_readable_cluster_and_respects_check_mode() -> None:
-    """--check 時 command 預設跳過，不刪也不 exec；只有讀叢集那一步（check_mode: false）會跑。"""
+    """Under --check the command is skipped by default, so nothing is deleted or exec'd; only the
+    cluster read step (check_mode: false) runs."""
     unreachable = {**_vars(), "kube_cluster_reachable": False, "ansible_check_mode": True}
     for task in _flow():
         module = module_of(task)
@@ -600,13 +631,14 @@ def test_the_removal_does_nothing_without_a_readable_cluster_and_respects_check_
             assert not when_holds(
                 task, **unreachable, **PRESENT, github_runner_grafana_read={"stdout": BOTH}
             )
-    # 讀叢集的 task 不會被當成有變更
+    # A task that reads the cluster is not counted as a change
     read = _named(REMOVE, "Read the sidecars of the Grafana Deployment")
     assert read["changed_when"] is False
 
 
 def test_the_waits_do_not_run_in_check_mode_because_nothing_was_deleted() -> None:
-    """等待的 task 是唯讀的：--check 沒有真的刪，等不到規則消失，會空等到逾時才失敗。"""
+    """The wait tasks are read-only: under --check nothing was really deleted, so the rules never
+    disappear and the wait would idle until the timeout and then fail."""
     for name in (
         "Wait until Grafana has deleted every alert rule",
         "Wait until Grafana has deleted the dashboard",
@@ -626,14 +658,14 @@ def test_no_removal_task_leaks_the_admin_credentials() -> None:
 
 
 # ---------------------------------------------------------------------------
-# files/grafana_api.py：用本機的假 Grafana 實際跑
+# files/grafana_api.py: run for real against a local fake Grafana
 # ---------------------------------------------------------------------------
 
 PASSWORD = "s3cr3t-not-in-output"
 
 
 class FakeGrafana:
-    """只實作腳本會打的幾個 endpoint；狀態由測試設定。"""
+    """Implements only the few endpoints the script calls; state is set by the test."""
 
     def __init__(self) -> None:
         self.rules: set[str] = set()
@@ -647,7 +679,8 @@ class FakeGrafana:
         self.requests: list[str] = []
         self.auth_seen: set[str] = set()
         self.fail_auth = False
-        # 這些路徑（不含 query）回 404 或回錯的格式，模擬清單查詢失敗
+        # These paths (without the query) return 404 or a wrong format, simulating a failed list
+        # query
         self.missing: set[str] = set()
         self.wrong_shape: set[str] = set()
 
@@ -657,7 +690,7 @@ def grafana() -> Iterator[tuple[FakeGrafana, str]]:
     state = FakeGrafana()
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *_args: Any) -> None:  # 不印每筆請求
+        def log_message(self, *_args: Any) -> None:  # do not print each request
             return
 
         def _send(self, status: int, body: Any) -> None:
@@ -721,7 +754,8 @@ def grafana() -> Iterator[tuple[FakeGrafana, str]]:
 
 
 def _run(url: str, *args: str, user: str = "admin") -> subprocess.CompletedProcess[str]:
-    """跟 kubectl exec 一樣：腳本從 stdin 讀，帳密只在環境變數。"""
+    """Like kubectl exec: the script reads from stdin, and the credentials are only in environment
+    variables."""
     env = {
         **{k: v for k, v in os.environ.items() if k in {"PATH", "SYSTEMROOT"}},
         "REQ_USERNAME": user,
@@ -745,7 +779,7 @@ def test_alert_rules_gone_succeeds_only_when_every_rule_is_404(
     state, url = grafana
     done = _run(url, "alert-rules-gone", ",".join(UIDS))
     assert done.returncode == 0, done.stdout + done.stderr
-    # 每條規則都問過：樣本數與還在的數量都印出來
+    # Every rule is queried: print both the sample count and the number still present
     assert sum(1 for r in state.requests if "/alert-rules/" in r) == len(UIDS)
     assert f"{len(UIDS)}" in done.stdout
 
@@ -758,7 +792,8 @@ def test_alert_rules_gone_succeeds_only_when_every_rule_is_404(
 def test_alert_rules_gone_with_no_uid_is_an_error_not_a_pass(
     grafana: tuple[FakeGrafana, str],
 ) -> None:
-    """兩邊都是空集合時差集也是空的，看起來像全部確認過了：沒給 uid 一律當錯誤。"""
+    """When both sides are empty the difference is empty too and looks like everything was
+    confirmed: a missing uid is always an error."""
     _, url = grafana
     result = _run(url, "alert-rules-gone")
     assert result.returncode == 2
@@ -844,7 +879,7 @@ def test_a_folder_that_still_holds_anything_is_kept(
     result = _run(url, "delete-empty-folder", "CI")
     assert result.returncode == 3, result.stdout + result.stderr
     assert state.deleted == []
-    assert result.stdout.strip(), "要印出裡面有什麼，警告才有用"
+    assert result.stdout.strip(), "it must print what is inside, or the warning is useless"
 
 
 def test_only_an_actual_folder_deletion_reports_changed(grafana: tuple[FakeGrafana, str]) -> None:
@@ -900,7 +935,8 @@ LISTS = [
 def test_a_failed_listing_stops_the_folder_deletion(
     grafana: tuple[FakeGrafana, str], path: str, broken: str
 ) -> None:
-    """清單查不到（404）或格式不對，不能當成「這類東西沒有」：資料夾可能不是空的，不刪。"""
+    """If the list cannot be read (404) or has the wrong format, it must not be treated as "none of
+    this kind": the folder may not be empty, so do not delete it."""
     state, url = grafana
     state.folders = [{"uid": "abc", "title": "CI"}]
     getattr(state, broken).add(path)

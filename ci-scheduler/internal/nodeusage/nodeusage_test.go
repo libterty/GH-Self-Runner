@@ -89,7 +89,7 @@ func TestReadComputesUsageFromTheSummaryAndTheNodeCapacity(t *testing.T) {
 	if s.Err != nil {
 		t.Fatalf("unexpected err: %v", s.Err)
 	}
-	// 2 GiB ÷ 8 GiB = 25%；2e9 nanocores ÷ (8 cores × 1e9) = 25%
+	// 2 GiB ÷ 8 GiB = 25%; 2e9 nanocores ÷ (8 cores × 1e9) = 25%
 	if s.MemoryAvailablePercent != 25 || s.CPUUsedPercent != 25 {
 		t.Fatalf("got mem=%v cpu=%v", s.MemoryAvailablePercent, s.CPUUsedPercent)
 	}

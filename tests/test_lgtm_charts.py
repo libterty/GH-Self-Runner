@@ -1,11 +1,14 @@
-"""Loki、Grafana、Alloy 三個 chart 在 roles/observability_fs 的 values 之下 render 出來的東西。
+"""What the Loki, Grafana and Alloy charts render under the values in roles/observability_fs.
 
-儲存用 filesystem（local-path 的 PVC），不用物件儲存、不建任何 S3 的 Secret。
-Alloy 只收 Pod 的 log 送 Loki：不開 OTLP、不 scrape metric。
-測試用 helm pull 拉 versions.yml 固定的版本到暫存目錄（核對 sha256），再 helm template。
-需要 helm 與外網：本機沒有 helm 或拉不到時略過，CI（CI=true）沒有 helm 或拉不到就失敗，
-略過的 render 測試不能當成通過。Alloy 的設定另外用 `alloy validate` 驗語法，同樣的規則（需要 docker
-與外網拉 alloy 映像）。
+Storage is the filesystem (a local-path PVC), with no object storage and no S3 Secret at all.
+Alloy only collects Pod logs and sends them to Loki: no OTLP, no metric scraping.
+The tests helm pull the versions pinned in versions.yml into a temp directory (verifying sha256),
+then helm template.
+They need helm and the internet: when helm is missing or the pull fails locally they skip, and on CI
+(CI=true) a missing helm or failed pull fails,
+since a skipped render test cannot count as a pass. Alloy's config is also syntax-checked with
+`alloy validate`, under the same rule (it needs docker
+and the internet to pull the alloy image).
 """
 
 import hashlib
@@ -23,8 +26,14 @@ from helpers import GROUP_VARS, ROLES, group_vars, render_docs, render_template
 
 if shutil.which("helm") is None:
     if os.environ.get("CI"):
-        pytest.fail("CI 上沒有 helm，render 測試不能當成通過。", pytrace=False)
-    pytest.skip("沒有 helm，略過觀測元件 chart 的 render 測試。", allow_module_level=True)
+        pytest.fail(
+            "helm is not available on CI, so the render tests cannot count as passed.",
+            pytrace=False,
+        )
+    pytest.skip(
+        "helm is not available, skipping the render tests of the observability charts.",
+        allow_module_level=True,
+    )
 
 Doc = dict[str, Any]
 RELEASES = ["loki", "grafana", "alloy"]
@@ -48,7 +57,8 @@ def _variables() -> dict[str, Any]:
 
 @pytest.fixture(scope="session")
 def charts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """helm pull 固定版本，sha256 跟 versions.yml 不符一律失敗（不論本機或 CI）。"""
+    """helm pull a pinned version; a sha256 that differs from versions.yml always fails (locally or
+    on CI)."""
     directory = tmp_path_factory.mktemp("lgtm-charts")
     pinned = group_vars("versions.yml")["lgtm_charts"]
     found: dict[str, Path] = {}
@@ -72,10 +82,10 @@ def charts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
             timeout=180,
         )
         if pulled.returncode != 0:
-            _unavailable(f"helm pull {chart['name']} 失敗：{pulled.stderr.strip()}")
+            _unavailable(f"helm pull {chart['name']} failed: {pulled.stderr.strip()}")
         path = directory / f"{chart['name']}-{chart['version']}.tgz"
         assert hashlib.sha256(path.read_bytes()).hexdigest() == chart["sha256"], (
-            f"{path.name} 的 sha256 跟 versions.yml 不一樣"
+            f"the sha256 of {path.name} differs from versions.yml"
         )
         found[release] = path
     return found
@@ -122,7 +132,7 @@ def rendered(
             check=False,
             timeout=120,
         )
-        assert run.returncode == 0, f"{release}：{run.stderr}"
+        assert run.returncode == 0, f"{release}: {run.stderr}"
         docs = [d for d in yaml.safe_load_all(run.stdout) if d]
         result[release] = Rendered(values, docs, run.stdout)
     return result
@@ -143,10 +153,11 @@ def _containers(docs: list[Doc]) -> Iterator[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 不用物件儲存
+# No object storage
 # ---------------------------------------------------------------------------
 
-# 不分大小寫。\bs3\b 抓 s3 這個字（不會抓到 sha256 之類的雜湊或 ss3x 這種夾在字母數字裡的）
+# Case-insensitive. \bs3\b catches the word s3 (not hashes like sha256, nor ss3x sandwiched between
+# letters and digits)
 FORBIDDEN = re.compile(
     r"\bs3\b|seaweed|s3_access_key|s3_secret|access_key_id|secret_access_key|aws_access|"
     r"s3forcepathstyle|bucket_lookup_type",
@@ -204,11 +215,12 @@ def test_the_role_templates_do_not_mention_object_storage_either() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 映像：tag 加 digest，跟 images.yml 一致
+# Images: tag plus digest, matching images.yml
 # ---------------------------------------------------------------------------
 
 IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$")
-# 只用 digest、不帶 tag 的映像：chart 把 tag 放進 label，tag 加 digest 會讓 label 不合法
+# Images with only a digest and no tag: the chart puts the tag into a label, and tag plus digest
+# would make the label invalid
 DIGEST_ONLY = {"docker.io/grafana/alloy"}
 
 
@@ -219,14 +231,17 @@ def _expected_image(item: dict[str, str]) -> str:
 
 def test_every_image_in_every_chart_is_a_tag_plus_digest(rendered: dict[str, Rendered]) -> None:
     images = [c["image"] for r in rendered.values() for c in _containers(r.docs)]
-    assert len(images) >= 4, "找不到 container，walk 的方式可能不對"
+    assert len(images) >= 4, "no container found, the walk may be wrong"
     for image in images:
         assert IMAGE.match(image), image
 
 
-# k8s 的 label 值：最多 63 字，只能有英數、-、_、.，頭尾是英數（可以是空字串）。
-# helm template 不檢查，API server 才擋：Alloy 的 chart 拿 image.tag 當 app.kubernetes.io/version，
-# tag 欄位寫成 tag@digest 時整個 install 被拒（以前的部署實際遇到）
+# k8s label values: at most 63 characters, only alphanumerics, -, _, ., starting and ending with an
+# alphanumeric (may be an empty string).
+# helm template does not check this, only the API server rejects it: the Alloy chart uses image.tag
+# as app.kubernetes.io/version,
+# and when the tag field is written as tag@digest the whole install is rejected (seen in an earlier
+# deploy)
 LABEL_VALUE = re.compile(r"^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$")
 
 
@@ -245,8 +260,8 @@ def _labels(node: Any) -> Iterator[tuple[str, str]]:
 def test_every_rendered_label_value_is_valid(rendered: dict[str, Rendered]) -> None:
     labels = [(release, k, v) for release, r in rendered.items() for k, v in _labels(r.docs)]
     bad = [(release, k, v) for release, k, v in labels if len(v) > 63 or not LABEL_VALUE.match(v)]
-    print(f"檢查了 {len(labels)} 個 label，不合法的 {len(bad)} 個")
-    assert len(labels) > 20, "找不到 label，walk 的方式可能不對"
+    print(f"checked {len(labels)} labels, {len(bad)} invalid")
+    assert len(labels) > 20, "no label found, the walk may be wrong"
     assert bad == []
 
 
@@ -255,7 +270,8 @@ def test_the_rendered_images_are_exactly_the_ones_images_yml_pins(
 ) -> None:
     pinned = {_expected_image(i) for i in group_vars("images.yml")["lgtm_images"]}
     used = {c["image"] for r in rendered.values() for c in _containers(r.docs)}
-    # 少一個：Pod 會卡在 ErrImageNeverPull；多一個：打包了用不到的映像
+    # One too few: the Pod gets stuck at ErrImageNeverPull; one too many: an image that is never
+    # used is packed
     assert used == pinned
 
 
@@ -266,7 +282,7 @@ def test_no_container_pulls_from_a_registry(rendered: dict[str, Rendered]) -> No
 
 
 # ---------------------------------------------------------------------------
-# Loki、Grafana
+# Loki, Grafana
 # ---------------------------------------------------------------------------
 
 
@@ -335,7 +351,8 @@ def test_grafana_reads_its_admin_password_from_the_secret_not_from_values(
         if "valueFrom" in e and "secretKeyRef" in e["valueFrom"]
     }
     assert refs["GF_SECURITY_ADMIN_PASSWORD"] == {"name": secret_name, "key": "admin-password"}
-    # chart 自己不產 admin 的 Secret（那個 Secret 由 Ansible 產生隨機值）
+    # The chart does not produce the admin Secret itself (Ansible generates that Secret with a
+    # random value)
     assert [d for d in grafana.kind("Secret") if d["metadata"]["name"] == secret_name] == []
 
 
@@ -351,12 +368,12 @@ def test_grafana_has_only_the_loki_datasource(rendered: dict[str, Rendered]) -> 
 
 
 # ---------------------------------------------------------------------------
-# Alloy 的 RBAC 與埠
+# Alloy's RBAC and ports
 # ---------------------------------------------------------------------------
 
 
 def test_alloy_can_only_read_pods(rendered: dict[str, Rendered]) -> None:
-    """Pod 的 get、list、watch（discovery）。沒有 nodes、沒有 secrets。"""
+    """A Pod's get, list, watch (discovery). No nodes, no secrets."""
     alloy = rendered["alloy"]
     (role,) = alloy.kind("ClusterRole")
     granted = {
@@ -378,7 +395,7 @@ def test_alloy_opens_no_otlp_port(rendered: dict[str, Rendered]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Alloy 的設定
+# Alloy's config
 # ---------------------------------------------------------------------------
 
 
@@ -388,18 +405,18 @@ def _alloy_config(rendered: dict[str, Rendered]) -> str:
 
 
 def _block(config: str, header: str) -> str:
-    """取出 `header { ... }` 整個區塊（用大括號配對）。"""
+    """Extract a whole `header { ... }` block (matching braces)."""
     start = config.index(header)
     depth = 0
     for index in range(config.index("{", start), len(config)):
         depth += {"{": 1, "}": -1}.get(config[index], 0)
         if depth == 0:
             return config[start : index + 1]
-    raise AssertionError(f"{header} 的大括號沒有配對")
+    raise AssertionError(f"the braces of {header} do not match")
 
 
 def test_alloy_only_ships_pod_logs_to_loki(rendered: dict[str, Rendered]) -> None:
-    """設定裡只有 log 的那條路：沒有 OTLP、沒有 metric 的 scrape 與 remote_write。"""
+    """The config has only the log path: no OTLP, no metric scrape or remote_write."""
     config = _alloy_config(rendered)
     code = "\n".join(line for line in config.splitlines() if not line.lstrip().startswith("//"))
     for absent in ("otelcol.", "prometheus.", "mimir", "tempo"):
@@ -429,7 +446,7 @@ def test_logs_are_read_from_var_log_pods_and_sent_to_loki(rendered: dict[str, Re
     assert "loki.monitoring.svc.cluster.local:3100/loki/api/v1/push" in config
     (daemonset,) = rendered["alloy"].kind("DaemonSet")
     spec = daemonset["spec"]["template"]["spec"]
-    # log 只掛 /var/log/pods，不掛整個 /var/log；再加上 Alloy 自己的 storage path
+    # Logs mount only /var/log/pods, not the whole /var/log; plus Alloy's own storage path
     host_paths = [v["hostPath"]["path"] for v in spec["volumes"] if "hostPath" in v]
     assert sorted(host_paths) == sorted(["/var/log/pods", _variables()["lgtm_alloy_storage_dir"]])
     (agent,) = [c for c in spec["containers"] if c["name"] == "alloy"]
@@ -456,10 +473,15 @@ def _alloy_validate(config: str, tmp_path: Path) -> subprocess.CompletedProcess[
 @pytest.fixture(scope="module")
 def alloy_validator(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], Any]:
     if shutil.which("docker") is None:
-        _unavailable("沒有 docker，不能用 alloy validate 驗設定檔語法。")
+        _unavailable(
+            "docker is not available, so the config syntax cannot be checked with alloy validate."
+        )
     probe = subprocess.run(["docker", "info"], capture_output=True, check=False, timeout=60)
     if probe.returncode != 0:
-        _unavailable("docker daemon 沒有在跑，不能用 alloy validate 驗設定檔語法。")
+        _unavailable(
+            "the docker daemon is not running, "
+            "so the config syntax cannot be checked with alloy validate."
+        )
     directory = tmp_path_factory.mktemp("alloy")
 
     def run(config: str) -> subprocess.CompletedProcess[str]:
@@ -473,15 +495,15 @@ def test_alloy_accepts_the_config(
 ) -> None:
     result = alloy_validator(_alloy_config(rendered))
     if "Unable to find image" in result.stderr and "failed" in result.stderr:
-        _unavailable(f"拉不到 alloy 映像：{result.stderr.strip()}")
+        _unavailable(f"cannot pull the alloy image: {result.stderr.strip()}")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_alloy_validate_rejects_a_broken_config(alloy_validator: Callable[[str], Any]) -> None:
-    """負面對照：validate 真的會擋錯，不是永遠回傳 0。"""
+    """Negative control: validate really rejects errors and does not always return 0."""
     result = alloy_validator('prometheus.scrape "x" {\n  not_a_field = 1\n}\n')
     if "Unable to find image" in result.stderr and "failed" in result.stderr:
-        _unavailable(f"拉不到 alloy 映像：{result.stderr.strip()}")
+        _unavailable(f"cannot pull the alloy image: {result.stderr.strip()}")
     assert result.returncode != 0
 
 
@@ -494,7 +516,7 @@ def test_the_replacements_only_use_the_dollar_digit_form(rendered: dict[str, Ren
 
 
 # ---------------------------------------------------------------------------
-# 使用統計回報都關掉
+# Turn off usage statistics reporting
 # ---------------------------------------------------------------------------
 
 
@@ -520,7 +542,7 @@ def test_grafana_reporting_and_update_checks_are_off(rendered: dict[str, Rendere
 
 
 # ---------------------------------------------------------------------------
-# 寫入上限（推測值，放在 group_vars）
+# Write limits (an estimate, kept in group_vars)
 # ---------------------------------------------------------------------------
 
 
@@ -544,7 +566,7 @@ def test_the_limits_are_marked_as_guesses_next_to_the_numbers() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Alloy 的 securityContext 與掛載
+# Alloy's securityContext and mounts
 # ---------------------------------------------------------------------------
 
 
@@ -565,9 +587,12 @@ def test_alloy_drops_everything_it_does_not_need(rendered: dict[str, Rendered]) 
     assert not context.get("privileged")
 
 
-# --storage.path 在容器裡的位置（chart 的預設值）。loki.source.file 的 positions 在底下。
-# 不能放在映像的 /var/lib/alloy 底下：那層只給映像裡的 alloy 使用者，Alloy 以 root 跑但拿掉了所有
-# capability，進不去，啟動時 mkdir 失敗、CrashLoopBackOff（以前的部署實際遇到）。/tmp 是 1777。
+# Where --storage.path is in the container (the chart's default). loki.source.file's positions are
+# under it.
+# It must not be under the image's /var/lib/alloy: that layer is only for the alloy user in the
+# image, and Alloy runs as root with all
+# capabilities dropped, so it cannot get in, mkdir fails at startup, and it ends in CrashLoopBackOff
+# (seen in an earlier deploy). /tmp is 1777.
 ALLOY_STORAGE = "/tmp/alloy"
 
 
@@ -577,8 +602,10 @@ def test_alloy_storage_path_sits_under_a_directory_root_can_enter_without_capabi
 
 
 def test_alloy_keeps_its_storage_path_on_the_host(rendered: dict[str, Rendered]) -> None:
-    """loki.source.file 的 positions 在 --storage.path 底下；放 emptyDir 的話 Pod 重建就清掉，
-    Alloy 會從頭重讀每個 Pod 的 log，舊的那些被 Loki 以 entry too far behind 拒收。"""
+    """loki.source.file's positions are under --storage.path; with an emptyDir they are cleared when
+    the Pod is recreated,
+    and Alloy rereads every Pod's logs from the start, with the old ones rejected by Loki as entry
+    too far behind."""
     spec = _pod_spec(rendered)
     agent = _agent(rendered)
     assert f"--storage.path={ALLOY_STORAGE}" in agent["args"]
@@ -620,9 +647,9 @@ def test_every_host_path_but_the_storage_path_is_mounted_read_only(
         if m["name"] in host_volumes
     ]
     writable = [m["mountPath"] for m in mounts if m.get("readOnly") is not True]
-    print(f"主機目錄的掛載 {len(mounts)} 個，可寫的 {len(writable)} 個：{writable}")
+    print(f"host directory mounts: {len(mounts)}, writable: {len(writable)}: {writable}")
     assert len(mounts) == 2
-    # 唯一可寫的主機目錄是 Alloy 的 storage path（positions）
+    # The only writable host directory is Alloy's storage path (positions)
     assert writable == [ALLOY_STORAGE]
     propagations = {m.get("mountPropagation", "None") for m in mounts}
     assert "Bidirectional" not in propagations
@@ -637,8 +664,9 @@ def test_alloy_still_runs_in_its_own_network_and_pid_namespaces(
 
 
 # ---------------------------------------------------------------------------
-# Grafana 的 sidecar：CI 的 dashboard 與告警規則由 github_runner role 放進 ConfigMap，
-# observability 不帶任何 CI 內容
+# Grafana's sidecar: CI dashboards and alert rules are put into ConfigMaps by the github_runner
+# role,
+# and observability carries no CI content
 # ---------------------------------------------------------------------------
 
 SIDECARS = {"grafana-init-sc-dashboard": 8084, "grafana-init-sc-alerts": 8081}
@@ -654,7 +682,7 @@ def _env(container: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_the_grafana_values_carry_no_ci_content(rendered: dict[str, Rendered]) -> None:
-    """CI 的內容不在 values 裡：沒有 alerting、dashboardsConfigMaps、dashboardProviders。"""
+    """CI content is not in the values: no alerting, dashboardsConfigMaps or dashboardProviders."""
     values = rendered["grafana"].values
     for key in ("alerting", "dashboardsConfigMaps", "dashboardProviders"):
         assert key not in values, key
@@ -665,9 +693,11 @@ def test_the_grafana_values_carry_no_ci_content(rendered: dict[str, Rendered]) -
 def test_both_sidecars_are_native_sidecars_and_there_is_no_second_copy(
     rendered: dict[str, Rendered],
 ) -> None:
-    """initDashboards、initAlerts 加 restartPolicy: Always：先同步完 Grafana 才啟動。
+    """initDashboards and initAlerts plus restartPolicy: Always: finish syncing before Grafana
+    starts.
 
-    chart 在 init 模式下不再 render 一般的 sidecar container，所以每個 sidecar 只出現一次。
+    In init mode the chart no longer renders the ordinary sidecar container, so each sidecar appears
+    only once.
     """
     spec = _grafana_pod(rendered)
     init = {c["name"]: c for c in spec["initContainers"]}
@@ -688,7 +718,8 @@ def test_each_native_sidecar_has_a_startup_probe_on_its_own_health_port(
     probe = init["startupProbe"]["httpGet"]
     assert probe["path"] == "/healthz"
     assert int(probe["port"]) == port
-    # 探測的埠跟 sidecar 自己開的健康埠是同一個（chart 從 startupProbe 取值設 HEALTH_PORT）
+    # The probe's port is the same as the health port the sidecar opens itself (the chart takes the
+    # value from startupProbe to set HEALTH_PORT)
     assert int(_env(init)["HEALTH_PORT"]["value"]) == port
 
 
@@ -696,10 +727,12 @@ def test_each_native_sidecar_has_a_startup_probe_on_its_own_health_port(
 def test_each_native_sidecar_gets_five_minutes_to_start(
     rendered: dict[str, Rendered], name: str
 ) -> None:
-    """local 的 sidecar 映像是 amd64、靠 Rosetta 跑，Python 冷啟動實測超過 2 分鐘（2026-12-18）。
+    """local's sidecar image is amd64 and runs under Rosetta, and the Python cold start
+    measured over 2 minutes (2026-12-18).
 
-    原生 sidecar 一個接一個啟動，給太短的寬限，kubelet 會在同步完之前砍掉它，
-    Grafana 的 release 跟著卡住。
+    Native sidecars start one after another, and with too short a grace period the kubelet kills it
+    before the sync finishes,
+    and Grafana's release gets stuck with it.
     """
     init = {c["name"]: c for c in _grafana_pod(rendered)["initContainers"]}[name]
     probe = init["startupProbe"]
@@ -738,8 +771,10 @@ def test_the_sidecars_only_collect_the_labelled_configmaps_of_the_monitoring_nam
 def test_the_alerts_sidecar_can_reload_grafana_with_the_admin_secret(
     rendered: dict[str, Rendered],
 ) -> None:
-    """chart 的 init 版 alerts sidecar 沒有 REQ_URL 與帳密（只有一般版有），不補的話新規則與
-    deleteRules 要等 Grafana 重啟才生效。補的帳密一樣從 admin 的 Secret 讀，不寫進 values。"""
+    """The chart's init-style alerts sidecar has no REQ_URL or credentials (only the ordinary
+    one has them); without adding them, new rules and
+    deleteRules take effect only after Grafana restarts. The added credentials are likewise read
+    from the admin Secret and not written into values."""
     secret = group_vars("lgtm.yml")["lgtm_grafana_secret"]
     init = {c["name"]: c for c in _grafana_pod(rendered)["initContainers"]}
     for name in SIDECARS:
@@ -796,10 +831,12 @@ def test_the_sidecar_role_only_reads_configmaps_in_the_monitoring_namespace() ->
 def test_grafana_service_account_is_granted_no_access_to_secrets_anywhere(
     rendered: dict[str, Rendered],
 ) -> None:
-    """chart 自己建的 ClusterRole 與 Role 都帶 configmaps 加 secrets：改用我們自己的 Role。
+    """The ClusterRole and Role the chart creates itself both carry configmaps plus secrets: use our
+    own Role instead.
 
-    要擋的是整份 render 出來的 RBAC：沒有 ClusterRole、ClusterRoleBinding，唯一的綁定指到只讀
-    configmaps 的那個 Role，任何一條規則都沒有 secrets（含萬用字元）。
+    What is to be blocked is the whole rendered RBAC: no ClusterRole or ClusterRoleBinding, the only
+    binding points to the Role that reads
+    configmaps only, and no rule has secrets (including wildcards).
     """
     docs = rendered["grafana"].docs
     role = _sidecar_role()
@@ -816,12 +853,12 @@ def test_grafana_service_account_is_granted_no_access_to_secrets_anywhere(
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
     assert binding["metadata"]["namespace"] == NAMESPACE
 
-    # 綁定與角色合起來：Grafana 的 ServiceAccount 拿到的權限就是這幾條
+    # Bindings and roles together: the permissions Grafana's ServiceAccount gets are exactly these
     granted = _grants(role["rules"])
-    print(f"Grafana 的 ServiceAccount 拿到 {len(granted)} 條權限：{sorted(granted)}")
+    print(f"Grafana's ServiceAccount gets {len(granted)} permissions: {sorted(granted)}")
     assert granted
     assert not [g for g in granted if g[1] in {"secrets", "*"} or g[2] == "*"]
-    # 掃一遍整份 render：任何 RBAC 物件都不能出現 secrets
+    # Scan the whole render: no RBAC object may mention secrets
     rbac = [d for d in docs if d["kind"] in {"Role", "ClusterRole"}]
     assert "secrets" not in str(rbac)
 
@@ -829,7 +866,8 @@ def test_grafana_service_account_is_granted_no_access_to_secrets_anywhere(
 def test_the_secret_rbac_check_catches_a_chart_that_creates_its_own_roles(
     charts: dict[str, Path], tmp_path: Path
 ) -> None:
-    """負面對照：不設 namespaced 與 useExistingRole 時，chart 的 ClusterRole 帶 secrets。"""
+    """Negative control: without namespaced and useExistingRole, the chart's ClusterRole carries
+    secrets."""
     text = render_template("observability_fs", "grafana.yaml.j2", **_variables())
     values = yaml.safe_load(text)
     values["rbac"] = {"create": True}

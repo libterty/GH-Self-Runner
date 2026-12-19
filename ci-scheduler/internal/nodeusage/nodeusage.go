@@ -158,7 +158,7 @@ func Compute(s Stats, c Capacity) (memAvailablePercent, cpuUsedPercent float64, 
 		return 0, 0, fmt.Errorf("nodeusage: node cpu capacity %dm is not positive", c.MilliCPU)
 	}
 	mem := float64(*s.AvailableBytes) / float64(c.MemoryBytes) * 100
-	// 1 core = 1000m = 1e9 nanocores，so nanocores ÷ (milliCPU × 1e6).
+	// 1 core = 1000m = 1e9 nanocores, so nanocores ÷ (milliCPU × 1e6).
 	cpu := float64(*s.UsageNanoCores) / (float64(c.MilliCPU) * 1e6) * 100
 	if math.IsNaN(mem) || math.IsInf(mem, 0) || math.IsNaN(cpu) || math.IsInf(cpu, 0) {
 		return 0, 0, errors.New("nodeusage: usage is not a finite number")

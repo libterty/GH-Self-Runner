@@ -1,9 +1,12 @@
-"""Grafana 的 dashboard：repo 裡的 JSON、grafana chart 的 dashboard sidecar 與 provider 的 values。
+"""Grafana dashboards: the JSON in the repo, and the values for the grafana chart's dashboard
+sidecar and provider.
 
-JSON 在 roles/github_runner/files/，由 github_runner role 放進 ConfigMap（模板與移除流程的測試在
-test_ci_grafana.py）；Grafana 這一側的 sidecar 設定在 roles/observability_fs。
-規格見 docs/spec/observability.md#grafana-dashboard-and-alert-sidecars。
-模板與條件式用 jinja2 實際求值，不跑 Ansible、不連叢集。
+The JSON is in roles/github_runner/files/ and the github_runner role puts it into ConfigMaps (tests
+for the template and the removal flow are in
+test_ci_grafana.py); the sidecar settings on the Grafana side are in roles/observability_fs.
+The spec is docs/spec/observability.md#grafana-dashboard-and-alert-sidecars.
+Templates and conditions are evaluated with jinja2 for real, without running Ansible or touching a
+cluster.
 """
 
 from __future__ import annotations
@@ -16,13 +19,14 @@ import yaml
 from helpers import ROLES, group_vars, render_template
 
 DASHBOARDS = ROLES / "github_runner" / "files"
-# dashboard 的 uid：只有共用池的那一份
+# Dashboard uid: only the shared pool's one
 UIDS = {"ci-runner"}
-# Grafana 只有 Loki 一個 datasource（沒有 Mimir、Tempo）
+# Grafana has just one datasource, Loki (no Mimir or Tempo)
 DATASOURCE_UIDS = {"loki"}
-# 不查資料的面板：沒有 target，也就沒有 datasource
+# Panels that query no data: they have no target, hence no datasource
 NO_QUERY_PANELS = {"text", "row", "alertlist"}
-# client-side apply 把整個物件存進 last-applied 的 annotation，annotation 總和上限 256 KiB
+# client-side apply stores the whole object in the last-applied annotation, and the total annotation
+# size limit is 256 KiB
 MAX_DASHBOARD_BYTES = 200_000
 
 
@@ -52,7 +56,7 @@ def _variables(**overrides: Any) -> dict[str, Any]:
 
 
 def _panels(dashboard: dict[str, Any]) -> list[dict[str, Any]]:
-    """所有面板，含 row 裡收起來的。"""
+    """All panels, including those collapsed inside a row."""
     found = []
     for panel in dashboard.get("panels", []):
         found.append(panel)
@@ -61,13 +65,13 @@ def _panels(dashboard: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 每份 JSON 的寫法
+# How each JSON is written
 # ---------------------------------------------------------------------------
 
 
 def test_every_dashboard_parses_and_its_uid_is_the_expected_one() -> None:
     files = _files()
-    print(f"dashboard 檔案：{len(files)} 份")
+    print(f"dashboard files: {len(files)}")
     assert [p.name for p in files] == ["ci-runner-dashboard.json"]
     assert set(_uids()) == UIDS
 
@@ -89,17 +93,18 @@ def test_every_panel_is_described_has_a_position_and_a_unique_id() -> None:
         assert len(ids) == len(set(ids)), path.name
         for panel in panels:
             assert panel["title"], (path.name, panel)
-            # 說明文字面板自己就是說明，不另寫 description
+            # A text panel is itself the explanation, so it gets no separate description
             if panel["type"] != "text":
                 assert panel["description"], (path.name, panel["title"])
             assert set(panel["gridPos"]) == {"h", "w", "x", "y"}, (path.name, panel["title"])
             checked += 1
-    print(f"檢查了 {checked} 個面板")
+    print(f"checked {checked} panels")
     assert checked >= 6
 
 
 def test_no_dashboard_carries_import_placeholders() -> None:
-    """`${DS_...}` 與 `__inputs` 是匯入精靈用的，provisioning 不會代換。"""
+    """`${DS_...}` and `__inputs` are for the import wizard, and provisioning does not substitute
+    them."""
     for path in _files():
         text = path.read_text(encoding="utf-8")
         assert "${DS_" not in text, path.name
@@ -124,7 +129,7 @@ def test_every_query_names_the_loki_datasource() -> None:
             if variable["type"] == "query":
                 assert variable["datasource"]["uid"] in DATASOURCE_UIDS, (path.name, variable)
                 checked += 1
-    print(f"檢查了 {checked} 個查詢")
+    print(f"checked {checked} queries")
     assert checked >= 5
 
 
@@ -140,7 +145,8 @@ def test_every_dashboard_fits_in_a_client_side_apply() -> None:
 
 
 # ---------------------------------------------------------------------------
-# grafana 的 values：dashboard sidecar 與它的 provider（內容由 github_runner 放進 ConfigMap）
+# grafana values: the dashboard sidecar and its provider (the content is put into ConfigMaps by
+# github_runner)
 # ---------------------------------------------------------------------------
 
 
@@ -154,16 +160,20 @@ def _values(**overrides: Any) -> dict[str, Any]:
 def test_the_dashboard_sidecar_has_one_provider_and_ui_saves_are_refused() -> None:
     sidecar = _values()["sidecar"]["dashboards"]
     provider = sidecar["provider"]
-    # 沿用以前 values 裡 provider 的名稱：升級時 Grafana 認得同一個 provider，不會留下孤兒 dashboard
+    # Keep the provider name from the earlier values: on upgrade Grafana recognizes the same
+    # provider and leaves no orphan dashboard
     assert provider["name"] == "gh-self-runner"
     assert provider["type"] == "file"
-    # 不寫死資料夾：寫死的話 provider 每次重掃都會建回來，移除共用池後刪不掉
-    # （2026-12-18 在 local 實測）。
-    # 資料夾由每份 ConfigMap 的 annotation 決定，目錄結構就是資料夾
+    # Do not hardcode the folder: if hardcoded, the provider recreates it on every rescan and it
+    # cannot be deleted after the shared pool is removed
+    # (measured on local on 2026-12-18).
+    # The folder is decided by each ConfigMap's annotation, and the directory structure is the
+    # folder
     assert "folder" not in provider
     assert sidecar["folderAnnotation"] == group_vars("lgtm.yml")["lgtm_grafana_folder_annotation"]
     assert provider["allowUiUpdates"] is False
-    # 檔案消失 Grafana 就刪掉 dashboard：移除共用池靠這個（設成 true 會留下刪不掉的 dashboard）
+    # Grafana deletes the dashboard when the file disappears: removing the shared pool relies on
+    # this (setting it to true leaves a dashboard that cannot be deleted)
     assert provider["disableDelete"] is False
     assert provider["foldersFromFilesStructure"] is True
     assert sidecar["enabled"] is True
@@ -178,7 +188,7 @@ def test_the_values_hold_no_dashboard_json_and_no_names_of_configmaps() -> None:
         assert _load(path)["title"] not in rendered, path.name
     for word in ('"panels"', "panels:", '"templating"', "schemaVersion", "grafana-dashboard-"):
         assert word not in rendered, word
-    print(f"values 長度：{len(rendered)} 字元")
+    print(f"values length: {len(rendered)} characters")
     assert len(rendered) < 6000
 
 
@@ -221,7 +231,8 @@ def test_ci_runner_dashboard_queries_stay_inside_the_event_contract() -> None:
     for expr in exprs:
         assert contract_violations(expr) == [], expr
         assert '{namespace="ci-runners"' in expr, expr
-        # 事件只讀印它的那個 container（探測或 listener），runner Pod 的 job 輸出偽造不了
+        # Events are read only from the container that prints them (probe or listener); a runner
+        # Pod's job output cannot forge them
         source = "listener" if events_in(expr) <= LISTENER_EVENTS else "probe"
         assert f'container="{source}"' in expr, expr
         used |= events_in(expr)
@@ -240,7 +251,8 @@ def test_ci_runner_dashboard_has_the_four_views_the_spec_lists() -> None:
     queue = [e for e in exprs.values() if "job_queue_time" in e]
     assert queue
     assert all("event_type" in e and "priority" in e for e in queue)
-    # 成功率：covered（真實 job 已證明共用池是通的）算健康；queue_seconds 只有真的探測才有
+    # Success rate: covered (a real job already proved the shared pool works) counts as healthy;
+    # queue_seconds exists only for a real probe
     assert any("probe_sample" in e and 'result=~"success|covered"' in e for e in exprs.values())
     assert any(
         "probe_sample" in e and 'result="success"' in e and "unwrap queue_seconds" in e
@@ -248,13 +260,16 @@ def test_ci_runner_dashboard_has_the_four_views_the_spec_lists() -> None:
     )
     assert any("probe_sample" in e and 'result!~"success|covered"' in e for e in exprs.values())
     assert any("job_cancelled_before_start" in e for e in exprs.values())
-    assert [p for p in panels if p["type"] == "alertlist"], "沒有告警清單面板"
+    assert [p for p in panels if p["type"] == "alertlist"], "no alert list panel"
 
 
 def test_the_success_rate_shows_zero_when_every_sample_failed() -> None:
-    """分子只查成功樣本的話，全部失敗時分子沒有 series，相除後那個 repo 整條消失，看起來像沒有資料。
+    """If the numerator queries only successful samples, then when everything fails the
+    numerator has no series, and after division that repo's line disappears and looks like
+    no data.
 
-    分子要用同一個 repo 的全部樣本乘 0 補齊：全部失敗是 0%，完全沒有探測樣本才是無資料。
+    The numerator must use all samples of the same repo times 0 to fill in: everything failing is
+    0%, and only no probe samples at all is no data.
     """
     rates = [
         str(t["expr"])
@@ -279,8 +294,9 @@ def test_the_success_rate_shows_zero_when_every_sample_failed() -> None:
 
 
 def test_ci_runner_dashboard_shows_the_slots_of_every_repo() -> None:
-    """每個 repo 的佔用與因上限沒分的次數。
-    listener 的事件只從 listener container 讀：runner Pod 的 stdout 是 job 的輸出，可以偽造。"""
+    """Per repo: usage and the number of times a slot was not granted because of the cap.
+    The listener's events are read only from the listener container: the runner Pod's stdout is the
+    job's output and can be forged."""
     exprs = _loki_exprs()
     slots = [e for e in exprs if 'event="repo_slots"' in e]
     capped = [e for e in exprs if 'event="slot_repo_capped"' in e]

@@ -1,4 +1,5 @@
-"""scripts/doctor.sh 印出的安裝提示：`Install:` 後面整段要能直接貼進 shell 執行，說明另起一行。"""
+"""The install hints printed by scripts/doctor.sh: everything after `Install:` must be pasteable
+into a shell and run, with explanations on a separate line."""
 
 from __future__ import annotations
 
@@ -12,10 +13,12 @@ import pytest
 from helpers import ROOT as REPO_ROOT
 
 DOCTOR = REPO_ROOT / "scripts" / "doctor.sh"
-# doctor.sh 自己會用到的外部指令；其餘工具都不放進 PATH，讓每一項都走「缺少」的分支
+# External commands doctor.sh itself uses; no other tool is put on PATH, so every item takes the
+# "missing" branch
 UTILITIES = ("head", "sed")
 INSTALL_LINE = re.compile(r"^\s+Install: (.*)$", re.MULTILINE)
-# 安裝指令只會是這幾種開頭；說明文字（含括號、See、macOS only）不准出現在 Install: 後面
+# An install command only starts with one of these; explanatory text (parentheses, See, macOS only)
+# must not appear after Install:
 COMMAND = re.compile(r"^(brew|sudo apt|curl) [^()#;]*?( \| sh)?$")
 
 
@@ -24,12 +27,13 @@ def _fake_bin(tmp_path: Path, os_name: str, with_docker: bool) -> Path:
     bin_dir.mkdir()
     for name in UTILITIES:
         found = shutil.which(name)
-        assert found, f"測試環境沒有 {name}"
+        assert found, f"the test environment has no {name}"
         (bin_dir / name).symlink_to(found)
     (bin_dir / "uname").write_text(f"#!/bin/sh\necho {os_name}\n", encoding="utf-8")
     (bin_dir / "uname").chmod(0o755)
     if with_docker:
-        # 只有 docker --version 成功；buildx 與 daemon 都不在，讓 buildx 的提示也印出來
+        # Only docker --version succeeds; neither buildx nor the daemon is present, so the buildx
+        # hint is printed too
         script = '#!/bin/sh\n[ "$1" = "--version" ] && echo "Docker version 0" && exit 0\nexit 1\n'
         (bin_dir / "docker").write_text(script, encoding="utf-8")
         (bin_dir / "docker").chmod(0o755)
@@ -55,4 +59,6 @@ def test_install_hints_are_copy_pasteable_commands(
     commands = INSTALL_LINE.findall(result.stdout)
     assert commands, result.stdout
     bad = [c for c in commands if not COMMAND.match(c)]
-    assert not bad, f"{len(bad)}/{len(commands)} 條 Install: 不是可以直接執行的指令：{bad}"
+    assert not bad, (
+        f"{len(bad)}/{len(commands)} Install: lines are not directly runnable commands: {bad}"
+    )

@@ -1,6 +1,7 @@
-"""scripts/docs_i18n.py links：Markdown 相對連結與 anchor 檢查。
+"""scripts/docs_i18n.py links: Markdown relative link and anchor checks.
 
-fixture 放在 tmp 目錄（沒有 git），用 --root 指過去；最後一個測試跑真實的 repo。
+Fixtures live in a tmp directory (no git) and are pointed to with --root; the last test runs against
+the real repo.
 """
 
 from __future__ import annotations
@@ -91,8 +92,8 @@ def test_wrong_anchor_fails_and_right_anchor_passes(tmp_path):
 @pytest.mark.parametrize(
     ("heading", "slug"),
     [
-        ("資源限制", "資源限制"),
-        ("Pod 沒開始（Pending）", "pod-沒開始pending"),
+        ("\u8cc7\u6e90\u9650\u5236", "\u8cc7\u6e90\u9650\u5236"),
+        ("Pod \u6c92\u958b\u59cb\uff08Pending\uff09", "pod-\u6c92\u958b\u59cbpending"),
         ("Hello, World!", "hello-world"),
         ("snake_case and-dash", "snake_case-and-dash"),
         ("1. Numbered `code` **bold** [link](x.md)", "1-numbered-code-bold-link"),
@@ -107,10 +108,10 @@ def test_chinese_heading_anchors(tmp_path):
         tmp_path,
         {
             "a.md": (
-                "[1](b.md#資源限制) [2](b.md#pod-沒開始pending) "
+                "[1](b.md#\u8cc7\u6e90\u9650\u5236) [2](b.md#pod-\u6c92\u958b\u59cbpending) "
                 "[3](b.md#%E8%B3%87%E6%BA%90%E9%99%90%E5%88%B6)\n"
             ),
-            "b.md": "## 資源限制\n\n## Pod 沒開始（Pending）\n",
+            "b.md": "## \u8cc7\u6e90\u9650\u5236\n\n## Pod \u6c92\u958b\u59cb\uff08Pending\uff09\n",
         },
     )
     code, failures, counts = _run(tmp_path)

@@ -1,9 +1,9 @@
 """The configuration reference in docs/configuration/ matches group_vars and the local inventory.
 
-Each page lists variables in tables whose first column is "Variable" ("變數" on the zh-TW page).
+Each page lists variables in tables whose first column is "Variable" (translated on the zh-TW page).
 The second column says what the values are compared with:
-- "Default" ("預設值"): group_vars/all/*.yml
-- "Value in `local`" ("`local` 的值"): inventories/local/group_vars/local.yml
+- "Default" (translated on the zh-TW page): group_vars/all/*.yml
+- "Value in `local`" (translated on the zh-TW page): inventories/local/group_vars/local.yml
 
 A Variable cell is one code span; a dotted name (`a.b.c`) walks into a dict. A value cell that
 is exactly one code span is compared: it must equal str(value), or parse as YAML to the same
@@ -22,9 +22,9 @@ import yaml
 from helpers import GROUP_VARS, INVENTORIES, ROOT, load_yaml
 
 CONFIG_DOCS = ROOT / "docs" / "configuration"
-VARIABLE_HEADERS = {"Variable", "變數"}
-DEFAULT_HEADERS = {"Default", "預設值"}
-LOCAL_HEADERS = {"Value in `local`", "`local` 的值"}
+VARIABLE_HEADERS = {"Variable", "\u8b8a\u6578"}  # zh-TW header
+DEFAULT_HEADERS = {"Default", "\u9810\u8a2d\u503c"}
+LOCAL_HEADERS = {"Value in `local`", "`local` \u7684\u503c"}
 SINGLE_CODE_SPAN = re.compile(r"^`([^`]+)`$")
 MISSING = object()
 

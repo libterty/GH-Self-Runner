@@ -1,7 +1,9 @@
-"""ci-runner-admission.yaml.j2：只管 listener 建的 Pod 的 ValidatingAdmissionPolicy。
+"""ci-runner-admission.yaml.j2: the ValidatingAdmissionPolicy that governs only Pods built by the
+listener.
 
-用 cel-python 實際求值。cel-python 不是 kube-apiserver 的 CEL：
-驗的是允許與拒絕兩邊的邏輯，不驗型別檢查與成本限制，那些只能在真的叢集上看。
+Evaluated for real with cel-python. cel-python is not kube-apiserver's CEL:
+it verifies the logic on both the allow and the deny side, not type checking or cost limits, which
+can only be seen on a real cluster.
 """
 
 import copy
@@ -30,9 +32,10 @@ def _variables(**overrides: Any) -> dict[str, Any]:
 
 
 def _docs(**overrides: Any) -> list[Doc]:
-    """只看鎖 Pod 的那一組。
+    """Looks only at the set that locks Pods.
 
-    同一份模板裡限制 listener 寫 Secret 的那組在 test_listener_secret_admission.py。
+    The set in the same template that restricts the listener's Secret writes is in
+    test_listener_secret_admission.py.
     """
     docs = render_docs("github_runner", "ci-runner-admission.yaml.j2", **_variables(**overrides))
     return [d for d in docs if d["metadata"]["name"] == "ci-runner-pod-template"]
@@ -44,7 +47,8 @@ def _policy(**overrides: Any) -> Doc:
 
 
 def _legal_pod() -> Doc:
-    """listener 依範本建出來的 Pod：合法的基準，負向案例在它上面改一處。"""
+    """A Pod the listener builds from the template: a valid baseline, and each negative case changes
+    one thing on it."""
     return {
         "metadata": {
             "name": POD_NAME,
@@ -95,7 +99,7 @@ def _mutated(change: Any) -> Doc:
 
 
 def _failed_messages(pod: Doc, username: str = LISTENER, **overrides: Any) -> list[str]:
-    """回傳被拒絕的原因（沒被這條 policy 比對到、或全部通過就是空的）。"""
+    """Return the reasons for rejection (empty if this policy did not match, or if all passed)."""
     spec = _policy(**overrides)["spec"]
     environment = celpy.Environment()
     activation: dict[str, Any] = {
@@ -117,14 +121,14 @@ def _failed_messages(pod: Doc, username: str = LISTENER, **overrides: Any) -> li
     failed = []
     for validation in spec["validations"]:
         result = run(validation["expression"], {"variables": variables})
-        assert isinstance(result, celpy.celtypes.BoolType), f"{validation['message']}：{result!r}"
+        assert isinstance(result, celpy.celtypes.BoolType), f"{validation['message']}: {result!r}"
         if not result:
             failed.append(validation["message"])
     return failed
 
 
 # ---------------------------------------------------------------------------
-# 結構
+# Structure
 # ---------------------------------------------------------------------------
 
 
@@ -162,7 +166,7 @@ def test_the_listener_identity_follows_the_namespace_variable() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 求值
+# Evaluation
 # ---------------------------------------------------------------------------
 
 
@@ -171,7 +175,8 @@ def test_a_legal_runner_pod_passes() -> None:
 
 
 def test_a_pod_without_optional_fields_still_evaluates_without_error() -> None:
-    """沒有 volumes、env、resources、securityContext 的最小 Pod：不能因缺欄位出錯。"""
+    """A minimal Pod with no volumes, env, resources or securityContext: a missing field must not
+    cause an error."""
 
     def strip(pod: Doc) -> None:
         del pod["spec"]["volumes"]
@@ -264,46 +269,46 @@ DENIED = [
     ("hostNetwork", _set("hostNetwork", True), "hostNetwork"),
     ("hostPID", _set("hostPID", True), "hostPID"),
     ("hostIPC", _set("hostIPC", True), "hostIPC"),
-    ("ServiceAccount 不是 ci-runner", _set("serviceAccountName", "default"), "ServiceAccount"),
-    ("沒有寫 serviceAccountName", lambda p: p["spec"].pop("serviceAccountName"), "ServiceAccount"),
+    ("ServiceAccount is not ci-runner", _set("serviceAccountName", "default"), "ServiceAccount"),
+    ("serviceAccountName not set", lambda p: p["spec"].pop("serviceAccountName"), "ServiceAccount"),
     (
-        "automount 為 true",
+        "automount is true",
         _set("automountServiceAccountToken", True),
         "automountServiceAccountToken",
     ),
     (
-        "沒有寫 automount（會預設掛 token）",
+        "automount not set (the token is mounted by default)",
         lambda p: p["spec"].pop("automountServiceAccountToken"),
         "automountServiceAccountToken",
     ),
-    ("image 不是 runner 映像", _container("image", "evil:latest"), "image"),
-    ("image 只差 tag", _container("image", "gh-self-runner-runner:other"), "image"),
+    ("image is not the runner image", _container("image", "evil:latest"), "image"),
+    ("image differs only in tag", _container("image", "gh-self-runner-runner:other"), "image"),
     (
-        "第二個 container 的 image 不對",
+        "the second container's image is wrong",
         lambda p: p["spec"]["containers"].append({"name": "x", "image": "evil"}),
         "image",
     ),
-    ("initContainer 的 image 不對", _init_container(image="evil"), "image"),
+    ("an initContainer's image is wrong", _init_container(image="evil"), "image"),
     (
-        "要 GPU（limits）",
+        "requests a GPU (limits)",
         lambda p: p["spec"]["containers"][0]["resources"]["limits"].update({GPU: "1"}),
         "gpu",
     ),
     (
-        "要 GPU（requests）",
+        "requests a GPU (requests)",
         lambda p: p["spec"]["containers"][0]["resources"]["requests"].update({GPU: "1"}),
         "gpu",
     ),
-    ("initContainer 要 GPU", _init_container(resources={"limits": {GPU: "1"}}), "gpu"),
-    ("Pod 層級 resources 要 GPU", _set("resources", {"limits": {GPU: "1"}}), "gpu"),
+    ("an initContainer requests a GPU", _init_container(resources={"limits": {GPU: "1"}}), "gpu"),
+    ("Pod-level resources request a GPU", _set("resources", {"limits": {GPU: "1"}}), "gpu"),
     ("runtimeClassName", _set("runtimeClassName", "nvidia"), "runtimeClassName"),
     (
-        "priorityClassName 是能搶佔的 system 優先級",
+        "priorityClassName is a preempting system priority",
         _set("priorityClassName", "system-cluster-critical"),
         "priorityClassName",
     ),
     (
-        "沒有寫 priorityClassName",
+        "priorityClassName not set",
         lambda p: p["spec"].pop("priorityClassName"),
         "priorityClassName",
     ),
@@ -325,7 +330,7 @@ DENIED = [
         "Secret volume",
     ),
     (
-        "projected volume 帶 Secret",
+        "a projected volume carries a Secret",
         _set("volumes", [{"name": "s", "projected": {"sources": [{"secret": {"name": "x"}}]}}]),
         "Secret volume",
     ),
@@ -335,44 +340,44 @@ DENIED = [
         "envFrom",
     ),
     ("envFrom configMapRef", _container("envFrom", [{"configMapRef": {"name": "x"}}]), "envFrom"),
-    ("secretKeyRef 指向別的 Secret", _env("ci-listener-pat"), "secretKeyRef"),
-    ("secretKeyRef 指向別的 Pod 的 jit Secret", _env("jit-other-pod"), "secretKeyRef"),
-    ("secretKeyRef 名稱只是 jit- 前綴", _env("jit-"), "secretKeyRef"),
+    ("secretKeyRef points to another Secret", _env("ci-listener-pat"), "secretKeyRef"),
+    ("secretKeyRef points to another Pod's jit Secret", _env("jit-other-pod"), "secretKeyRef"),
+    ("secretKeyRef name is only the jit- prefix", _env("jit-"), "secretKeyRef"),
     (
-        "initContainer 的 secretKeyRef 不對",
+        "an initContainer's secretKeyRef is wrong",
         _init_container(
             env=[{"name": "X", "valueFrom": {"secretKeyRef": {"name": "pat", "key": "token"}}}]
         ),
         "secretKeyRef",
     ),
-    ("Pod 沒有 seccompProfile", _pod_seccomp(None), "Pod-level seccompProfile"),
+    ("the Pod has no seccompProfile", _pod_seccomp(None), "Pod-level seccompProfile"),
     (
-        "Pod 沒有 securityContext",
+        "the Pod has no securityContext",
         lambda p: p["spec"].pop("securityContext"),
         "Pod-level seccompProfile",
     ),
     (
-        "Pod 的 seccomp 是 Unconfined",
+        "the Pod's seccomp is Unconfined",
         _pod_seccomp({"type": "Unconfined"}),
         "Pod-level seccompProfile",
     ),
-    ("Pod 的 seccomp 是 Localhost", _pod_seccomp(LOCALHOST), "Pod-level seccompProfile"),
+    ("the Pod's seccomp is Localhost", _pod_seccomp(LOCALHOST), "Pod-level seccompProfile"),
     (
-        "容器的 seccomp 是 Unconfined",
+        "the container's seccomp is Unconfined",
         _security("seccompProfile", {"type": "Unconfined"}),
         "container",
     ),
-    ("容器的 seccomp 是 Localhost", _security("seccompProfile", LOCALHOST), "container"),
+    ("the container's seccomp is Localhost", _security("seccompProfile", LOCALHOST), "container"),
     (
-        "initContainer 的 seccomp 是 Unconfined",
+        "an initContainer's seccomp is Unconfined",
         _init_container(securityContext={"seccompProfile": {"type": "Unconfined"}}),
         "container",
     ),
-    ("label 少了 component", _label(None), "component: runner"),
-    ("label component 不是 runner", _label("listener"), "component: runner"),
-    ("沒有任何 label", lambda p: p["metadata"].pop("labels"), "component: runner"),
-    ("label 少了 name", _label(None, NAME_LABEL), "name: ci-runner"),
-    ("label name 不是 ci-runner", _label("other", NAME_LABEL), "name: ci-runner"),
+    ("label component is missing", _label(None), "component: runner"),
+    ("label component is not runner", _label("listener"), "component: runner"),
+    ("no labels at all", lambda p: p["metadata"].pop("labels"), "component: runner"),
+    ("label name is missing", _label(None, NAME_LABEL), "name: ci-runner"),
+    ("label name is not ci-runner", _label("other", NAME_LABEL), "name: ci-runner"),
 ]
 
 
@@ -394,33 +399,36 @@ def _runner_network_policy_selector() -> dict[str, str]:
 
 
 def test_a_pod_without_the_name_label_is_denied() -> None:
-    """少了 app.kubernetes.io/name 的 Pod 不會被 runner 的 NetworkPolicy 選中，網路不受限。"""
+    """A Pod without app.kubernetes.io/name is not selected by the runner's NetworkPolicy, so its
+    network is unrestricted."""
     failed = _failed_messages(_mutated(_label(None, NAME_LABEL)))
     assert any("app.kubernetes.io/name: ci-runner" in m for m in failed), failed
 
 
 def test_the_admission_locks_every_label_the_runner_network_policy_selects() -> None:
-    """NetworkPolicy 的 podSelector 每一個鍵與值，少了或值不同都要被 admission 擋下。
+    """Every key and value of the NetworkPolicy's podSelector must be enforced by admission when
+    missing or different.
 
-    兩份模板都 render 出來比對，不寫死 label：
-    以後 podSelector 多了一個鍵而 admission 沒跟上，這裡就會失敗。
+    Both templates are rendered and compared, with no hardcoded labels:
+    if podSelector gains a key later and admission does not follow, this fails.
     """
     selector = _runner_network_policy_selector()
-    print(f"runner NetworkPolicy 的 podSelector 有 {len(selector)} 個 label")
+    print(f"the runner NetworkPolicy's podSelector has {len(selector)} labels")
     assert selector
     assert _failed_messages(_legal_pod()) == []
     assert {k: _legal_pod()["metadata"]["labels"].get(k) for k in selector} == selector
     unguarded = []
     for key, value in selector.items():
         if not _failed_messages(_mutated(_label(None, key))):
-            unguarded.append(f"少了 {key}")
+            unguarded.append(f"{key} is missing")
         if not _failed_messages(_mutated(_label(value + "-other", key))):
-            unguarded.append(f"{key} 的值不是 {value}")
+            unguarded.append(f"the value of {key} is not {value}")
     assert unguarded == [], unguarded
 
 
 def test_a_pod_without_a_name_cannot_reference_any_jit_secret() -> None:
-    """generateName 的 Pod 在 CREATE 時沒有 metadata.name：jit- 加空字串對不上，一律拒絕。"""
+    """A generateName Pod has no metadata.name at CREATE: jit- plus an empty string does not match,
+    so it is always rejected."""
 
     def nameless(pod: Doc) -> None:
         del pod["metadata"]["name"]
@@ -429,7 +437,8 @@ def test_a_pod_without_a_name_cannot_reference_any_jit_secret() -> None:
 
 
 def test_a_container_without_its_own_seccomp_profile_inherits_the_pod_one() -> None:
-    """容器沒寫 seccompProfile 時沿用 Pod 層級的 RuntimeDefault；容器明寫 RuntimeDefault 也放行。"""
+    """When a container sets no seccompProfile it inherits the Pod-level RuntimeDefault; a container
+    that explicitly sets RuntimeDefault is allowed too."""
 
     def drop(pod: Doc) -> None:
         del pod["spec"]["containers"][0]["securityContext"]["seccompProfile"]
@@ -439,7 +448,8 @@ def test_a_container_without_its_own_seccomp_profile_inherits_the_pod_one() -> N
 
 
 def test_the_golden_pod_pins_runtime_default_and_has_no_apparmor() -> None:
-    """listener 真的建的 Pod：Pod 與容器都明寫 RuntimeDefault，沒有 AppArmor 的欄位。"""
+    """The Pod the listener really builds: both the Pod and the containers explicitly set
+    RuntimeDefault, with no AppArmor field."""
     pod = _golden_pod()
     assert pod["spec"]["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
     (container,) = pod["spec"]["containers"]
@@ -463,7 +473,8 @@ def test_the_image_comes_from_the_variable() -> None:
 
 
 def test_every_guarded_field_uses_has_before_reading() -> None:
-    """cel-python 讀不存在的欄位時比真的 CEL 寬鬆，所以逐項檢查可省略欄位前有 has()。"""
+    """cel-python is more lenient than real CEL when reading a missing field, so each check of an
+    omittable field must be preceded by has()."""
     text = " ".join(v["expression"] for v in _policy()["spec"]["validations"])
     for path in (
         "object.spec.volumes",
@@ -483,11 +494,14 @@ def test_every_guarded_field_uses_has_before_reading() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 跟 ci-scheduler 的合約（D9）：admission 檢查的名稱跟 pod.go 一字不差
+# Contract with ci-scheduler (D9): the names admission checks match pod.go exactly
 #
-# pod.go 的常數決定 listener 建的 Pod 長什麼樣子，pod_test.go 把結果鎖成 golden 檔。
-# admission 規則寫死了 label、ServiceAccount、PriorityClass、JIT Secret 的名稱；兩邊改名只改一邊時，
-# listener 建的每個 Pod 都會被拒絕，部署後才看得到。這裡讀 pod.go 的常數與 golden 檔，兩邊對起來。
+# The constants in pod.go decide what the Pod built by the listener looks like, and pod_test.go
+# locks the result as a golden file.
+# The admission rules hardcode the names of the label, ServiceAccount, PriorityClass and JIT Secret;
+# if only one side is renamed,
+# every Pod the listener builds is rejected, and that is visible only after deploying. This reads
+# pod.go's constants and the golden file and lines the two sides up.
 # ---------------------------------------------------------------------------
 
 POD_GO = ROOT / "ci-scheduler" / "internal" / "kube" / "pod.go"
@@ -508,7 +522,7 @@ def _golden_pod() -> Doc:
 
 def test_the_pod_go_constants_are_read() -> None:
     consts = _pod_go_consts()
-    print(f"pod.go 的字串常數 {len(consts)} 個")
+    print(f"{len(consts)} string constants in pod.go")
     for name in (
         "labelComponent",
         "componentValue",
@@ -527,21 +541,24 @@ def test_the_pod_the_listener_really_builds_is_allowed() -> None:
     pod = _golden_pod()
     (container,) = pod["spec"]["containers"]
     assert _failed_messages(pod, github_runner_image=container["image"]) == []
-    # 同一個 Pod 換成別的映像就被擋：上面的通過不是因為規則沒在看
+    # Swapping the same Pod to another image gets it blocked: the pass above is not because the rule
+    # is not looking
     assert _failed_messages(pod) != []
 
 
 def test_the_policy_names_are_the_ones_pod_go_uses() -> None:
     consts = _pod_go_consts()
     text = json.dumps(_policy())
-    # runner 的 label：app.kubernetes.io/component == runner、app.kubernetes.io/name == ci-runner
+    # The runner's labels: app.kubernetes.io/component == runner, app.kubernetes.io/name ==
+    # ci-runner
     for key, value in (("labelComponent", "componentValue"), ("labelName", "nameValue")):
         assert f"'{consts[key]}' in object.metadata.labels" in text
         assert f"object.metadata.labels['{consts[key]}'] == '{consts[value]}'" in text
     assert f"object.spec.serviceAccountName == '{consts['serviceAccount']}'" in text
     assert f"object.spec.priorityClassName == '{consts['priorityClass']}'" in text
     assert "'jit-' + object.metadata.name" in text
-    # group_vars 的 PriorityClass 也是同一個名稱（pod.go 的註解：先改 group_vars 再改那裡）
+    # The PriorityClass in group_vars has the same name too (pod.go's comment: change group_vars
+    # first, then that)
     assert (
         group_vars("github_runner.yml")["github_runner_priority_class"] == consts["priorityClass"]
     )
@@ -563,7 +580,8 @@ def test_the_baseline_pod_of_these_tests_uses_the_names_of_the_real_pod() -> Non
 
 
 def test_the_runner_pod_carries_the_prefixed_labels_and_env_names() -> None:
-    """D9：label 前綴 gh-self-runner/，job 的環境變數 GH_SELF_RUNNER_*。舊名稱一個都不留。"""
+    """D9: the label prefix is gh-self-runner/, and the job environment variables are
+    GH_SELF_RUNNER_*. Not one old name is left."""
     consts = _pod_go_consts()
     pod = _golden_pod()
     labels = pod["metadata"]["labels"]
@@ -579,13 +597,14 @@ def test_the_runner_pod_carries_the_prefixed_labels_and_env_names() -> None:
         "GH_SELF_RUNNER_JOB_EVENT",
     } <= set(env)
     assert consts["jitEnvName"] in env
-    # 映像的 USER、group_vars 與 Pod 的 runAsUser 是同一個 uid
+    # The image's USER, group_vars and the Pod's runAsUser are the same uid
     uid = group_vars("github_runner.yml")["github_runner_uid"]
     assert pod["spec"]["securityContext"]["runAsUser"] == uid
 
 
 def test_the_runner_network_policy_selects_the_pod_the_listener_builds() -> None:
-    """NetworkPolicy 選不到 runner Pod 的話，runner 就沒有任何網路限制，而且不會報錯。"""
+    """If the NetworkPolicy cannot select the runner Pod, the runner has no network restriction at
+    all, and nothing reports an error."""
     docs = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_variables())
     (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
     selector = policy["spec"]["podSelector"]["matchLabels"]

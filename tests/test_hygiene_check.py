@@ -1,7 +1,8 @@
-"""scripts/hygiene-check.sh 的行為。
+"""Behavior of scripts/hygiene-check.sh.
 
-在 tmp_path 建一個乾淨的 git repo，把腳本複製進去再跑，
-不碰真正的 repo。假 token 在執行時拼出來，否則 repo 自己的 hygiene-check 會擋到這個測試檔。
+Build a clean git repo in tmp_path, copy the script into it and run it there,
+without touching the real repo. Fake tokens are assembled at run time, otherwise the repo's own
+hygiene-check would block this test file.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from helpers import ROOT
 SCRIPTS = ROOT / "scripts"
 VAULT_HEADER = "$ANSIBLE_VAULT;1.1;AES256"
 
-# 拼字串產生，原始碼裡不出現完整格式
+# Built by string concatenation, so the full format does not appear in the source
 FINE_GRAINED_PAT = "github_pat_" + "A" * 30
 CLASSIC_PAT = "ghp_" + "B" * 36
 
@@ -64,7 +65,8 @@ VAULT = "inventories/local/ci-runner.vault"
     ids=["plaintext", "encrypted"],
 )
 def test_a_tracked_vault_file_fails_without_leaking(repo: Path, content: str):
-    """加密檔不進版控：明文的與加密過的都擋（git add -f 繞過 .gitignore 時）。"""
+    """Encrypted files stay out of version control: both plaintext and encrypted are blocked (when
+    git add -f bypasses .gitignore)."""
     _track(repo, VAULT, content)
     result = _run(repo)
     assert result.returncode != 0
@@ -81,8 +83,9 @@ def test_any_file_that_starts_with_the_vault_header_fails(repo: Path):
 
 
 def test_the_header_in_the_middle_of_a_file_is_not_an_encrypted_file(repo: Path):
-    """說明文字提到標頭（例如這份測試、runbook）不算加密檔：只看第一行。"""
-    _track(repo, "docs/notes.md", "加密檔的第一行是 " + VAULT_HEADER + "\n")
+    """Explanatory text that mentions the header (for example this test or the runbook) does not
+    count as an encrypted file: only the first line is looked at."""
+    _track(repo, "docs/notes.md", "the first line of an encrypted file is " + VAULT_HEADER + "\n")
     result = _run(repo)
     assert result.returncode == 0, result.stdout + result.stderr
 

@@ -1,8 +1,10 @@
-"""探測 CronJob（ci-probe.yaml.j2）與部署它的 probe.yml。
+"""The probe CronJob (ci-probe.yaml.j2) and probe.yml that deploys it.
 
-只做靜態檢查：render 後解析、jinja 求值 when 與運算式。探測 Pod 能不能真的連上 GitHub、
-PAT 的權限夠不夠、ci-probe-egress 擋不擋得住，只有部署後打真實請求才看得到
-（CLAUDE.md#驗證信心的層級）。
+Static checks only: parse after rendering, and evaluate when and expressions with jinja. Whether the
+probe Pod can really reach GitHub,
+whether the PAT's permissions are sufficient, and whether ci-probe-egress really blocks, are only
+visible after deploying with real requests
+(CLAUDE.md#verification-confidence-levels).
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ TASKS = ROLES / "github_runner" / "tasks"
 PROBE_TASKS = TASKS / "probe.yml"
 Doc = dict[str, Any]
 TOOLS_IMAGE = "gh-self-runner-tools:0123456789ab"
-# quota 扣掉 5 個 runner 與 listener 之後留給探測 Pod 的預算
+# The budget left for the probe Pod after the quota minus 5 runners and the listener
 BUDGET_CPU_MILLICORES = 300
 BUDGET_MEMORY_MIB = 256
 
@@ -72,7 +74,7 @@ def _env(container: Doc) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# 變數
+# Variables
 # ---------------------------------------------------------------------------
 
 
@@ -133,11 +135,12 @@ def test_the_cronjob_runs_every_five_minutes_and_never_overlaps() -> None:
 def test_a_failed_round_is_not_retried_and_cannot_run_longer_than_the_worst_case() -> None:
     job = _cronjob()["spec"]["jobTemplate"]["spec"]
     assert job["backoffLimit"] == 0
-    # 每個 repo 最壞 15 分鐘逾時加 1 分鐘等刪除；要放得下，再留幾分鐘收尾
+    # Per repo the worst case is a 15 minute timeout plus 1 minute waiting for deletion; it must
+    # fit, with a few more minutes for wrap-up
     repos = len(pool_vars()["github_runner_repos"])
     assert job["activeDeadlineSeconds"] >= repos * 16 * 60
     assert job["activeDeadlineSeconds"] <= (repos * 16 + 10) * 60
-    # 三個 repo 時同樣放得下（加 repo 不用改這裡）
+    # It fits for three repos too (adding a repo does not require changing this)
     three = [{"name": n, "url": f"https://github.com/example-org/{n}"} for n in ("a", "b", "c")]
     longer = _cronjob(github_runner_repos=three)["spec"]["jobTemplate"]["spec"]
     assert longer["activeDeadlineSeconds"] >= 3 * 16 * 60
@@ -228,7 +231,8 @@ def test_the_writable_path_is_a_small_emptydir() -> None:
 
 
 def test_the_skip_window_and_scale_set_prefix_follow_the_variables() -> None:
-    """略過窗口預設 10 分鐘；scale set 前綴跟 listener 同一個值，labels 才對得上。"""
+    """The skip window defaults to 10 minutes; the scale set prefix has the same value as the
+    listener's, so the labels line up."""
     env = _env(_container())
     assert env["PROBE_SKIP_WINDOW"] == "10m"
     assert env["PROBE_SCALE_SET_PREFIX"] == ""
@@ -298,7 +302,8 @@ def test_the_probe_is_skipped_with_one_line_when_no_pat_is_given() -> None:
     assert module_of(say) == "ansible.builtin.debug"
     assert when_holds(say, github_runner_probe_pat="")
     assert not when_holds(say, github_runner_probe_pat="github_pat_x")
-    # 其他 task 都在「有 PAT」的條件下才跑（用 block 或各自的 when）
+    # Every other task runs only under the "has a PAT" condition (through a block or each task's own
+    # when)
     guarded = [
         t for t in tasks if t["name"] != say["name"] and not t["name"].startswith(("Ask", "Keep"))
     ]
@@ -321,7 +326,7 @@ def test_the_pat_goes_only_through_stdin_and_never_onto_a_command_line() -> None
     assert "github_runner_probe_pat" in command["stdin"]
     assert "github_runner_probe_pat" not in argv_text(apply)
     assert command["argv"][:3] == ["k3s", "kubectl", "apply"]
-    # server-side：client-side apply 會把整份 Secret 留在 last-applied annotation
+    # server-side: client-side apply would leave the whole Secret in the last-applied annotation
     assert "--server-side" in command["argv"]
 
 
@@ -346,7 +351,7 @@ def test_the_secret_manifest_is_named_labelled_and_keyed_as_the_contract_says() 
 
 def test_every_task_that_touches_the_pat_is_no_log() -> None:
     tasks = tasks_in(PROBE_TASKS)
-    # when 只看有沒有、是不是空的，不算引用值
+    # when only checks presence and emptiness, which does not count as referencing the value
     holders = [
         t
         for t in tasks
@@ -356,7 +361,7 @@ def test_every_task_that_touches_the_pat_is_no_log() -> None:
         )
     ]
     names = [t["name"] for t in holders]
-    print(f"掃了 {len(tasks)} 個 task，碰到 PAT 的 {len(holders)} 個：{names}")
+    print(f"scanned {len(tasks)} tasks, {len(holders)} touch the PAT: {names}")
     assert names == [
         "Ask for the probe PAT",
         "Keep the probe PAT that was typed in",

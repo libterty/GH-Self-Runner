@@ -1,4 +1,5 @@
-"""deploy-* 目標一律要 ENV，找不到環境或 inventory 時在 deploy-inventory 就停，不呼叫 ansible。"""
+"""deploy-* targets always need ENV; when the environment or inventory is not found they stop at
+deploy-inventory without calling ansible."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ DEPLOY_TARGETS = [
     "deploy-runner",
     "deploy-site",
 ]
-# 對應的 playbook：沒有 -check 的是真的部署，有 -check 的是 --check --diff
+# The matching playbook: without -check it is the real deploy, with -check it is --check --diff
 PLAYBOOK_OF = {
     "k3s": "deploy_k3s.yml",
     "observability": "deploy_observability.yml",
@@ -56,7 +57,8 @@ def run_make(
 
 @pytest.fixture
 def examples_only(tmp_path: Path) -> Path:
-    """只有範例檔的 inventories 副本：不受開發機上真的 hosts.yml 影響。"""
+    """A copy of inventories with only the example files: unaffected by a real hosts.yml on the dev
+    machine."""
     target = tmp_path / "inventories"
     for example in INVENTORIES.rglob("*.example.yml"):
         destination = target / example.relative_to(INVENTORIES)
@@ -66,7 +68,7 @@ def examples_only(tmp_path: Path) -> Path:
 
 
 def _complete(examples_only: Path) -> Path:
-    """把範例補成完整的 inventory：hosts.yml 與一份填好的 host_vars。"""
+    """Complete the example into a full inventory: hosts.yml and a filled-in host_vars."""
     env_dir = examples_only / ENV_NAME
     (env_dir / "hosts.yml").write_text("all: {}\n", encoding="utf-8")
     (env_dir / "host_vars" / f"{HOST}.yml").write_text("{}\n", encoding="utf-8")
@@ -122,7 +124,8 @@ def test_deploy_targets_reach_ansible_with_a_complete_inventory(target, examples
 
 
 def test_ansible_check_covers_every_playbook_that_exists():
-    """PLAYBOOKS 是 wildcard：新的 deploy_*.yml 不用改 Makefile，但要確認有被涵蓋。"""
+    """PLAYBOOKS is a wildcard: a new deploy_*.yml needs no Makefile change, but it must be
+    confirmed to be covered."""
     result = subprocess.run(
         ["make", "-pn", "ansible-check"], cwd=ROOT, capture_output=True, text=True, check=False
     )
@@ -139,7 +142,8 @@ def test_ansible_check_covers_every_playbook_that_exists():
         "bundle.yml",
     } <= set(covered)
     assert sorted(covered) == existing
-    # 每個環境的範例 inventory 都要各跑一次（迴圈在 recipe 裡，test_ansible_config.py 確認它存在）
+    # Every environment's example inventory must run once (the loop is in the recipe, and
+    # test_ansible_config.py confirms it exists)
     assert len(list(INVENTORIES.glob("*/hosts.example.yml"))) >= 1
 
 
@@ -167,7 +171,8 @@ def test_check_targets_dry_run_their_playbook(target, examples_only):
 
 
 def test_deploy_bundle_needs_no_inventory_and_runs_bundle_yml_on_localhost():
-    """打包在本機跑，不靠 ENV 與 inventory，也不能是 --check（會跳過所有 command）。"""
+    """Packaging runs locally, independent of ENV and the inventory, and it must not be --check
+    (which would skip every command)."""
     env = {k: v for k, v in os.environ.items() if k != "ENV"}
     result = subprocess.run(
         ["make", "deploy-bundle", f"ANSIBLE_PLAYBOOK=echo {SENTINEL}"],
@@ -185,7 +190,8 @@ def test_deploy_bundle_needs_no_inventory_and_runs_bundle_yml_on_localhost():
 
 
 # ---------------------------------------------------------------------------
-# deploy-runner 與 deploy-site：PAT 由 playbook 自己讀（加密檔、環境變數或提示輸入）；make 不碰 PAT
+# deploy-runner and deploy-site: the PAT is read by the playbook itself (encrypted file, environment
+# variable or a prompt); make does not touch the PAT
 # ---------------------------------------------------------------------------
 
 
@@ -199,7 +205,7 @@ def test_deploy_passes_no_pat_on_the_command_line(target, examples_only):
     _complete(examples_only)
     command = _ansible_line(run_make(target, examples_only, f"ENV={ENV_NAME}"))
     assert "--check" not in command.split()
-    # 只看參數，不看路徑（pytest 的暫存目錄名稱裡就有 pat）
+    # Look only at the arguments, not the paths (pytest's temp directory name itself contains pat)
     flags = [x for x in command.split()[1:] if x.startswith("-")]
     assert not [x for x in flags if "pat" in x.lower() or x == "-e"], flags
 

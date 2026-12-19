@@ -1,13 +1,19 @@
-"""ci-runner-admission.yaml.j2 的 ci-listener-secrets：listener 只能寫 jit-* 的 Opaque Secret。
+"""ci-listener-secrets in ci-runner-admission.yaml.j2: the listener may only write Opaque
+Secrets named jit-*.
 
-listener 的 Role 有 secrets 的 create 與 delete，Secret 名稱是動態的（jit-<Pod 名稱>），
-沒辦法用 resourceNames 限制。沒有這條 policy 時，listener 能刪掉 ci-listener-pat、ci-probe-pat
-再用自己的內容重建，或建一個 kubernetes.io/service-account-token 的 Secret，
-讓叢集替它簽別的 ServiceAccount 的 token。
+The listener's Role has create and delete on secrets, and the Secret name is dynamic (jit-<Pod
+name>),
+so it cannot be restricted with resourceNames. Without this policy the listener could delete
+ci-listener-pat and ci-probe-pat
+and recreate them with its own content, or create a kubernetes.io/service-account-token Secret
+and have the cluster sign the token of another ServiceAccount for it.
 
-用 cel-python 實際求值（寫法同 test_runner_admission.py）。cel-python 不是 kube-apiserver 的 CEL：
-驗的是允許與拒絕兩邊的邏輯，不驗型別檢查與成本限制，那些只能在真的叢集上看。
-listener 實際送出的 Secret 照 ci-scheduler/internal/kube/pod.go 的 RunnerPod 與 BindSecretOwner。
+Evaluated for real with cel-python (written the same way as test_runner_admission.py). cel-python is
+not kube-apiserver's CEL:
+it verifies the logic on both the allow and the deny side, not type checking or cost limits, which
+can only be seen on a real cluster.
+The Secrets the listener actually sends follow RunnerPod and BindSecretOwner in
+ci-scheduler/internal/kube/pod.go.
 """
 
 import copy
@@ -42,7 +48,7 @@ def _named(kind: str, **overrides: Any) -> Doc:
 
 
 def _jit_secret() -> Doc:
-    """listener 建的 Secret：名稱 jit-<Pod 名稱>、Opaque、owner 是那個 Pod。"""
+    """A Secret built by the listener: named jit-<Pod name>, Opaque, owned by that Pod."""
     return {
         "apiVersion": "v1",
         "kind": "Secret",
@@ -72,9 +78,9 @@ def _secret(name: str, secret_type: str = "Opaque") -> Doc:
 def _failed(
     operation: str, secret: Doc | None, username: str = LISTENER, old: Doc | None = None
 ) -> list[str]:
-    """回傳被拒絕的原因（沒被比對到、或全部通過就是空的）。
+    """Return the reasons for rejection (empty if nothing matched, or if all passed).
 
-    DELETE 時 object 是 null，送出的是 oldObject。
+    On DELETE, object is null and what is sent is oldObject.
     """
     spec = _named("ValidatingAdmissionPolicy")["spec"]
     if operation == "DELETE":
@@ -108,20 +114,23 @@ def _failed(
     failed = []
     for validation in spec["validations"]:
         result = run(validation["expression"], {"variables": variables})
-        assert isinstance(result, celpy.celtypes.BoolType), f"{validation['message']}：{result!r}"
+        assert isinstance(result, celpy.celtypes.BoolType), f"{validation['message']}: {result!r}"
         if not result:
             failed.append(validation["message"])
     return failed
 
 
 # ---------------------------------------------------------------------------
-# 結構
+# Structure
 # ---------------------------------------------------------------------------
 
 
 def test_the_template_holds_two_policies_each_with_its_binding() -> None:
     docs = _docs()
-    print(f"模板裡 {len(docs)} 份文件：{[(d['kind'], d['metadata']['name']) for d in docs]}")
+    print(
+        f"{len(docs)} documents in the template: "
+        f"{[(d['kind'], d['metadata']['name']) for d in docs]}"
+    )
     assert [(d["kind"], d["metadata"]["name"]) for d in docs] == [
         ("ValidatingAdmissionPolicy", "ci-runner-pod-template"),
         ("ValidatingAdmissionPolicyBinding", "ci-runner-pod-template"),
@@ -147,7 +156,7 @@ def test_the_policy_covers_secret_writes_fails_closed_and_matches_only_the_liste
 
 
 def test_every_secret_write_the_listener_role_grants_is_covered_by_the_policy() -> None:
-    """Role 以後多給 update 或 patch 時，policy 也要管得到。"""
+    """If the Role later gains update or patch, the policy must cover those too."""
     values = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
@@ -189,7 +198,7 @@ def test_the_listener_username_follows_the_namespace() -> None:
 
 
 # ---------------------------------------------------------------------------
-# listener 平常的流程要通過
+# The listener's normal flow must pass
 # ---------------------------------------------------------------------------
 
 
@@ -202,7 +211,8 @@ def test_the_listener_deletes_a_jit_secret() -> None:
 
 
 def test_other_identities_are_not_matched() -> None:
-    """管理者的 playbook 建 PAT 的 Secret、garbage collector 刪 jit Secret，都不經過這條 policy。"""
+    """The administrator's playbook creating the PAT Secrets and the garbage collector deleting jit
+    Secrets do not go through this policy."""
     admin = "system:admin"
     gc = "system:serviceaccount:kube-system:generic-garbage-collector"
     assert _failed("CREATE", _secret("ci-listener-pat"), username=admin) == []
@@ -214,7 +224,7 @@ def test_other_identities_are_not_matched() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 拒絕
+# Rejections
 # ---------------------------------------------------------------------------
 
 
@@ -246,7 +256,8 @@ def test_the_listener_cannot_create_a_non_opaque_secret_even_named_jit(secret_ty
 
 
 def test_the_listener_cannot_create_a_secret_without_a_name() -> None:
-    """generateName 的 Secret 在 admission 時可能還沒有名稱：拒絕，listener 一定給完整名稱。"""
+    """A generateName Secret may have no name yet at admission time: reject it, and the listener
+    always gives a full name."""
     secret = _jit_secret()
     del secret["metadata"]["name"]
     secret["metadata"]["generateName"] = "jit-"
@@ -260,20 +271,22 @@ def test_a_missing_type_is_denied_rather_than_read_blindly() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 跟 ci-scheduler 的合約：listener 真的建出來的 Secret（pod.go 的 golden 檔）要放行
+# Contract with ci-scheduler: the Secret the listener really builds (the golden file of pod.go) must
+# be allowed
 # ---------------------------------------------------------------------------
 
 GOLDEN = ROOT / "ci-scheduler" / "internal" / "kube" / "testdata" / "runner-pod.golden.json"
 
 
 def test_the_secret_the_listener_really_builds_is_allowed() -> None:
-    """golden 檔由 pod_test.go 從 pod.go 產生並鎖住；改了 pod.go 的 Secret，這裡會跟著驗。"""
+    """The golden file is generated from pod.go by pod_test.go and locked; if pod.go's Secret
+    changes, this verifies along with it."""
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["secret"]
     golden["metadata"]["namespace"] = "ci-runners"
     assert golden["metadata"]["name"].startswith("jit-")
     assert _failed("CREATE", golden) == []
     assert _failed("DELETE", golden) == []
-    # 這份測試自己的基準跟 golden 的名稱、型別與 label 一致
+    # This test's own baseline matches the golden's name, type and labels
     legal = _jit_secret()
     assert legal["type"] == golden["type"]
     assert legal["metadata"]["labels"] == golden["metadata"]["labels"]

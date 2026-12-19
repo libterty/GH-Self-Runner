@@ -1,6 +1,7 @@
-"""k3s role：版本檢查與降版、檔案放哪裡、設定檔備份與 diff、Memory QoS。
+"""k3s role: version check and downgrade, where files go, config backup and diff, Memory QoS.
 
-模板與條件式只用到簡單的 Jinja，這裡直接用 jinja2 求值，不跑 Ansible。
+The templates and conditions use only simple Jinja, so they are evaluated directly with jinja2 here,
+without running Ansible.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ Task = dict[str, Any]
 
 def named(tasks: list[Task], prefix: str) -> Task:
     matches = [t for t in tasks if t["name"].startswith(prefix)]
-    assert len(matches) == 1, f"{prefix!r} 找到 {len(matches)} 個"
+    assert len(matches) == 1, f"{prefix!r} matched {len(matches)} times"
     return matches[0]
 
 
@@ -42,7 +43,7 @@ def names(tasks: list[Task]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 版本檢查：只往上升，不降版
+# Version check: upgrade only, never downgrade
 # ---------------------------------------------------------------------------
 
 
@@ -60,14 +61,15 @@ def _version_ok(installed: str, target: str) -> bool:
 
 
 def test_k3s_refuses_to_downgrade() -> None:
-    """用 jinja 實際求值 assert 的條件：已裝的比目標新就不成立，沒裝時成立。"""
+    """Evaluate the assert's condition with jinja: it fails when the installed version is newer than
+    the target, and holds when nothing is installed."""
     cases = [
-        ("1.36.9", "1.37.3", True),  # 升版
-        ("1.37.3", "1.37.3", True),  # 同版
-        ("", "1.37.3", True),  # 沒裝
-        ("1.38.0", "1.37.3", False),  # 降版：minor
-        ("1.37.4", "1.37.3", False),  # 降版：patch
-        ("2.0.0", "1.37.3", False),  # 降版：major
+        ("1.36.9", "1.37.3", True),  # upgrade
+        ("1.37.3", "1.37.3", True),  # same version
+        ("", "1.37.3", True),  # not installed
+        ("1.38.0", "1.37.3", False),  # downgrade: minor
+        ("1.37.4", "1.37.3", False),  # downgrade: patch
+        ("2.0.0", "1.37.3", False),  # downgrade: major
     ]
     for installed, target, expected in cases:
         assert _version_ok(installed, target) is expected, (installed, target)
@@ -103,7 +105,8 @@ def test_the_target_and_installed_versions_are_plain_numbers() -> None:
 
 
 def test_an_installed_k3s_whose_version_cannot_be_read_stops_the_run() -> None:
-    """讀不到版本就不能當成沒裝：否則降版檢查會悄悄放行。"""
+    """A version that cannot be read must not be treated as not installed: otherwise the downgrade
+    check would quietly let it through."""
     stop = named(tasks_in(CHECK_VERSION), "Stop when the installed k3s version cannot be read")
     assert module_of(stop) == "ansible.builtin.assert"
     that = stop["ansible.builtin.assert"]["that"]
@@ -126,7 +129,8 @@ def test_k3s_version_check_runs_before_install_sh_and_in_check_mode() -> None:
     main = tasks_in(MAIN)
     include = named(main, "Check the installed k3s version")
     assert "check_version.yml" in dump(include)
-    # 第一個 task：連 binary 都還沒複製，否則讀到的會是剛複製進去的新版本
+    # The first task: before even the binary is copied, otherwise what is read would be the new
+    # version just copied in
     assert main[0] is include
     assert "when" not in include
     install = named(main, "Install k3s as a systemd service")
@@ -137,10 +141,11 @@ def test_k3s_version_check_runs_before_install_sh_and_in_check_mode() -> None:
     commands = [t for t in sub if module_of(t) in reading]
     assert len(commands) == 2
     for task in commands:
-        # --check 時也要真的讀：dry-run 不能放行一個會降版的部署
+        # It must really read even under --check: a dry run must not let through a deploy that would
+        # downgrade
         assert task["check_mode"] is False, task["name"]
         assert task["changed_when"] is False, task["name"]
-    # 讀版本的 command 只在 binary 存在時跑
+    # The command that reads the version runs only when the binary exists
     read = named(sub, "Read the installed k3s version")
     assert when_holds(read, k3s_binary={"stat": {"exists": True}})
     assert not when_holds(read, k3s_binary={"stat": {"exists": False}})
@@ -158,7 +163,7 @@ def test_k3s_is_unconditional_in_deploy_k3s() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 檔案放在 infra_deploy_dir
+# Files go in infra_deploy_dir
 # ---------------------------------------------------------------------------
 
 
@@ -177,7 +182,7 @@ def test_k3s_files_live_under_infra_deploy_dir() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 設定檔：備份與 diff
+# Config: backup and diff
 # ---------------------------------------------------------------------------
 
 
@@ -201,7 +206,7 @@ def test_k3s_files_are_backed_up_and_diffed_before_being_overwritten() -> None:
     assert backup["remote_src"] is True
     assert backup["dest"].endswith(".bak-{{ ansible_date_time.iso8601_basic_short }}")
     assert backup["mode"] == "0600"
-    # 只有內容真的不同（diff 結束碼 1）才備份
+    # Back up only when the content really differs (diff exit code 1)
     assert when_holds(sub[backup_at], k3s_config_diff={"rc": 1})
     assert not when_holds(sub[backup_at], k3s_config_diff={"rc": 0})
 
@@ -230,11 +235,11 @@ def test_the_diff_shown_to_the_operator_hides_secret_values() -> None:
     )
     for secret in ("abc123", "def456", "zzz", "s3cr3t"):
         assert secret not in msg
-    assert "cluster-cidr: 10.42.0.0/16" in msg  # 其他行照常顯示
+    assert "cluster-cidr: 10.42.0.0/16" in msg  # the other lines are shown as usual
 
 
 # ---------------------------------------------------------------------------
-# 版本與變數
+# Versions and variables
 # ---------------------------------------------------------------------------
 
 
@@ -247,7 +252,8 @@ def test_versions_are_exact() -> None:
 
 
 def test_the_k3s_templates_only_use_variables_that_group_vars_define() -> None:
-    """模板用到的變數都要在 group_vars 找得到：少一個，部署時才會在主機上出錯。"""
+    """Every variable the templates use must be found in group_vars: if one is missing, the deploy
+    fails on the host."""
     variables: dict[str, Any] = {}
     for path in sorted(GROUP_VARS.glob("*.yml")):
         variables.update(group_vars(path.name))
@@ -262,7 +268,7 @@ def test_the_restart_handler_exists(handler: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 乾淨主機上的 --check：k3s.service 還不存在，不能去重啟或啟動它
+# --check on a clean host: k3s.service does not exist yet, so it must not be restarted or started
 # ---------------------------------------------------------------------------
 
 
@@ -272,7 +278,8 @@ def test_the_service_unit_is_looked_at_before_install_and_in_check_mode() -> Non
     assert module_of(look) == "ansible.builtin.stat"
     assert look["ansible.builtin.stat"]["path"] == "/etc/systemd/system/k3s.service"
     assert look["register"] == "k3s_service_unit"
-    # 要在 install.sh 之前讀：裝完再讀就分不出「本來就有」還是「這次才裝」
+    # It must be read before install.sh: reading after the install cannot tell "was already there"
+    # from "installed this time"
     assert look["check_mode"] is False
     install = named(main, "Install k3s as a systemd service")
     assert names(main).index(look["name"]) < names(main).index(install["name"])
@@ -281,10 +288,14 @@ def test_the_service_unit_is_looked_at_before_install_and_in_check_mode() -> Non
 @pytest.mark.parametrize(
     ("check_mode", "unit_exists", "runs"),
     [
-        (False, False, True),  # 真的部署：install.sh 剛裝好 service，一定要啟動
+        (
+            False,
+            False,
+            True,
+        ),  # real deploy: install.sh just installed the service, so it must be started
         (False, True, True),
-        (True, True, True),  # --check 而且 service 已在：照常回報
-        (True, False, False),  # 乾淨主機的 --check：service 根本不存在
+        (True, True, True),  # --check and the service is already there: reported as usual
+        (True, False, False),  # --check on a clean host: the service does not exist at all
     ],
 )
 def test_restart_and_start_skip_a_missing_service_only_in_check_mode(
@@ -315,7 +326,7 @@ def test_check_mode_on_a_fresh_host_says_the_cluster_steps_are_not_verified() ->
 
 
 # ---------------------------------------------------------------------------
-# Memory QoS：kubelet drop-in 設定檔（k3s 的 config-dir）
+# Memory QoS: the kubelet drop-in config file (k3s's config-dir)
 # ---------------------------------------------------------------------------
 
 QOS_DIR = "/var/lib/rancher/k3s/agent/etc/kubelet.conf.d"
@@ -346,7 +357,8 @@ def test_memory_qos_variables_default_to_throttling_without_reservation() -> Non
     variables = _qos_vars()
     assert variables["k3s_memory_qos_enabled"] is True
     assert variables["k3s_memory_throttling_factor"] == 0.9
-    # 1.37 只有 None 與 TieredReservation；None 不鎖記憶體（不寫 memory.min／memory.low）
+    # 1.37 has only None and TieredReservation; None does not lock memory (no memory.min /
+    # memory.low is written)
     assert variables["k3s_memory_reservation_policy"] == "None"
 
 
@@ -355,11 +367,11 @@ def test_the_kubelet_drop_in_has_the_right_fields_and_types() -> None:
     assert doc["apiVersion"] == "kubelet.config.k8s.io/v1beta1"
     assert doc["kind"] == "KubeletConfiguration"
     factor = doc["memoryThrottlingFactor"]
-    assert isinstance(factor, float)  # *float64，不能是字串
+    assert isinstance(factor, float)  # *float64, must not be a string
     assert factor == 0.9
     policy = doc["memoryReservationPolicy"]
     assert policy == "None"
-    assert isinstance(policy, str)  # YAML 的 None 不是 null：要是字串 "None"
+    assert isinstance(policy, str)  # YAML's None is not null: it must be the string "None"
     assert set(doc) == {"apiVersion", "kind", "memoryThrottlingFactor", "memoryReservationPolicy"}
 
 
@@ -413,7 +425,8 @@ def test_the_drop_in_is_backed_up_and_diffed_before_it_is_overwritten() -> None:
     assert not when_holds(include, k3s_memory_qos_enabled=False, ansible_check_mode=False)
     order = names(main)
     assert order.index(include["name"]) < order.index(write["name"])
-    # 關掉時：刪除之前先備份成 .bak-<時間>，備份檔的副檔名不是 .conf，kubelet 不會讀
+    # When turned off: before deleting, back up to .bak-<time>; the backup's extension is not .conf,
+    # so the kubelet does not read it
     assert module_of(backup) == "ansible.builtin.copy"
     copy = backup["ansible.builtin.copy"]
     assert copy["src"] == QOS_FILE
@@ -429,7 +442,8 @@ def test_the_drop_in_directory_exists_before_the_drop_in_is_written() -> None:
 
 
 def test_the_kubelet_is_not_pointed_at_the_drop_in_through_kubelet_arg() -> None:
-    """k3s 自己用 config-dir 讀 kubelet.conf.d；config.yaml 不用再加 kubelet-arg。"""
+    """k3s reads kubelet.conf.d itself through config-dir; config.yaml needs no extra
+    kubelet-arg."""
     config = render_string(
         (K3S / "templates" / "config.yaml.j2").read_text(encoding="utf-8"), **_qos_vars()
     )
@@ -450,7 +464,8 @@ def test_the_kubelet_is_not_pointed_at_the_drop_in_through_kubelet_arg() -> None
 def test_bad_memory_qos_settings_stop_before_the_drop_in_is_written(
     factor: float, policy: str, allowed: bool
 ) -> None:
-    """填錯 factor 或 policy 會讓 kubelet 起不來、整台 k3s 掛掉，所以寫 drop-in 之前先擋。"""
+    """A wrong factor or policy keeps the kubelet from starting and takes down the whole k3s, so it
+    is rejected before the drop-in is written."""
     tasks = tasks_in(MAIN)
     check = named(tasks, "Check the Memory QoS settings before writing them")
     assert names(tasks).index(check["name"]) < names(tasks).index(
@@ -469,7 +484,8 @@ def test_bad_memory_qos_settings_stop_before_the_drop_in_is_written(
 
 
 def test_waiting_for_the_node_retries_until_it_registers() -> None:
-    """全新安裝時 node 還沒註冊，kubectl wait 會立刻失敗（no matching resources found），要重試。"""
+    """On a fresh install the node is not registered yet, and kubectl wait fails at once (no
+    matching resources found), so it must retry."""
     wait = next(
         t
         for t in tasks_in(ROLES / "k3s" / "tasks" / "main.yml")

@@ -1,6 +1,8 @@
-"""roles/kube/tasks/apply.yml：每個呼叫端都用同一套變數與目錄，沒有 manifest 的內容混在一起。
+"""roles/kube/tasks/apply.yml: every caller uses the same variables and directory, and no manifest
+content gets mixed together.
 
-呼叫端先 set_fact render 模板，再用 include_role 傳給這裡；寫到 infra_deploy_dir/manifests。
+The caller first renders the template with set_fact, then passes it here with include_role; it is
+written to infra_deploy_dir/manifests.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ def test_apply_writes_the_manifest_under_infra_deploy_dir_then_applies_that_file
     copy = write["ansible.builtin.copy"]
     assert copy["content"] == "{{ kube_manifest }}"
     assert copy["dest"] == "{{ infra_deploy_dir }}/manifests/{{ kube_manifest_name }}.yaml"
-    # manifest 可能帶設定內容，只有 root 讀得到
+    # A manifest may carry configuration content, so only root can read it
     assert (copy["owner"], copy["group"], copy["mode"]) == ("root", "root", "0600")
     assert argv_text(apply_task) == (
         "k3s kubectl apply --filename "
@@ -47,21 +49,24 @@ def test_apply_writes_the_manifest_under_infra_deploy_dir_then_applies_that_file
 
 
 def test_apply_runs_and_reports_changed_only_when_kubectl_diff_finds_a_difference() -> None:
-    """冪等靠 kubectl diff 判斷，不看 apply 的輸出。
+    """Idempotency is decided by kubectl diff, not by apply's output.
 
-    client-side apply 對 PV 的 claimRef、ValidatingAdmissionPolicy 這類會被 server 補預設值的物件，
-    每次都印 configured，但套上去的結果完全一樣（第二次部署實際遇到過）。
+    For objects whose defaults the server fills in, such as a PV's claimRef and
+    ValidatingAdmissionPolicy, client-side apply
+    prints configured every time even though the result applied is exactly the same (seen in a
+    second deploy).
     """
     names = [t["name"] for t in _tasks()]
     diff = _named("Compare with the cluster the manifest")
     apply_task = _named("Apply the manifest")
     assert names.index(diff["name"]) < names.index(apply_task["name"])
-    # 從 stdin 比對這次 render 出來的內容：--check 時檔案沒寫，比對的也不會是舊檔
+    # Compare this run's rendered content through stdin: under --check the file is not written, so
+    # what is compared is never the old file
     assert argv_text(diff) == "k3s kubectl diff --filename -"
     assert diff["ansible.builtin.command"]["stdin"] == "{{ kube_manifest }}"
     assert diff["check_mode"] is False
     assert diff["changed_when"] is False
-    # kubectl diff：0 沒有差異、1 有差異、大於 1 是錯誤
+    # kubectl diff: 0 means no difference, 1 means a difference, greater than 1 is an error
     failed = jinja_env().compile_expression(diff["failed_when"])
     outcomes = [
         failed(kube_diff={"rc": rc, "stderr": ""}, ansible_check_mode=False) for rc in (0, 1, 2)
@@ -77,27 +82,32 @@ def test_every_caller_passes_both_variables_and_renders_before_including() -> No
     for path in sorted(ROLES.glob("*/tasks/*.yml")):
         for task in tasks_in(path):
             args = include_role_args(task)
-            # detect.yml 不收參數，只回 kube_cluster_reachable
+            # detect.yml takes no arguments and returns only kube_cluster_reachable
             if args and args["name"] == "kube" and args["tasks_from"] != "detect.yml":
                 callers.append((path, task, args))
-    print(f"呼叫 kube 套用 manifest 的 task：{len(callers)} 個")
-    assert len(callers) >= 3, "至少觀測元件的 namespace、NetworkPolicy、dashboard 三個"
+    print(f"tasks that call kube to apply a manifest: {len(callers)}")
+    assert len(callers) >= 3, (
+        "at least the observability namespace, NetworkPolicy and dashboard, three in all"
+    )
     for path, task, args in callers:
         assert args["tasks_from"] == "apply.yml", path
         assert set(task["vars"]) == {"kube_manifest_name", "kube_manifest"}, path
-        # manifest 一定是 render 好的變數，不是 lookup（lookup 延遲求值，見 test_include_role.py）
+        # The manifest is always a rendered variable, not a lookup (a lookup is evaluated lazily,
+        # see test_include_role.py)
         assert task["vars"]["kube_manifest"].startswith("{{ ")
         assert "lookup(" not in task["vars"]["kube_manifest"], path
 
 
 def test_apply_is_skipped_by_ansible_in_check_mode_not_by_us() -> None:
-    """command 在 --check 時預設跳過：dry-run 不會真的改叢集，這裡不需要也不該設 check_mode。"""
+    """A command is skipped under --check by default: a dry run does not really change the cluster,
+    so check_mode need not and must not be set here."""
     apply_task = _named("Apply the manifest")
     assert "check_mode" not in apply_task
 
 
 def test_a_dry_run_without_a_cluster_skips_the_diff_and_says_which_manifest() -> None:
-    """乾淨主機的 --check：kubectl diff 一定失敗，跳過並警告；apply 的條件不能去讀跳過的結果。"""
+    """--check on a clean host: kubectl diff always fails, so skip and warn; apply's condition must
+    not read the skipped result."""
     names = [t["name"] for t in _tasks()]
     detect = next(t for t in _tasks() if t.get("ansible.builtin.include_tasks") == "detect.yml")
     diff = _named("Compare with the cluster the manifest")
@@ -124,10 +134,13 @@ CRD_MISSING = (
 
 
 def test_a_dry_run_tolerates_only_a_namespace_or_crd_this_run_would_create() -> None:
-    """已有叢集的 --check：新 namespace 或新 CRD 的 manifest 比對不到，要正式跑才建出來。
+    """--check with a cluster: the manifest of a new namespace or new CRD cannot be compared,
+    and only a real run creates it.
 
-    kubectl diff 對還不存在的 namespace、還沒裝的 CRD 都回 rc 2。
-    只放過 --check 的這兩種錯誤；正式跑、或其他錯誤照樣失敗。
+    kubectl diff returns rc 2 for a namespace that does not exist yet and a CRD that is not
+    installed yet.
+    Only these two kinds of --check errors are let through; a real run, or any other error, still
+    fails.
     """
     diff = _named("Compare with the cluster the manifest")
     failed = jinja_env().compile_expression(diff["failed_when"])

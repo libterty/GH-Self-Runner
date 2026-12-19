@@ -1,6 +1,8 @@
-"""inventory 範例、.gitignore 規則、group_vars 與 inventory 的分工。
+"""Example inventories, .gitignore rules, and the split of duties between group_vars and the
+inventory.
 
-實際的 hosts.yml 與 host_vars 不進版控（有主機位址與使用者名稱），只 commit 範例。
+The real hosts.yml and host_vars are not version-controlled (they hold host addresses and user
+names); only examples are committed.
 """
 
 from __future__ import annotations
@@ -18,15 +20,16 @@ import pytest
 import yaml
 from helpers import INVENTORIES, ROOT, environments, git, group_vars, load_yaml
 
-# Ansible 會自動載入 host_vars/<主機> 加上這些副檔名（或同名目錄）
+# Ansible automatically loads host_vars/<host> plus these extensions (or a directory with that name)
 HOST_VARS_SUFFIXES = ("", ".yml", ".yaml", ".json")
 EXPECTED_ENVIRONMENTS = {"local"}
-# 文件用的保留位址（RFC 5737）：範例裡寫 IP 的話只能用這一段
+# Reserved addresses for documentation (RFC 5737): if an example writes an IP, it may only use this
+# range
 DOCUMENTATION_NETWORK = ipaddress.ip_network("192.0.2.0/24")
 
 
 def example_hosts(env: str) -> list[str]:
-    """範例 inventory 裡的主機：一律放在 all.children.<環境>.hosts 底下。"""
+    """Hosts in an example inventory: always under all.children.<env>.hosts."""
     inventory = load_yaml(INVENTORIES / env / "hosts.example.yml")
     return sorted(inventory["all"]["children"][env]["hosts"])
 
@@ -37,7 +40,7 @@ def host_vars_example(env: str, host: str) -> Path:
 
 def test_environments_match_the_allowed_list():
     assert set(environments()) == EXPECTED_ENVIRONMENTS
-    # deploy_runner.yml 與 site.yml 的 preflight 只接受這份清單裡的環境
+    # The preflight of deploy_runner.yml and site.yml accepts only the environments in this list
     assert set(group_vars("github_runner.yml")["github_runner_environments"]) == (
         EXPECTED_ENVIRONMENTS
     )
@@ -47,22 +50,24 @@ def test_environments_match_the_allowed_list():
 def test_every_environment_has_example_inventory_and_host_vars_per_host(env):
     assert (INVENTORIES / env / "hosts.example.yml").is_file()
     hosts = example_hosts(env)
-    assert hosts, f"{env} 的 hosts.example.yml 沒有任何主機"
+    assert hosts, f"{env}'s hosts.example.yml has no hosts"
     for host in hosts:
-        assert host_vars_example(env, host).is_file(), f"{env}：缺 host_vars/{host}.example.yml"
+        assert host_vars_example(env, host).is_file(), (
+            f"{env}: missing host_vars/{host}.example.yml"
+        )
 
 
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
 def test_example_addresses_are_not_real(env):
     hosts_text = (INVENTORIES / env / "hosts.example.yml").read_text(encoding="utf-8")
     addresses = re.findall(r"ansible_host:\s*(\S+)", hosts_text)
-    assert addresses, f"{env} 的範例沒有 ansible_host"
+    assert addresses, f"{env}'s example has no ansible_host"
     for address in addresses:
         try:
             ip = ipaddress.ip_address(address)
         except ValueError:
-            continue  # 主機名稱（例如 OrbStack 的 orb）不是位址
-        assert ip in DOCUMENTATION_NETWORK, f"{address} 不是文件用的保留位址"
+            continue  # a host name (for example OrbStack's orb) is not an address
+        assert ip in DOCUMENTATION_NETWORK, f"{address} is not a reserved documentation address"
 
 
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
@@ -71,7 +76,9 @@ def test_example_filenames_are_not_loaded_as_real_host_vars(env):
         example = host_vars_example(env, host)
         loaded_names = {f"{host}{suffix}" for suffix in HOST_VARS_SUFFIXES}
         assert example.name.endswith(".example.yml")
-        assert example.name not in loaded_names, f"{example.name} 會被 Ansible 當成真的 host_vars"
+        assert example.name not in loaded_names, (
+            f"{example.name} would be treated by Ansible as a real host_vars"
+        )
 
 
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
@@ -81,42 +88,47 @@ def test_inventory_all_vars_do_not_shadow_group_vars(env):
     defaults = set()
     for path in (ROOT / "group_vars" / "all").glob("*.yml"):
         defaults |= set(load_yaml(path))
-    assert defaults, "group_vars/all 沒有任何變數"
-    # group_vars/all 的優先序高於 inventory 的 all.vars，寫在 all.vars 會被預設值蓋掉
+    assert defaults, "group_vars/all has no variables"
+    # group_vars/all has higher precedence than the inventory's all.vars, so a value written in
+    # all.vars is overridden by the defaults
     assert not inventory_vars & defaults
 
 
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
 def test_every_host_is_in_the_group_named_after_its_environment(env):
-    """group_vars/<環境>.yml 只對這個 group 生效。
+    """group_vars/<env>.yml applies only to this group.
 
-    範例的主機不在 group 裡，複製出去的 hosts.yml 也不會在。
+    The example's host is not in the group, and neither is one in a copied hosts.yml.
     """
     inventory = load_yaml(INVENTORIES / env / "hosts.example.yml")
-    assert set(inventory["all"]) <= {"children"}, "主機不要直接放在 all.hosts，也不要用 all.vars"
+    assert set(inventory["all"]) <= {"children"}, (
+        "do not put hosts directly in all.hosts, and do not use all.vars"
+    )
     assert set(inventory["all"]["children"]) == {env}
     assert example_hosts(env)
 
 
 def test_inventory_group_vars_are_one_file_per_environment_named_after_it():
-    """inventory 的 group_vars 只能是 group_vars/<環境>.yml。
+    """The inventory's group_vars may only be group_vars/<env>.yml.
 
-    group_vars/all.yml 的優先序比 playbook 旁的 group_vars/all/ 低，寫在那裡的值會被預設值蓋掉。
+    group_vars/all.yml has lower precedence than group_vars/all/ next to the playbook, so values
+    written there are overridden by the defaults.
     """
     found = sorted(str(p.relative_to(INVENTORIES)) for p in INVENTORIES.glob("*/group_vars/*"))
     expected = sorted(f"{env}/group_vars/{env}.yml" for env in environments())
-    print(f"inventory 的 group_vars {len(found)} 個：{found}")
+    print(f"{len(found)} inventory group_vars: {found}")
     assert found == expected
 
 
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
 def test_environment_group_vars_only_override_known_defaults(env):
-    """覆寫的鍵都要是 group_vars/all/ 已有的變數：拼錯的鍵不會蓋掉任何東西，也不會報錯。"""
+    """Every overridden key must be a variable that already exists in group_vars/all/: a misspelled
+    key overrides nothing and reports no error."""
     overrides = load_yaml(INVENTORIES / env / "group_vars" / f"{env}.yml") or {}
     defaults = set()
     for path in (ROOT / "group_vars" / "all").glob("*.yml"):
         defaults |= set(load_yaml(path))
-    print(f"{env} 覆寫 {len(overrides)} 個值")
+    print(f"{env} overrides {len(overrides)} values")
     assert overrides
     assert set(overrides) <= defaults, set(overrides) - defaults
     text = (INVENTORIES / env / "group_vars" / f"{env}.yml").read_text(encoding="utf-8")
@@ -124,7 +136,8 @@ def test_environment_group_vars_only_override_known_defaults(env):
 
 
 # ---------------------------------------------------------------------------
-# 真的 ansible-core：inventory 的 group_vars/<環境>.yml 蓋過 playbook 旁的 group_vars/all/
+# Real ansible-core: the inventory's group_vars/<env>.yml overrides group_vars/all/ next to the
+# playbook
 # ---------------------------------------------------------------------------
 
 CORE_VERSION = re.search(
@@ -133,17 +146,23 @@ CORE_VERSION = re.search(
 
 
 def resolved_vars(env: str, names: list[str], tmp_path: Path) -> dict[str, Any]:
-    """用範例 inventory 跑一次 ansible-playbook，回傳主機最後拿到的值。
+    """Run ansible-playbook once with the example inventory and return the values the host ends up
+    with.
 
-    playbook 放在暫存目錄，旁邊的 group_vars 連到 repo 的 group_vars，跟 site.yml 的位置等價。
-    只跑 debug（不連主機、不收集 facts）。
+    The playbook sits in a temp directory, with a group_vars next to it linked to the repo's
+    group_vars, equivalent to site.yml's location.
+    Only debug runs (no connection to a host, no facts gathering).
     """
     uvx = shutil.which("uvx")
     if uvx is None:
         if os.environ.get("CI"):
-            pytest.fail("CI 上沒有 uvx，實際跑 ansible 的測試不能當成通過。", pytrace=False)
-        pytest.skip("沒有 uvx，略過實際跑 ansible 的測試。")
-    assert CORE_VERSION, "Makefile 找不到 ANSIBLE_CORE_VERSION"
+            pytest.fail(
+                "uvx is not available on CI, "
+                "so the test that really runs ansible cannot count as passed.",
+                pytrace=False,
+            )
+        pytest.skip("uvx is not available, skipping the test that really runs ansible.")
+    assert CORE_VERSION, "ANSIBLE_CORE_VERSION not found in the Makefile"
     (tmp_path / "group_vars").symlink_to(ROOT / "group_vars")
     marker = "RESOLVED_VARS="
     play = [
@@ -204,8 +223,8 @@ def test_the_local_group_vars_win_over_the_playbook_defaults(tmp_path: Path):
     for path in (ROOT / "group_vars" / "all").glob("*.yml"):
         defaults.update(load_yaml(path))
     changed = [n for n in names if defaults[n] != overrides[n]]
-    print(f"local 覆寫 {len(names)} 個值，其中 {len(changed)} 個跟預設值不同")
-    assert changed, "沒有跟預設值不同的覆寫，這個測試分不出誰贏"
+    print(f"local overrides {len(names)} values, of which {len(changed)} differ from the defaults")
+    assert changed, "no override differs from the defaults, so this test cannot tell which one wins"
     resolved = resolved_vars("local", names, tmp_path)
     assert resolved == {n: overrides[n] for n in names}
     assert resolved["host_arch"] == "arm64"
@@ -224,41 +243,49 @@ def test_real_inventory_is_ignored_and_examples_are_tracked():
         paths = [f"inventories/{env}/hosts.yml", f"inventories/{env}/ci-runner.vault"]
         paths += [f"inventories/{env}/host_vars/{h}.yml" for h in example_hosts(env)]
         for path in paths:
-            assert git("check-ignore", "-q", path).returncode == 0, f"{path} 沒被 .gitignore 擋住"
+            assert git("check-ignore", "-q", path).returncode == 0, (
+                f"{path} is not blocked by .gitignore"
+            )
             checked += 1
         examples = [f"inventories/{env}/hosts.example.yml"]
         examples += [f"inventories/{env}/host_vars/{h}.example.yml" for h in example_hosts(env)]
         for path in examples:
-            assert git("check-ignore", "-q", path).returncode == 1, f"{path} 被 .gitignore 擋住"
+            assert git("check-ignore", "-q", path).returncode == 1, (
+                f"{path} is blocked by .gitignore"
+            )
             checked += 1
     tracked = git(
         "ls-files", "--cached", "--others", "--exclude-standard", "inventories"
     ).stdout.split()
-    print(f"檢查了 {checked} 個路徑，git 追蹤 {len(tracked)} 個 inventory 檔案")
+    print(f"checked {checked} paths, git tracks {len(tracked)} inventory files")
     assert checked >= 5
-    assert tracked, "git 沒有追蹤任何 inventory 範例，檢查會變成空集合"
-    # 加密檔也不進版控（repo 會公開）：追蹤的只能是範例與環境共用的 group_vars/<環境>.yml
+    assert tracked, "git tracks no example inventory, and the check would turn into an empty set"
+    # Encrypted files are not version-controlled either (the repo is public): only examples and the
+    # environment-wide group_vars/<env>.yml may be tracked
     shared = {f"inventories/{env}/group_vars/{env}.yml" for env in environments()}
     assert all(t.endswith(".example.yml") or t in shared for t in tracked), tracked
 
 
 # ---------------------------------------------------------------------------
-# local 的資源：8 核、約 8 GiB 記憶體、磁碟剩約 17 GiB 的 OrbStack 機器
+# Resources of local: an OrbStack machine with 8 cores, about 8 GiB of memory and about 17 GiB of
+# free disk
 # ---------------------------------------------------------------------------
 
 LOCAL_MEMORY_MIB = 8 * 1024
-# 系統與 k3s 的預留（group_vars/local.yml 的分配）
+# System and k3s reservations (the allocation in group_vars/local.yml)
 LOCAL_SYSTEM_RESERVE_MIB = 1536
 LOCAL_DISK_FREE_GB = 17
 
 
 def _local_values() -> dict[str, Any]:
-    """group_vars/all/ 的預設加上 local 的覆寫（跟 Ansible 一樣整個值取代，不合併 dict）。"""
+    """The defaults in group_vars/all/ plus the local overrides (like Ansible, a whole value is
+    replaced, dicts are not merged)."""
     values: dict[str, Any] = {}
     for path in sorted((ROOT / "group_vars" / "all").glob("*.yml")):
         values.update(load_yaml(path))
     values.update(load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml"))
-    # 服務的 repo 清單只在（不進版控的）host_vars；這裡用範例檔的，等於操作員照範例填完的樣子
+    # The served repo list is only in host_vars (not version-controlled); this uses the example
+    # file, equal to what an operator ends up with after filling in the example
     values.update(
         load_yaml(INVENTORIES / "local" / "host_vars" / "gh-self-runner-local.example.yml")
     )
@@ -271,21 +298,22 @@ def _mib(quantity: str) -> int:
 
 
 def test_the_local_pool_passes_the_quota_checks_of_validate_yml():
-    """用 local 的值實際求值 validate.yml 的每一條 assert（repo、每個 repo 的上限、quota）。"""
+    """Evaluate every assert in validate.yml for real with local's values (repos, each repo's cap,
+    quota)."""
     from helpers import jinja_env, tasks_in
 
     values = _local_values()
     env = jinja_env()
     checks = 0
     for task in tasks_in(ROOT / "roles" / "github_runner" / "tasks" / "validate.yml"):
-        # 只有逐 repo 的那一條有 loop，loop 的是 github_runner_repos
+        # Only the per-repo one has a loop, and it loops over github_runner_repos
         repos = values["github_runner_repos"] if "loop" in task else [None]
         contexts = [{**values, "item": repo} for repo in repos]
         for context in contexts:
             for expression in task["ansible.builtin.assert"]["that"]:
                 assert env.compile_expression(expression)(**context), (task["name"], expression)
                 checks += 1
-    print(f"validate.yml 對 local 求值了 {checks} 條")
+    print(f"validate.yml evaluated {checks} checks for local")
     assert checks >= 10
     assert values["github_runner_max_runners"] == 2
     assert values["github_runner_listener_settings"]["perRepoMax"] == 2
@@ -312,7 +340,8 @@ def test_the_local_quota_is_exactly_two_runners_plus_listener_and_probe():
 
 
 def test_the_local_listener_settings_only_change_the_capacity_minimum_and_the_repo_cap():
-    """Ansible 不合併 dict：local 整份照抄，只改 capacityMin 與 perRepoMax，其他鍵跟預設一樣。"""
+    """Ansible does not merge dicts: local copies the whole thing and changes only capacityMin and
+    perRepoMax; the other keys are the same as the defaults."""
     default = group_vars("github_runner.yml")["github_runner_listener_settings"]
     local = load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml")[
         "github_runner_listener_settings"
@@ -320,13 +349,15 @@ def test_the_local_listener_settings_only_change_the_capacity_minimum_and_the_re
     assert set(local) == set(default)
     changed = {k for k in default if local[k] != default[k]}
     assert changed == {"capacityMin", "perRepoMax"}
-    # 最小值低於硬上限，本機看得到名額隨節點使用率往上加
+    # The minimum is below the hard cap, so locally you can see slots grow with node usage
     assert local["capacityMin"] < _local_values()["github_runner_max_runners"]
 
 
 def test_the_local_memory_requests_fit_and_limits_overcommit_little():
-    """排程看 requests：觀測元件、runner、listener、探測的 requests 加系統預留要放得下。
-    limits 可以小幅超賣（runner 平常用不到 limits），但不超過 1 GiB。"""
+    """Scheduling looks at requests: the requests of the observability components, runners, listener
+    and probe plus the system reservation must fit.
+    limits may be slightly overcommitted (runners normally do not use their limits), but not beyond
+    1 GiB."""
     values = _local_values()
     defaults = group_vars("github_runner.yml")
     runners = values["github_runner_max_runners"]
@@ -337,8 +368,11 @@ def test_the_local_memory_requests_fit_and_limits_overcommit_little():
     probe = values.get("github_runner_probe_resources", defaults["github_runner_probe_resources"])
     lgtm = 0
     for name, resources in values["lgtm_resources"].items():
-        assert resources["requests"] == resources["limits"], "觀測元件要是 Guaranteed"
-        # grafana_sidecar 是每個 sidecar container 的值，Grafana 有 dashboard 與告警兩個
+        assert resources["requests"] == resources["limits"], (
+            "observability components must be Guaranteed"
+        )
+        # grafana_sidecar is the value for each sidecar container, and Grafana has two: dashboard
+        # and alert
         copies = 2 if name == "grafana_sidecar" else 1
         lgtm += copies * _mib(resources["limits"]["memory"])
     requests = (
@@ -349,7 +383,9 @@ def test_the_local_memory_requests_fit_and_limits_overcommit_little():
         + LOCAL_SYSTEM_RESERVE_MIB
     )
     limits = lgtm + values["github_runner_quota_memory_mib"] + LOCAL_SYSTEM_RESERVE_MIB
-    print(f"local 的記憶體：requests 加預留 {requests}Mi、limits 加預留 {limits}Mi")
+    print(
+        f"local memory: requests plus reservation {requests}Mi, limits plus reservation {limits}Mi"
+    )
     assert requests <= LOCAL_MEMORY_MIB
     assert limits <= LOCAL_MEMORY_MIB + 1024
 
@@ -357,11 +393,12 @@ def test_the_local_memory_requests_fit_and_limits_overcommit_little():
 def test_the_local_disk_minimum_covers_the_pvcs_and_fits_the_machine():
     values = _local_values()
     pvc_gb = sum(int(v.removesuffix("Gi")) for v in values["lgtm_disk"].values())
-    assert values["lgtm_min_free_gb"] >= pvc_gb * 1.75  # 跟預設同一個算法
+    assert values["lgtm_min_free_gb"] >= pvc_gb * 1.75  # same calculation as the defaults
     assert values["lgtm_min_free_gb"] < LOCAL_DISK_FREE_GB
 
 
 def test_the_local_lgtm_resources_have_every_key_of_the_defaults():
-    """Ansible 不合併 dict：local 整份照抄，少一個鍵（例如 grafana_sidecar）模板就找不到值。"""
+    """Ansible does not merge dicts: local copies the whole thing, and with one key missing (for
+    example grafana_sidecar) the template cannot find a value."""
     default = group_vars("lgtm.yml")["lgtm_resources"]
     assert set(_local_values()["lgtm_resources"]) == set(default)

@@ -1,8 +1,10 @@
-"""images.yml：airgap 匯入的映像都是 tag 加 digest，digest 釘 linux/amd64 的單一平台 manifest。
+"""images.yml: every image imported by airgap is tag plus digest, and the digest pins the
+single-platform linux/amd64 manifest.
 
-目前只有 lgtm_images（Loki、Grafana、Alloy、Alloy chart 的 config reloader 與 Grafana chart 的
-k8s-sidecar，共五個映像）。
-runner 與工具映像不在這裡：它們由 bundle 從 Dockerfile 建，沒有 digest。
+Only lgtm_images exists today (Loki, Grafana, Alloy, the Alloy chart's config reloader and the
+Grafana chart's
+k8s-sidecar, five images in all).
+Runner and tool images are not here: bundle builds them from a Dockerfile and they have no digest.
 """
 
 from __future__ import annotations
@@ -11,7 +13,8 @@ import re
 
 from helpers import group_vars
 
-# 2026-12-06 查到的多平台 index digest（images.yml 的註解有前 8 碼）：清單裡的不能是這些
+# Multi-platform index digests looked up on 2026-12-06 (images.yml's comments have the first 8
+# characters): the list must not contain these
 LGTM_INDEX_PREFIXES = (
     "sha256:44148ad2",
     "sha256:d9425e70",
@@ -41,14 +44,14 @@ def test_there_is_only_the_lgtm_image_list() -> None:
 
 def test_every_third_party_image_is_a_tag_plus_digest() -> None:
     images = _images()
-    print(f"共 {len(images)} 個第三方映像")
+    print(f"{len(images)} third-party images in total")
     assert len(images) == 5
     for image in images:
         ref = image["ref"]
         name, _, tag = ref.rpartition(":")
-        assert "/" in name and "." in name.split("/")[0], f"{ref}：要寫完整的 registry"
+        assert "/" in name and "." in name.split("/")[0], f"{ref}: write the full registry"
         assert tag and tag.lower() not in {"latest", "local"}, ref
-        assert "@" not in ref, f"{ref}：digest 放 digest 欄位"
+        assert "@" not in ref, f"{ref}: put the digest in the digest field"
         assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"]), ref
         assert set(image) == {"ref", "digest"}, ref
 
@@ -62,7 +65,7 @@ def test_no_image_is_listed_twice() -> None:
     images = _images()
     refs = [i["ref"] for i in images]
     assert len(refs) == len(set(refs)) == 5
-    assert len({i["digest"] for i in images}) == 5, "不同的映像不會有同一個 digest"
+    assert len({i["digest"] for i in images}) == 5, "different images do not share a digest"
 
 
 def test_the_locally_built_images_are_not_in_the_list() -> None:

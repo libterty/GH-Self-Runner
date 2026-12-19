@@ -1,9 +1,11 @@
-"""共用池接進部署：present.yml 的順序、listener 的 PAT 與設定、absent。
+"""Wiring the shared pool into the deploy: the order in present.yml, the listener's PAT and
+config, and absent.
 
-規格見 docs/spec/ci-runner.md#deployment-and-registration、
-docs/spec/ci-runner.md#removing-the-pool、docs/spec/ci-runner.md#cluster-objects。
-只做靜態檢查。刻意不測、只能部署後看到的：listener 讀得到 ConfigMap 並連上 GitHub、
-PAT 的權限夠不夠。
+The spec is docs/spec/ci-runner.md#deployment-and-registration,
+docs/spec/ci-runner.md#removing-the-pool, and docs/spec/ci-runner.md#cluster-objects.
+Static checks only. Deliberately not tested, only visible after deploying: that the listener can
+read the ConfigMap and reach GitHub,
+and whether the PAT's permissions are sufficient.
 """
 
 from __future__ import annotations
@@ -39,8 +41,9 @@ TOOLS_IMAGE = "gh-self-runner-tools:0123456789ab"
 NODE_IP = "192.0.2.10"
 PAT_SHA256 = "0" * 64
 
-# ci-scheduler/internal/config/config.go 的 Config 的 JSON 欄位。載入時 DisallowUnknownFields，
-# ConfigMap 多寫一個鍵 listener 就起不來
+# The JSON fields of Config in ci-scheduler/internal/config/config.go. It loads with
+# DisallowUnknownFields,
+# so one extra key in the ConfigMap keeps the listener from starting
 LISTENER_CONFIG_KEYS = {
     "repos",
     "scaleSetPrefix",
@@ -79,7 +82,7 @@ def _vars(**overrides: Any) -> dict[str, Any]:
 
 def _named(path: Any, name: str) -> Task:
     matches = [t for t in tasks_in(path) if t["name"] == name]
-    assert len(matches) == 1, f"{path.name}: {name!r} 找到 {len(matches)} 個"
+    assert len(matches) == 1, f"{path.name}: {name!r} matched {len(matches)} times"
     return matches[0]
 
 
@@ -102,7 +105,7 @@ def _config(**overrides: Any) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 舊的東西已經不存在
+# The old objects no longer exist
 # ---------------------------------------------------------------------------
 
 
@@ -134,7 +137,7 @@ def test_nothing_in_the_role_still_registers_runners_with_a_token() -> None:
 
 
 # ---------------------------------------------------------------------------
-# present.yml 的順序
+# The order in present.yml
 # ---------------------------------------------------------------------------
 
 
@@ -167,7 +170,9 @@ def test_the_tools_image_is_imported_once_in_present_and_not_in_probe() -> None:
     )
     task = _named(PRESENT, "Import the tools image from the bundle")
     assert task["vars"]["airgap_images_built_records"] == ["{{ github_runner_tools_image_record }}"]
-    assert "when" not in task, "listener 一定要有工具映像，不再看探測的 PAT"
+    assert "when" not in task, (
+        "the listener always needs the tool image and no longer looks at the probe's PAT"
+    )
 
 
 def test_the_node_ip_comes_from_the_cluster() -> None:
@@ -208,11 +213,12 @@ def test_the_network_policies_and_admission_render_from_their_templates() -> Non
 
 
 # ---------------------------------------------------------------------------
-# listener 的 PAT：沒給就停下、什麼都還沒改
+# The listener's PAT: if it is missing, stop with nothing changed yet
 # ---------------------------------------------------------------------------
 
 READ_ONLY_MODULES = {
-    "ansible.builtin.include_tasks",  # validate.yml，下面另外確認它只有 assert
+    # validate.yml; the check below confirms it contains only asserts
+    "ansible.builtin.include_tasks",
     "ansible.builtin.uri",
     "ansible.builtin.assert",
     "ansible.builtin.pause",
@@ -271,7 +277,8 @@ def test_the_pat_is_asked_silently_outside_check_mode_and_only_when_missing() ->
 
 
 def _playbook_pat(variable: str, environ: dict[str, str], **variables: Any) -> str:
-    """把 deploy_runner.yml 的 PAT 變數實際求值；lookup('env') 換成假的環境變數。"""
+    """Actually evaluate the PAT variables of deploy_runner.yml; lookup('env') is replaced by fake
+    environment variables."""
     (play,) = playbook_plays(ROOT / "deploy_runner.yml")
     return render_string(
         play["vars"][variable],
@@ -291,14 +298,15 @@ def test_the_pat_comes_from_the_vault_file_then_the_environment(
     variable: str, key: str, env_name: str
 ) -> None:
     environ = {env_name: "  from-env\n"}
-    # 加密檔有這一把：用它，不看環境變數
+    # The encrypted file has this key: use it and ignore the environment variable
     vault = {"github_runner_ci_vault": {key: "from-vault "}}
     assert _playbook_pat(variable, environ, **vault) == "from-vault"
-    # 加密檔沒讀（不存在或 --check）、或沒有這一把：退回環境變數
+    # The encrypted file was not read (missing or --check), or lacks this key: fall back to the
+    # environment variable
     assert _playbook_pat(variable, environ) == "from-env"
     assert _playbook_pat(variable, environ, github_runner_ci_vault={}) == "from-env"
     assert _playbook_pat(variable, environ, github_runner_ci_vault={key: ""}) == "from-env"
-    # 都沒有：空字串，交給 role 提示輸入
+    # Neither: an empty string, left for the role to prompt for
     assert _playbook_pat(variable, {}) == ""
 
 
@@ -313,7 +321,8 @@ def test_the_pat_secret_is_applied_server_side_through_stdin_with_no_log() -> No
     assert "ci-listener-pat" in text and "'token': github_runner_listener_pat" in text
     assert "'gh-self-runner/managed-by': infra_managed_by" in text
     assert "not ansible_check_mode" in dump(task["when"])
-    # 沒有 PAT 也不會走到這裡（上面的 assert 已經停下），所以不用再判斷長度
+    # Without a PAT it never gets here (the assert above already stopped), so no length check is
+    # needed
 
 
 def test_every_task_that_holds_the_listener_pat_value_is_no_log() -> None:
@@ -323,10 +332,10 @@ def test_every_task_that_holds_the_listener_pat_value_is_no_log() -> None:
         text = dump(task).replace("github_runner_listener_pat | length", "")
         if re.search(r"github_runner_listener_pat|listener_pat_input|user_input", text):
             if "probe" in path.name:
-                continue  # 探測自己的 PAT 在 test_ci_probe.py
+                continue  # the probe's own PAT is in test_ci_probe.py
             holders.append(task)
     names = sorted(t["name"] for t in holders)
-    print(f"掃了 {len(pairs)} 個 task，引用 listener PAT 值的 {len(holders)} 個：{names}")
+    print(f"scanned {len(pairs)} tasks, {len(holders)} reference the listener PAT value: {names}")
     assert names == sorted(
         [
             "Ask for the listener PAT",
@@ -338,7 +347,7 @@ def test_every_task_that_holds_the_listener_pat_value_is_no_log() -> None:
     assert [t["name"] for t in holders if t.get("no_log") is not True] == []
 
 
-# 執行時才拼出來：完整字面值會被 hygiene-check 的 fine-grained PAT 規則擋下
+# Assembled at run time: the full literal would be blocked by hygiene-check's fine-grained PAT rule
 FAKE_PAT = "github_pat_" + "11AAAAAAA0fakefakefakefake_notarealtoken"
 
 
@@ -364,12 +373,14 @@ def test_the_pat_hash_is_computed_with_no_log_before_the_listener_is_rendered() 
 
 
 def test_check_without_a_pat_keeps_the_hash_the_listener_runs_with() -> None:
-    """--check 沒給 PAT 時沿用叢集上的 annotation，diff 才不會每次都說 listener 要重建。"""
+    """When --check is given no PAT, the annotation on the cluster is kept, so the diff does not
+    claim every time that the listener must be rebuilt."""
     read = _named(PRESENT, "Read the PAT hash the running listener was deployed with")
     argv = read["ansible.builtin.command"]["argv"]
     assert argv[:5] == ["k3s", "kubectl", "get", "deployment", "ci-listener"]
     assert "--ignore-not-found" in argv
-    # 鍵名沒有點，不用跳脫；「/」與「-」kubectl 的 jsonpath 會當成鍵名的一部分
+    # The key name has no dot, so no escaping is needed; kubectl's jsonpath treats "/" and "-" as
+    # part of the key name
     assert argv[-1] == "jsonpath={.spec.template.metadata.annotations.gh-self-runner/pat-sha256}"
     assert read["changed_when"] is False and read["check_mode"] is False
     when = read["when"]
@@ -414,7 +425,8 @@ def test_check_without_a_pat_keeps_the_hash_the_listener_runs_with() -> None:
 
 
 def test_a_rotated_pat_rolls_the_listener_and_the_pod_template_never_holds_the_pat() -> None:
-    """PAT 換了，Pod 範本的 annotation 跟著變，Deployment 就重建 Pod、重新讀 Secret。"""
+    """When the PAT changes, the Pod template's annotation changes with it, so the Deployment
+    recreates the Pod and rereads the Secret."""
     hash_task = _named(PRESENT, "Hash the listener PAT")
     expression = hash_task["ansible.builtin.set_fact"]["github_runner_listener_pat_sha256"]
     old, new = (
@@ -443,7 +455,7 @@ def test_the_pat_never_goes_onto_a_command_line() -> None:
 
 
 # ---------------------------------------------------------------------------
-# listener 的 ConfigMap：格式跟 ci-scheduler 的 Config 一致
+# The listener's ConfigMap: the format matches ci-scheduler's Config
 # ---------------------------------------------------------------------------
 
 
@@ -459,10 +471,11 @@ def test_the_config_map_is_named_labelled_and_before_the_deployment() -> None:
 
 
 def test_the_known_keys_are_the_json_fields_of_config_go() -> None:
-    """LISTENER_CONFIG_KEYS 要跟 config.go 一字不差：listener 改了欄位名稱，這裡跟著失敗。"""
+    """LISTENER_CONFIG_KEYS must match config.go exactly: if the listener renames a field, this
+    fails with it."""
     text = (ROOT / "ci-scheduler" / "internal" / "config" / "config.go").read_text(encoding="utf-8")
     fields = set(re.findall(r'`json:"([A-Za-z]+)"`', text))
-    print(f"config.go 有 {len(fields)} 個 JSON 欄位")
+    print(f"config.go has {len(fields)} JSON fields")
     assert fields == LISTENER_CONFIG_KEYS
 
 
@@ -484,7 +497,7 @@ def test_the_config_values() -> None:
     assert config["repoMax"] == {}
     assert set(config["repoMax"]) <= set(config["repos"])
     assert config["namespace"] == "ci-runners"
-    # 暫定值（PR 描述標「暫定」）
+    # Provisional values (marked "provisional" in the PR description)
     assert config["capacityMin"] == 2
     assert config["memAvailableMinPercent"] == 15
     assert config["cpuMaxPercent"] == 80
@@ -508,7 +521,7 @@ def test_the_config_follows_the_variables() -> None:
 def test_the_config_holds_no_token() -> None:
     text = json.dumps(_config())
     assert not re.search(r"github_pat|ghp_|token", text, re.IGNORECASE)
-    assert "tokenFile" not in _config(), "沿用 listener 預設的 /run/ci-listener-pat/token"
+    assert "tokenFile" not in _config(), "keep the listener's default /run/ci-listener-pat/token"
 
 
 def test_the_deployment_mounts_the_config_and_points_the_listener_at_it() -> None:
@@ -521,7 +534,7 @@ def test_the_deployment_mounts_the_config_and_points_the_listener_at_it() -> Non
     assert volume["configMap"]["name"] == "ci-listener-config"
     mount = next(m for m in container["volumeMounts"] if m["name"] == volume["name"])
     assert mount["mountPath"] == "/etc/ci-listener" and mount["readOnly"] is True
-    # PAT 仍然只是檔案
+    # The PAT is still just a file
     assert not any("PAT" in e["name"] for e in container["env"])
 
 
@@ -537,7 +550,7 @@ def test_a_changed_config_restarts_the_listener() -> None:
 
 
 # ---------------------------------------------------------------------------
-# admission 與 runner Pod 的 ServiceAccount
+# admission and the runner Pod's ServiceAccount
 # ---------------------------------------------------------------------------
 
 
@@ -594,7 +607,8 @@ def test_absent_does_not_ask_for_tokens_or_unregister() -> None:
 
 @pytest.mark.parametrize("event", ["capacity_limit", "repo_slots", "slot_repo_capped"])
 def test_the_listener_prints_the_contract_fields(event: str) -> None:
-    """tests/ci_events.py 的 listener 事件欄位，要跟 controller.go 的 c.log 呼叫一字不差。"""
+    """The listener event fields in tests/ci_events.py must match the c.log calls in controller.go
+    exactly."""
     from ci_events import EVENT_FIELDS
 
     text = (ROOT / "ci-scheduler" / "internal" / "controller" / "controller.go").read_text(
@@ -603,5 +617,5 @@ def test_the_listener_prints_the_contract_fields(event: str) -> None:
     calls = re.findall(rf'c\.log\("{event}", (.*)\)$', text, re.MULTILINE)
     assert len(calls) == 1, calls
     keys = re.findall(r'"([a-z_]+)"', calls[0])
-    # c.log 的參數是 鍵, 值, 鍵, 值…：引號裡的字串都是鍵
+    # The arguments of c.log are key, value, key, value...: every quoted string is a key
     assert set(keys) == EVENT_FIELDS[event], keys

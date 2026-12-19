@@ -1,7 +1,9 @@
-"""ci-listener 與 netpol 模板：listener 的權限、Deployment、quota 加總、NetworkPolicy。
+"""ci-listener and netpol templates: the listener's permissions, the Deployment, the quota sum,
+and the NetworkPolicy.
 
-只做靜態檢查（render 後解析）。kube-router 擋不擋得住、listener 實際連不連得到 kubelet 的 10250，
-只有在主機上才看得到（docs/spec/ci-runner.md#separated-permissions 最後一點）。
+Static checks only (parse after rendering). Whether kube-router really blocks, and whether the
+listener can actually reach the kubelet's 10250,
+can only be seen on the host (last point of docs/spec/ci-runner.md#separated-permissions).
 """
 
 import ipaddress
@@ -14,7 +16,7 @@ Doc = dict[str, Any]
 TOOLS_IMAGE = "gh-self-runner-tools:0123456789ab"
 NODE_IP = "192.0.2.10"
 PAT_SHA256 = "0" * 64
-# 探測 Pod 的 limits 預算：quota 扣掉 20 個 runner 與 listener 之後剩下的
+# Probe Pod limits budget: what remains of the quota after 20 runners and the listener
 PROBE_CPU_MILLICORES = 300
 PROBE_MEMORY_MIB = 256
 
@@ -46,7 +48,7 @@ def _netpols(**overrides: Any) -> dict[str, Doc]:
 
 
 def _verbs(role: Doc) -> dict[tuple[str, str], set[str]]:
-    """(apiGroup, resource) -> verbs。"""
+    """(apiGroup, resource) -> verbs."""
     result: dict[tuple[str, str], set[str]] = {}
     for rule in role["rules"]:
         for group in rule["apiGroups"]:
@@ -56,7 +58,7 @@ def _verbs(role: Doc) -> dict[tuple[str, str], set[str]]:
 
 
 # ---------------------------------------------------------------------------
-# 變數
+# Variables
 # ---------------------------------------------------------------------------
 
 
@@ -99,7 +101,7 @@ def test_the_role_has_no_subresources_wildcards_or_secret_reads() -> None:
     for (_group, resource), granted in verbs.items():
         assert "/" not in resource, (
             resource
-        )  # 沒有 pods/exec、pods/attach、pods/log、pods/ephemeralcontainers
+        )  # no pods/exec, pods/attach, pods/log, pods/ephemeralcontainers
         assert "*" not in resource
         assert "*" not in granted
         assert not granted & {
@@ -112,7 +114,9 @@ def test_the_role_has_no_subresources_wildcards_or_secret_reads() -> None:
         }
     assert not verbs[("", "secrets")] & {"get", "list", "watch"}
     for rule in _listener()["Role"]["rules"]:
-        assert "resourceNames" not in rule  # JIT Secret 的名稱每次不同，不能鎖名稱
+        assert (
+            "resourceNames" not in rule
+        )  # the JIT Secret's name differs each time, so the name cannot be locked
 
 
 def test_the_cluster_role_only_reads_node_stats_and_never_nodes_proxy() -> None:
@@ -147,7 +151,7 @@ def test_the_deployment_is_a_single_recreate_replica_with_the_contract_labels() 
     assert deployment["metadata"]["name"] == "ci-listener"
     spec = deployment["spec"]
     assert spec["replicas"] == 1
-    # RollingUpdate 的 surge Pod 會超過 quota 的 7 個 Pod
+    # A RollingUpdate surge Pod exceeds the quota's 7 Pods
     assert spec["strategy"] == {"type": "Recreate"}
     expected = {
         "app.kubernetes.io/name": "ci-runner",
@@ -161,7 +165,7 @@ def test_the_deployment_is_a_single_recreate_replica_with_the_contract_labels() 
 def test_the_pod_runs_non_root_with_the_listener_service_account() -> None:
     pod = _pod_spec()
     assert pod["serviceAccountName"] == "ci-listener"
-    assert pod["automountServiceAccountToken"] is True  # 要連 kube API
+    assert pod["automountServiceAccountToken"] is True  # it must reach the kube API
     assert pod["priorityClassName"] == "ci-runner-low"
     context = pod["securityContext"]
     assert context["runAsNonRoot"] is True
@@ -204,7 +208,7 @@ def test_the_pat_is_mounted_as_a_read_only_file_from_its_own_secret_and_never_an
     pod = _pod_spec()
     (container,) = pod["containers"]
     secrets = [v for v in pod["volumes"] if "secret" in v]
-    assert len(secrets) == 1  # 只有一個 Secret volume：listener 自己的 PAT
+    assert len(secrets) == 1  # only one Secret volume: the listener's own PAT
     assert secrets[0]["secret"]["secretName"] == "ci-listener-pat"
     assert secrets[0]["secret"]["defaultMode"] == 0o440
     (mount,) = [m for m in container["volumeMounts"] if m["name"] == secrets[0]["name"]]
@@ -246,7 +250,7 @@ def test_twenty_runners_plus_the_listener_and_the_probe_fit_the_quota() -> None:
     memory = runners * runner_limits["memory_mib"] + listener["memory_mib"] + PROBE_MEMORY_MIB
     assert cpu <= values["github_runner_quota_cpu_millicores"] == 40500
     assert memory <= values["github_runner_quota_memory_mib"] == 41472
-    # Pod 數：20 個 runner、1 個 listener、1 個探測
+    # Pod count: 20 runners, 1 listener, 1 probe
     assert runners + 1 + 1 <= values["github_runner_quota_pods"] == 22
 
 
@@ -292,7 +296,8 @@ def test_only_the_listener_and_probe_policies_are_added() -> None:
     namespace_docs = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_vars())
     existing = [d for d in namespace_docs if d["kind"] == "NetworkPolicy"]
     assert [d["metadata"]["name"] for d in existing] == ["ci-runner-public-egress-only"]
-    # runner 的那份只選 component: runner，所以不會選中 listener 或探測
+    # The runner's one selects only component: runner, so it does not select the listener or the
+    # probe
     runner_selector = existing[0]["spec"]["podSelector"]["matchLabels"]
     assert runner_selector["app.kubernetes.io/component"] == "runner"
 
@@ -308,14 +313,14 @@ def test_both_policies_select_their_own_pods_and_deny_all_ingress() -> None:
         assert doc["metadata"]["labels"]["gh-self-runner/managed-by"] == "gh-self-runner"
         assert doc["spec"]["podSelector"]["matchLabels"] == selector
         assert doc["spec"]["policyTypes"] == ["Ingress", "Egress"]
-        assert "ingress" not in doc["spec"]  # 有 Ingress 又沒有規則就是全擋
+        assert "ingress" not in doc["spec"]  # an Ingress type with no rules blocks everything
 
 
 def test_the_listener_reaches_the_kube_api_and_kubelet_on_the_node_ip_only() -> None:
     rules = _netpols()["ci-listener-egress"]["spec"]["egress"]
     (node_rule,) = [r for r in rules if r["to"] == [{"ipBlock": {"cidr": f"{NODE_IP}/32"}}]]
     assert _ports(node_rule) == {("TCP", 6443), ("TCP", 10250)}
-    assert len(rules) == 3  # 節點、DNS、公網 443，沒有別的
+    assert len(rules) == 3  # node, DNS, public 443, nothing else
 
 
 def test_the_node_ip_comes_from_the_variable() -> None:
@@ -338,7 +343,8 @@ def test_the_public_rule_is_443_only_and_excludes_every_private_network() -> Non
         assert _ports(public) == {("TCP", 443)}, name
         (target,) = public["to"]
         assert target["ipBlock"]["except"] == denied
-    # 典型的主機 IP 在被排除的網段裡：只有明寫的那條規則連得到它，公網那條連不到
+    # A typical host IP is inside the excluded ranges: only the explicit rule reaches it, the public
+    # one does not
     assert any(ipaddress.ip_address("192.168.1.10") in ipaddress.ip_network(n) for n in denied)
 
 
@@ -351,7 +357,7 @@ def test_the_probe_reaches_only_dns_and_public_443() -> None:
 
 
 def test_the_netpol_template_refuses_to_render_without_the_node_ip() -> None:
-    """少了節點 IP 必須 render 失敗，不能悄悄產生「/32」之類的壞值。"""
+    """A missing node IP must make rendering fail, not quietly produce a bad value like "/32"."""
     values = _vars()
     del values["github_runner_node_ip"]
     try:
@@ -359,4 +365,4 @@ def test_the_netpol_template_refuses_to_render_without_the_node_ip() -> None:
     except Exception as error:
         assert error
     else:
-        raise AssertionError("沒有 github_runner_node_ip 卻 render 成功")
+        raise AssertionError("rendering succeeded without github_runner_node_ip")

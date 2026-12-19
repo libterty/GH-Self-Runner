@@ -1,24 +1,24 @@
-# airgap 匯入 k3s 的第三方映像，一律 tag 加 digest。bundle.yml 打包所有清單的聯集
-# （roles/bundle 的 bundle_third_party_images）。目前只有 lgtm_images 一份；runner 與工具映像不在這裡，
-# 它們由 bundle 從 Dockerfile 建，沒有 digest。新增清單時，bundle 的聯集也要加，tests/test_bundle.py 會擋。
+# Third-party images imported into k3s by airgap, always tag plus digest. bundle.yml packs the union of all lists
+# (bundle_third_party_images in roles/bundle). Only lgtm_images exists today; runner and tool images are not here,
+# they are built by bundle from a Dockerfile and have no digest. When adding a list, add it to bundle's union too; tests/test_bundle.py enforces it.
 #
-# 關鍵：digest 一律釘 linux/amd64 的單一平台 manifest，不要釘多平台 index。skopeo 不帶 --all
-# 時對 index 只存目前平台那一份，存出來的 digest 會變成平台 manifest 的，跟 index 的 digest 對不上，
-# airgap_images 匯入後的檢查會把映像刪掉並停下。查平台 manifest：
+# Key point: always pin the digest of the single-platform linux/amd64 manifest, not the multi-platform index. Without --all, skopeo
+# stores only the current platform's entry of an index, so the stored digest becomes the platform manifest's and no longer matches the index digest,
+# and the check after airgap_images import deletes the image and stops. To look up the platform manifest:
 #   docker buildx imagetools inspect --raw <repository>@<index digest>
 
-# deploy_observability.yml 匯入的映像：Loki、Grafana、Alloy、Alloy chart 的 config reloader 與 Grafana chart 的 k8s-sidecar。
-# 規則跟上面一樣：tag 加 digest，digest 是 linux/amd64 的 manifest，不是多平台 index。
+# Images imported by deploy_observability.yml: Loki, Grafana, Alloy, the Alloy chart's config reloader and the Grafana chart's k8s-sidecar.
+# Same rule as above: tag plus digest, the digest is the linux/amd64 manifest, not the multi-platform index.
 #
-# 查法（2026-12-06）：用 registry 的 HTTP API。先取 token（Docker Hub：auth.docker.io/token，
-# quay.io：quay.io/v2/auth），再 GET /v2/<repository>/manifests/<tag>，Accept 帶
-# application/vnd.oci.image.index.v1+json；回應的 manifests 清單裡 platform 是 linux/amd64 那一筆的 digest
-# 就是這裡要的。
-# 映像清單由 chart 在 values 之下 render 出來的 image 決定（tests/test_lgtm_charts.py 會 render 並比對）：
-# 改了 chart 版本或 values，要重 render、重查。
+# How to look it up (2026-12-06): use the registry HTTP API. Get a token first (Docker Hub: auth.docker.io/token,
+# quay.io: quay.io/v2/auth), then GET /v2/<repository>/manifests/<tag> with Accept
+# application/vnd.oci.image.index.v1+json; in the response's manifests list, the digest of the entry whose platform is linux/amd64
+# is the one wanted here.
+# The image list is decided by the images the charts render under values (tests/test_lgtm_charts.py renders and compares):
+# after changing a chart version or values, re-render and look up again.
 #   index: loki 3.6.11 sha256:44148ad2...  grafana 13.3.2-distroless sha256:d9425e70...
 #          alloy v1.22.0 sha256:9acc2529...  prometheus-config-reloader v0.94.2 sha256:a1897c67...
-#          k8s-sidecar 2.14.3 sha256:52d311dc...（這一筆是 2026-12-18 另外查的）
+#          k8s-sidecar 2.14.3 sha256:52d311dc...  (this one was looked up separately on 2026-12-18)
 lgtm_images:
   - ref: docker.io/grafana/loki:3.6.11
     digest: sha256:69fb2ab2ff32db54123cc0587858687e306a877c6aefcf22efb9f72c69e72c81
@@ -28,6 +28,6 @@ lgtm_images:
     digest: sha256:f520f92be9ec37af83df426692d578411f039b0663e0456812c8f39015af8f8f
   - ref: quay.io/prometheus-operator/prometheus-config-reloader:v0.94.2
     digest: sha256:e825978c71333cc8e140400506da8fa4972c7087f62805b378a1b93259924fdb
-  # Grafana chart 的 dashboard 與告警 sidecar（github_runner 的 ConfigMap 由它們收進 Grafana）
+  # Dashboard and alert sidecars of the Grafana chart (they load the github_runner ConfigMaps into Grafana)
   - ref: quay.io/kiwigrid/k8s-sidecar:2.14.3
     digest: sha256:84df4f4f53bedc59e72f594f58047a1f98f8aebc4326533f0c7170b2748e6840

@@ -1,8 +1,11 @@
-"""乾淨主機上的 --check：k3s 還沒裝，讀叢集的步驟要跳過並警告，dry-run 繼續跑完。
+"""--check on a clean host: k3s is not installed yet, so steps that read the cluster are
+skipped with a warning and the dry run continues to the end.
 
-叢集在不在由 roles/kube/tasks/detect.yml 判斷：只在 --check 時探測 API，
-結果放 kube_cluster_reachable。
-正式跑時不探測、一律當成叢集在，行為跟以前一樣；--check 而且叢集在時也跟以前一樣。
+Whether the cluster is there is decided by roles/kube/tasks/detect.yml: it probes the API only under
+--check,
+and puts the result in kube_cluster_reachable.
+A real run does not probe and always treats the cluster as present, as before; --check with the
+cluster present also behaves as before.
 """
 
 from __future__ import annotations
@@ -33,19 +36,19 @@ from helpers import (
 
 DETECT = ROLES / "kube" / "tasks" / "detect.yml"
 COMMAND_MODULES = {"ansible.builtin.command", "ansible.builtin.shell"}
-# 讀叢集的指令：k3s kubectl、k3s ctr，以及這個 repo 的 helm
+# Commands that read the cluster: k3s kubectl, k3s ctr, and this repo's helm
 CLUSTER_COMMAND = re.compile(r"\bk3s (kubectl|ctr)\b|helm_path")
 Task = dict[str, Any]
 
 
 def _named(path: Path, prefix: str) -> Task:
     matches = [t for t in tasks_in(path) if t["name"].startswith(prefix)]
-    assert len(matches) == 1, f"{prefix!r} 找到 {len(matches)} 個"
+    assert len(matches) == 1, f"{prefix!r} matched {len(matches)} times"
     return matches[0]
 
 
 # ---------------------------------------------------------------------------
-# 偵測：只在 --check 時探測，一次執行只探測一次
+# Detection: probe only under --check, and only once per run
 # ---------------------------------------------------------------------------
 
 
@@ -54,23 +57,31 @@ def test_the_probe_reads_the_api_only_in_check_mode_and_never_fails() -> None:
     assert argv_text(probe) == "k3s kubectl get --raw /readyz"
     assert probe["changed_when"] is False
     assert probe["check_mode"] is False
-    # 探測失敗就是答案（叢集不在），不是錯誤
+    # A failed probe is the answer (the cluster is absent), not an error
     assert probe["failed_when"] is False
     assert probe["register"] == "kube_cluster_probe"
     assert when_holds(probe, ansible_check_mode=True) is True
-    # 正式跑不探測：行為跟加這個檔案之前一樣
+    # A real run does not probe: same behavior as before this file existed
     assert when_holds(probe, ansible_check_mode=False) is False
-    # 已經探測過（前一個 role 或前一個 play）就不再探測
+    # Already probed (by an earlier role or play): do not probe again
     assert when_holds(probe, ansible_check_mode=True, kube_cluster_reachable=False) is False
 
 
 @pytest.mark.parametrize(
     ("check_mode", "probe", "reachable"),
     [
-        (False, {"skipped": True}, True),  # 正式跑：一律當成叢集在，讀不到就讓原本的 task 失敗
-        (True, {"rc": 0, "stdout": "ok"}, True),  # --check 而且叢集在：跟以前一樣
-        (True, {"rc": 1, "stderr": "connection refused"}, False),  # k3s 裝了但 API 沒回應
-        (True, {"rc": 2, "msg": "No such file or directory"}, False),  # 乾淨主機：沒有 k3s
+        (
+            False,
+            {"skipped": True},
+            True,
+        ),  # real run: always treated as present; if it cannot be read the original task fails
+        (True, {"rc": 0, "stdout": "ok"}, True),  # --check with the cluster present: same as before
+        (
+            True,
+            {"rc": 1, "stderr": "connection refused"},
+            False,
+        ),  # k3s installed but the API does not answer
+        (True, {"rc": 2, "msg": "No such file or directory"}, False),  # clean host: no k3s
     ],
 )
 def test_the_cluster_counts_as_reachable_unless_a_dry_run_probe_failed(
@@ -92,7 +103,8 @@ def _includes_detect(task: Task) -> bool:
 
 
 def test_every_task_file_that_uses_the_fact_detects_the_cluster_first() -> None:
-    """kube_cluster_reachable 沒定義就用到會直接失敗：用它的 task 檔案自己先 include detect.yml。"""
+    """Using kube_cluster_reachable without defining it fails outright: the task file that uses it
+    must include detect.yml first."""
     users = 0
     for path in task_files():
         if path == DETECT:
@@ -103,20 +115,24 @@ def test_every_task_file_that_uses_the_fact_detects_the_cluster_first() -> None:
             continue
         users += 1
         detects = [i for i, t in enumerate(tasks) if _includes_detect(t)]
-        assert detects, f"{rel(path)} 用了 kube_cluster_reachable，卻沒有先 include detect.yml"
+        assert detects, (
+            f"{rel(path)} uses kube_cluster_reachable without including detect.yml first"
+        )
         assert detects[0] < using[0], rel(path)
-    print(f"用到 kube_cluster_reachable 的 task 檔案：{users} 個")
+    print(f"task files that use kube_cluster_reachable: {users}")
     assert users >= 3
 
 
 # ---------------------------------------------------------------------------
-# 每個 dry-run 也照跑的叢集讀取，叢集不在時要嘛跳過、要嘛不會失敗
+# Every cluster read that also runs in a dry run must either be skipped or not fail when the cluster
+# is absent
 # ---------------------------------------------------------------------------
 
 
 def _survives_a_missing_cluster(task: Task) -> bool:
     when = str(task.get("when", ""))
-    # 跳過的條件：叢集讀不到，或整個 --check 都不跑（例如等 Ready）
+    # Skip condition: the cluster cannot be read, or the whole --check does not run it (for example
+    # waiting for Ready)
     if "kube_cluster_reachable" in when or "not ansible_check_mode" in when:
         return True
     failed_when = task.get("failed_when")
@@ -134,13 +150,16 @@ def test_every_cluster_read_that_runs_in_check_mode_survives_a_missing_cluster()
         reads += 1
         if not _survives_a_missing_cluster(task):
             offenders.append(f"{rel(path)}: {task['name']}")
-    print(f"--check 也照跑的叢集讀取：{reads} 個，叢集不在時會失敗的 {len(offenders)} 個")
+    print(
+        f"cluster reads that also run under --check: {reads}, "
+        f"of which fail when the cluster is absent: {len(offenders)}"
+    )
     assert reads >= 4
     assert offenders == []
 
 
 def test_the_survival_check_catches_a_cluster_read_that_would_fail() -> None:
-    """負面對照：沒有 when、也沒有放寬 failed_when 的叢集讀取會被抓到。"""
+    """Negative control: a cluster read with no when and no relaxed failed_when is caught."""
     bare: Task = {
         "name": "Read it",
         "ansible.builtin.command": {"argv": ["k3s", "kubectl", "get", "nodes"]},
@@ -153,7 +172,7 @@ def test_the_survival_check_catches_a_cluster_read_that_would_fail() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 真的 ansible-core：k3s 不在時 --check 跑得完，而且印出跳過了什麼
+# Real ansible-core: --check runs to the end when k3s is absent, and prints what was skipped
 # ---------------------------------------------------------------------------
 
 CORE_VERSION = re.search(
@@ -166,18 +185,22 @@ def uvx() -> str:
     found = shutil.which("uvx")
     if found is None:
         if os.environ.get("CI"):
-            pytest.fail("CI 上沒有 uvx，實際跑 ansible 的測試不能當成通過。", pytrace=False)
-        pytest.skip("沒有 uvx，略過實際跑 ansible 的測試。")
-    assert CORE_VERSION, "Makefile 找不到 ANSIBLE_CORE_VERSION"
+            pytest.fail(
+                "uvx is not available on CI, "
+                "so the test that really runs ansible cannot count as passed.",
+                pytrace=False,
+            )
+        pytest.skip("uvx is not available, skipping the test that really runs ansible.")
+    assert CORE_VERSION, "ANSIBLE_CORE_VERSION not found in the Makefile"
     return found
 
 
 def _fake_bundle(
     root: Path, images: list[dict[str, str]], charts: tuple[str, ...] = (), pinned: str = ""
 ) -> Path:
-    """--check 會讀到的檔案：SHA256SUMS 與每個映像的 tarball。
+    """Files that --check reads: SHA256SUMS and the tarball of every image.
 
-    內容不重要：--check 不驗 sha256。
+    The content does not matter: --check does not verify sha256.
     """
     bundle = root / "bundle"
     (bundle / "images").mkdir(parents=True)
@@ -190,7 +213,8 @@ def _fake_bundle(
         (bundle / "charts").mkdir()
     for chart in charts:
         (bundle / "charts" / chart).write_bytes(b"not a real chart")
-    # 有釘 sha256 的 chart（LGTM）：SHA256SUMS 那一行要跟 versions.yml 一樣，--check 只比對這一行
+    # Charts with a pinned sha256 (LGTM): the SHA256SUMS line must equal versions.yml, and --check
+    # compares only that line
     lines += pinned.splitlines()
     (bundle / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
     bundle.chmod(0o755)
@@ -201,7 +225,8 @@ def _fake_bundle(
 def run_check_without_cluster(
     uvx: str, tmp_path: Path, tasks: list[Task], extra: list[str] | None = None
 ) -> str:
-    """在 localhost 用 --check 跑 tasks；PATH 上的 k3s 一律失敗（API 沒回應）。回傳輸出。"""
+    """Run the tasks on localhost with --check; any k3s on PATH always fails (the API does not
+    answer). Returns the output."""
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     k3s = fake_bin / "k3s"
@@ -211,7 +236,7 @@ def run_check_without_cluster(
     )
     k3s.chmod(0o755)
     playbook = tmp_path / "play.yml"
-    # 跟 deploy_*.yml 一樣收集 facts（模板會用到主機名稱）
+    # Gather facts like deploy_*.yml does (the templates use the host name)
     play = [{"hosts": "localhost", "connection": "local", "gather_facts": True, "tasks": tasks}]
     playbook.write_text(yaml.safe_dump(play, allow_unicode=True), encoding="utf-8")
     command = [
@@ -256,7 +281,8 @@ def _include(role: str, tasks_from: str = "main.yml", **variables: Any) -> Task:
 
 
 def _assert_no_release_reported(output: str) -> None:
-    """叢集讀不到時已經警告「當成還沒安裝」，不能同時又報 helm release 會安裝（#44）。"""
+    """When the cluster cannot be read it already warns "treated as not installed", so it must not
+    also report that a helm release would be installed (#44)."""
     assert "--check: helm release" not in output
 
 
@@ -276,7 +302,7 @@ def test_a_dry_run_without_a_cluster_gets_through_the_observability_stack(
             _include("airgap_images", airgap_images_list="{{ lgtm_images }}"),
             _include("observability_fs"),
         ],
-        # 量的是跑測試這台電腦的磁碟，跟主機無關
+        # What is measured is the disk of the machine running the tests, unrelated to the host
         extra=["-e", "lgtm_min_free_gb=0"],
     )
     warnings = [line for line in output.splitlines() if "[WARNING] --check" in line]

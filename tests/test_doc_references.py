@@ -1,9 +1,11 @@
-"""程式、設定與文件引用的 docs/ 文件與章節都要存在，章節標題一字不差。
+"""Every docs/ file and section referenced from code, config and docs must exist, with the section
+title matching exactly.
 
-章節引用的寫法是「路徑#anchor」：docs/spec/ci-runner.md#resource-limits。anchor 照 GitHub 的規則
-由標題算出來，跟 scripts/docs_i18n.py 的連結檢查用同一份實作。
+A section reference is written "path#anchor": docs/spec/ci-runner.md#resource-limits. The anchor is
+computed from the heading
+by GitHub's rules, with the same implementation as the link check in scripts/docs_i18n.py.
 
-舊的角括號章節寫法已經廢除：掃描範圍內一個都不准留。
+The old angle-bracket section notation is retired: not one may remain within the scan scope.
 """
 
 from __future__ import annotations
@@ -28,7 +30,8 @@ DOC_DIRS = (
 _DIRS = "|".join(DOC_DIRS)
 PATH_REF = re.compile(rf"docs/(?:{_DIRS})/[\w.-]+\.md")
 ANCHOR_REF = re.compile(rf"(docs/(?:{_DIRS})/[\w.-]+\.md)#([\w%-]+)")
-SECTION_MARK = "\u3008"  # 左角括號，用跳脫寫法免得這個檔案自己被掃到
+# the left angle bracket, written as an escape so this file does not get scanned by itself
+SECTION_MARK = "\u3008"
 
 
 def _load_docs_i18n():
@@ -54,7 +57,7 @@ def _tracked_text_files() -> list[Path]:
 
 
 def _references() -> list[tuple[str, str]]:
-    """檔案引用：每筆帶著出處 rel/path:line。"""
+    """File references: each carries its source as rel/path:line."""
     paths = []
     for path in _tracked_text_files():
         try:
@@ -71,13 +74,13 @@ def _references() -> list[tuple[str, str]]:
 def test_every_referenced_doc_exists() -> None:
     paths = _references()
     missing = [f"{where} -> {ref}" for where, ref in paths if not (ROOT / ref).is_file()]
-    print(f"掃到 {len(paths)} 個文件引用，不存在的 {len(missing)} 個")
+    print(f"found {len(paths)} doc references, {len(missing)} missing")
     assert len(paths) >= 30
     assert missing == []
 
 
 def test_no_section_references_in_the_old_angle_bracket_style() -> None:
-    """角括號章節寫法已經全數換成 #anchor。"""
+    """The angle-bracket section notation has been fully replaced by #anchor."""
     scanned, found = 0, []
     for path in _tracked_text_files():
         where = path.relative_to(ROOT).as_posix()
@@ -89,7 +92,7 @@ def test_no_section_references_in_the_old_angle_bracket_style() -> None:
         found += [
             f"{where}:{n}" for n, line in enumerate(text.splitlines(), 1) if SECTION_MARK in line
         ]
-    print(f"掃了 {scanned} 個檔案，含角括號的 {len(found)} 行")
+    print(f"scanned {scanned} files, {len(found)} lines contain an angle bracket")
     assert scanned >= 100
     assert found == []
 
@@ -121,9 +124,9 @@ def _anchor_references() -> list[tuple[str, str, str]]:
 
 
 def test_every_referenced_anchor_exists() -> None:
-    """docs/spec/ci-runner.md 已經全面改用 #anchor，數量只會變多。
+    """docs/spec/ci-runner.md now uses #anchor throughout, so the count only grows.
 
-    下限擋住 regex 寫壞而掃不到的情況。
+    The lower bound catches a broken regex that finds nothing.
     """
     refs = _anchor_references()
     missing = [
@@ -131,23 +134,28 @@ def test_every_referenced_anchor_exists() -> None:
         for where, ref, anchor in refs
         if not _anchor_exists(ROOT / ref, anchor)
     ]
-    print(f"掃到 {len(refs)} 個 #anchor 引用，找不到的 {len(missing)} 個")
+    print(f"found {len(refs)} #anchor references, {len(missing)} not found")
     assert len(refs) >= 30
     assert missing == []
 
 
 def test_the_anchor_check_accepts_real_slugs_and_rejects_wrong_ones(tmp_path: Path) -> None:
-    """負面對照：中文標題、重複標題的 -1 後綴、編號要照 GitHub 的規則；寫錯的 anchor 要抓得到。"""
+    """Negative control: Chinese headings, the -1 suffix for duplicate headings, and numbering
+    follow GitHub's rules; a wrong anchor must be caught."""
     sample = tmp_path / "x.md"
-    sample.write_text("# 標題\n## Resource limits\n## 資源上限\n## 資源上限\n", encoding="utf-8")
+    sample.write_text(
+        "# \u6a19\u984c\n## Resource limits\n"
+        "## \u8cc7\u6e90\u4e0a\u9650\n## \u8cc7\u6e90\u4e0a\u9650\n",
+        encoding="utf-8",
+    )
     assert _anchor_exists(sample, "resource-limits")
-    assert _anchor_exists(sample, "資源上限")
-    assert _anchor_exists(sample, "資源上限-1")
+    assert _anchor_exists(sample, "\u8cc7\u6e90\u4e0a\u9650")
+    assert _anchor_exists(sample, "\u8cc7\u6e90\u4e0a\u9650-1")
     assert not _anchor_exists(sample, "resource-limit")
-    assert not _anchor_exists(sample, "資源上限-2")
+    assert not _anchor_exists(sample, "\u8cc7\u6e90\u4e0a\u9650-2")
     assert not _anchor_exists(tmp_path / "missing.md", "x")
-    sample_ref = "docs/spec/ci-runner.zh-TW.md#資源上限"
-    assert ANCHOR_REF.search(f"見 [`x`]({sample_ref})").groups() == (
+    sample_ref = "docs/spec/ci-runner.zh-TW.md#\u8cc7\u6e90\u4e0a\u9650"
+    assert ANCHOR_REF.search(f"see [`x`]({sample_ref})").groups() == (
         "docs/spec/ci-runner.zh-TW.md",
-        "資源上限",
+        "\u8cc7\u6e90\u4e0a\u9650",
     )

@@ -1,8 +1,11 @@
-"""observability_fs role（Loki、Grafana、Alloy）：helm 的用法、冪等、機密、磁碟檢查、順序。
+"""observability_fs role (Loki, Grafana, Alloy): how helm is used, idempotency, secrets, the disk
+check, ordering.
 
-條件式與模板用 jinja2 實際求值，不跑 Ansible、不連叢集。
-bundle 的下載與打包在 test_bundle.py，airgap_images 在 test_airgap_images.py，
-chart render 出來的內容在 test_lgtm_charts.py。
+Conditions and templates are evaluated for real with jinja2, without running Ansible or touching a
+cluster.
+The bundle's download and packaging are in test_bundle.py, airgap_images is in
+test_airgap_images.py,
+and what the charts render is in test_lgtm_charts.py.
 """
 
 import importlib.util
@@ -43,7 +46,9 @@ def _variables(**overrides: Any) -> dict[str, Any]:
 
 def _named(tasks: list[dict[str, Any]], prefix: str) -> dict[str, Any]:
     matches = [t for t in tasks if t["name"].startswith(prefix)]
-    assert len(matches) == 1, f"{prefix!r} 找到 {len(matches)} 個：{[t['name'] for t in matches]}"
+    assert len(matches) == 1, (
+        f"{prefix!r} matched {len(matches)} times: {[t['name'] for t in matches]}"
+    )
     return matches[0]
 
 
@@ -52,13 +57,13 @@ def _all_fs_tasks() -> list[dict[str, Any]]:
 
 
 def _args(task: dict[str, Any], **variables: Any) -> list[str]:
-    """task 的 argv，變數實際代入。"""
+    """The task's argv, with variables really substituted."""
     merged = _variables(**variables)
     return [render_string(str(a), **merged) for a in task[module_of(task)]["argv"]]
 
 
 # ---------------------------------------------------------------------------
-# 角色與檔案
+# Roles and files
 # ---------------------------------------------------------------------------
 
 
@@ -74,7 +79,7 @@ def test_the_role_has_the_files_the_design_asks_for() -> None:
     }
     assert (FS / "main.yml").is_file()
     files = {p.name for p in (ROLES / "observability_fs" / "files").iterdir() if p.is_file()}
-    # 沒有 CI 的 dashboard 與告警規則：那些由 github_runner role 放進 ConfigMap
+    # No CI dashboards or alert rules: those are put into ConfigMaps by the github_runner role
     assert files == {"disk_check.py"}
     assert {p.name for p in FS.glob("*.yml")} == {
         "check.yml",
@@ -88,7 +93,7 @@ def test_the_role_has_the_files_the_design_asks_for() -> None:
 
 
 # ---------------------------------------------------------------------------
-# helm：Secret driver、infra 的 helm、機密不進 argv
+# helm: the Secret driver, infra's helm, secrets stay out of argv
 # ---------------------------------------------------------------------------
 
 
@@ -102,12 +107,13 @@ def test_every_helm_call_uses_the_infra_helm_and_the_secret_driver() -> None:
     for task in _helm_tasks():
         argv = task[module_of(task)]["argv"]
         assert argv[0] == "{{ infra_helm_path }}", task["name"]
-        # 共用元件用預設的 Secret driver：之後換人維護或用別的 helm 查看時才看得到這些 release。
-        # 不是 configmap，也不靠主機環境變數
+        # Shared components use the default Secret driver: so these releases are visible when
+        # someone else takes over or looks with another helm.
+        # Not configmap, and not dependent on host environment variables
         assert task["environment"] == {"HELM_DRIVER": "secret"}, task["name"]
         assert "--kubeconfig" in argv, task["name"]
         assert argv[argv.index("--kubeconfig") + 1] == "/etc/rancher/k3s/k3s.yaml"
-    # helm 的 task 只裝 release，不碰 ConfigMap
+    # The helm task only installs the release and does not touch ConfigMaps
     text = " ".join(str(t) for t in _helm_tasks()).lower()
     assert "configmap" not in text
     assert "helm_driver=configmap" not in text
@@ -120,14 +126,14 @@ def test_the_comment_explains_why_the_secret_driver() -> None:
 
 
 def test_observability_fs_uses_kube_and_infra_helm() -> None:
-    """apply 一律走 kube，helm 只用 infra_helm_path。"""
+    """apply always goes through kube, and helm uses only infra_helm_path."""
     files = sorted((ROLES / "observability_fs").rglob("*"))
     texts = {
         p: p.read_text(encoding="utf-8")
         for p in files
         if p.is_file() and p.suffix in {".yml", ".j2"}
     }
-    print(f"掃了 {len(texts)} 個檔案")
+    print(f"scanned {len(texts)} files")
     assert len(texts) >= 12
     tasks = tasks_in(FS / "main.yml")
     applied = [
@@ -145,7 +151,9 @@ def test_no_task_uses_the_shared_helm_or_a_collection() -> None:
     text = "\n".join(p.read_text(encoding="utf-8") for p in FS.glob("*.yml"))
     assert "kubernetes.core" not in text
     assert "/usr/local/" + "bin/helm" not in text
-    assert "helm pull" not in text  # 主機端不連外：下載在 bundle.yml
+    assert (
+        "helm pull" not in text
+    )  # the host does not go out to the internet: downloads are in bundle.yml
 
 
 def test_the_install_reads_values_from_stdin_and_never_puts_values_in_argv() -> None:
@@ -156,7 +164,7 @@ def test_the_install_reads_values_from_stdin_and_never_puts_values_in_argv() -> 
     assert argv[argv.index("--values") + 1] == "-"
     assert not {"--set", "--set-string", "--set-file", "--set-json"} & set(argv)
     assert "to_json" in install[module_of(install)]["stdin"]
-    assert "--create-namespace" not in argv  # namespace 由 namespace.yaml.j2 建
+    assert "--create-namespace" not in argv  # the namespace is created by namespace.yaml.j2
 
 
 def test_the_chart_comes_from_the_verified_local_file_not_a_repo() -> None:
@@ -173,7 +181,7 @@ def test_the_chart_comes_from_the_verified_local_file_not_a_repo() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 冪等：release 在、values 沒變，就不裝
+# Idempotency: if the release is there and the values are unchanged, do not install
 # ---------------------------------------------------------------------------
 
 
@@ -196,21 +204,21 @@ VALUES = {"loki": {"auth_enabled": False}, "singleBinary": {"replicas": 1}}
 
 def test_an_installed_release_with_the_same_chart_and_values_is_left_alone() -> None:
     assert _needs_install(DEPLOYED, VALUES, VALUES) is False
-    # key 的順序不影響比較
+    # The order of keys does not affect the comparison
     assert _needs_install(DEPLOYED, dict(reversed(list(VALUES.items()))), VALUES) is False
 
 
 @pytest.mark.parametrize(
     ("installed", "current", "why"),
     [
-        ({}, None, "還沒裝"),
-        ({**DEPLOYED, "chart": "loki-7.6.0"}, VALUES, "chart 版本不同"),
-        ({**DEPLOYED, "status": "failed"}, VALUES, "上次裝壞了"),
-        ({**DEPLOYED, "status": "pending-upgrade"}, VALUES, "上次中斷"),
-        (DEPLOYED, {**VALUES, "loki": {"auth_enabled": True}}, "values 變了"),
-        (DEPLOYED, {"singleBinary": {"replicas": 1}}, "少了一個 key"),
-        (DEPLOYED, {**VALUES, "extra": 1}, "多了一個 key"),
-        (DEPLOYED, None, "目前沒有任何使用者給的 values"),
+        ({}, None, "not installed yet"),
+        ({**DEPLOYED, "chart": "loki-7.6.0"}, VALUES, "different chart version"),
+        ({**DEPLOYED, "status": "failed"}, VALUES, "the last install was broken"),
+        ({**DEPLOYED, "status": "pending-upgrade"}, VALUES, "the last run was interrupted"),
+        (DEPLOYED, {**VALUES, "loki": {"auth_enabled": True}}, "values changed"),
+        (DEPLOYED, {"singleBinary": {"replicas": 1}}, "one key missing"),
+        (DEPLOYED, {**VALUES, "extra": 1}, "one key extra"),
+        (DEPLOYED, None, "currently no user-supplied values at all"),
     ],
 )
 def test_a_missing_old_or_different_release_is_installed(
@@ -242,7 +250,7 @@ def _chart_passes(installed_chart: str, target: str = "7.7.0") -> bool:
         "observability_fs_chart": {"name": "loki", "version": target},
     }
     asserts = [t for t in _check_tasks() if module_of(t) == "ansible.builtin.assert"]
-    assert len(asserts) == 2  # 先看得懂版本，再比大小
+    assert len(asserts) == 2  # first understand the version, then compare sizes
     return all(
         env.compile_expression(expr)(**variables)
         for task in asserts
@@ -284,7 +292,9 @@ def test_the_check_only_runs_for_an_installed_release_and_changes_nothing() -> N
             assert when_holds(task, observability_fs_installed={"chart": "loki-7.7.0"})
             assert not when_holds(task, observability_fs_installed={})
     commands = [t for t in _check_tasks() if module_of(t) == "ansible.builtin.command"]
-    assert not commands  # check.yml 自己不跑任何指令；讀 release 靠 installed.yml
+    assert (
+        not commands
+    )  # check.yml itself runs no command; reading the release relies on installed.yml
     installed = " ".join(argv_text(t) for t in tasks_in(FS / "installed.yml"))
     assert " list " in f" {installed} "
     assert "upgrade" not in installed and "--install" not in installed
@@ -298,12 +308,13 @@ def test_every_release_is_checked_before_any_release_is_installed() -> None:
     assert names.index(check["name"]) < names.index(install["name"])
     assert check["loop"] == install["loop"] == "{{ lgtm_releases }}"
     assert "check.yml" in dump(check) and "release.yml" in dump(install)
-    # 降版的 assert 不在 release.yml 裡（那會在前幾個 release 已經裝完才擋）
+    # The downgrade assert is not in release.yml (that would block only after the earlier releases
+    # are already installed)
     assert not [t for t in tasks_in(FS / "release.yml") if module_of(t) == "ansible.builtin.assert"]
 
 
 # ---------------------------------------------------------------------------
-# 機密：Grafana admin 密碼
+# Secret: the Grafana admin password
 # ---------------------------------------------------------------------------
 
 
@@ -322,7 +333,7 @@ def test_the_password_is_generated_once_and_kept_when_the_secret_exists() -> Non
     assert look["changed_when"] is False
     assert look["check_mode"] is False
     assert "NotFound" in look["failed_when"]
-    # 搶輸（兩個人同時建）不算失敗
+    # Losing the race (two people creating at the same time) does not count as a failure
     assert "AlreadyExists" in create["failed_when"]
 
 
@@ -335,7 +346,7 @@ def test_the_password_task_hides_its_output_and_keeps_the_password_out_of_argv()
         assert word not in argv, word
     stdin = create[module_of(create)]["stdin"]
     assert "ansible.builtin.password" in stdin
-    assert "/dev/null" in stdin  # 不寫到主機的檔案
+    assert "/dev/null" in stdin  # nothing is written to a file on the host
     assert re.search(r"length\s*=\s*(3[2-9]|[4-9]\d)", stdin)
     assert kubectl_verb(argv) == "create"
 
@@ -353,12 +364,13 @@ def test_the_password_secret_is_what_grafana_values_point_at() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 目錄、namespace、順序
+# Directory, namespace, order
 # ---------------------------------------------------------------------------
 
 
 def test_the_alloy_storage_directory_belongs_to_root_and_is_private() -> None:
-    """Alloy 以 root 跑（映像沒有 USER），positions 只給它自己讀寫。"""
+    """Alloy runs as root (the image has no USER), and positions are readable and writable only by
+    it."""
     directory = next(
         t
         for t in _all_fs_tasks()
@@ -373,18 +385,19 @@ def test_the_alloy_storage_directory_belongs_to_root_and_is_private() -> None:
 
 
 def test_the_role_runs_in_the_order_the_releases_need() -> None:
-    """映像由 deploy_observability.yml 先匯入，這個 role 從 namespace 開始。"""
+    """The images are imported first by deploy_observability.yml, and this role starts from the
+    namespace."""
     main = tasks_in(FS / "main.yml")
     names = [t["name"] for t in main]
     ordered = [
         "Check the free disk space",
         "Create the namespace",
-        # hostPath 的 type 是 Directory：目錄不在，Alloy 的 Pod 起不來
+        # The hostPath type is Directory: if the directory is missing, Alloy's Pod cannot start
         "Create the Alloy storage directory",
         "Settle the Grafana admin password",
         "Copy and verify each chart",
         "Check each release before installing any",
-        # chart 的 RoleBinding 指到這個 Role（rbac.useExistingRole）：先建好
+        # The chart's RoleBinding points to this Role (rbac.useExistingRole): create it first
         "Create the read-only Role of the Grafana sidecars",
         "Install each release",
         "Restrict who can reach",
@@ -420,8 +433,9 @@ def test_manifests_are_applied_with_kube() -> None:
 
 
 def test_the_role_no_longer_owns_or_prunes_any_dashboard_or_alert() -> None:
-    """CI 的 dashboard 與告警由 github_runner 放 ConfigMap。這個 role 若還去刪帶 label 的
-    ConfigMap，會把 runner 那邊的 ConfigMap 當成多出來的刪掉。"""
+    """CI dashboards and alerts are put into ConfigMaps by github_runner. If this role also deleted
+    labeled
+    ConfigMaps, it would delete the runner's ConfigMaps as if they were extras."""
     text = "\n".join(
         p.read_text(encoding="utf-8")
         for p in (ROLES / "observability_fs").rglob("*")
@@ -448,14 +462,15 @@ def test_the_sidecar_role_is_applied_before_the_releases_from_a_rendered_fact() 
 
 
 def test_the_role_does_not_import_images_itself() -> None:
-    """映像由 deploy_observability.yml 匯入（lgtm_images），role 裡不 include airgap_images。"""
+    """The images are imported by deploy_observability.yml (lgtm_images), and the role does not
+    include airgap_images."""
     for path in sorted(FS.glob("*.yml")):
         for task in tasks_in(path):
             assert (task.get("ansible.builtin.include_role") or {}).get("name") != "airgap_images"
 
 
 # ---------------------------------------------------------------------------
-# chart 的複製與核對
+# Copying and verifying the charts
 # ---------------------------------------------------------------------------
 
 
@@ -501,7 +516,7 @@ def test_the_pin_must_be_in_sha256sums_with_the_same_hash() -> None:
 
 def test_chart_files_are_private_to_root_and_go_to_infra_deploy_dir_charts() -> None:
     tasks = _chart_tasks()
-    # charts/ 由 deploy_k3s.yml 建（0700），這個 role 不再建目錄
+    # charts/ is created by deploy_k3s.yml (0700), and this role no longer creates the directory
     assert not [t for t in tasks if module_of(t) == "ansible.builtin.file"]
     copy = _named(tasks, "Copy the chart")
     assert copy["ansible.builtin.copy"]["mode"] == "0600"
@@ -537,7 +552,7 @@ def test_chart_pins_are_exact_and_unique() -> None:
         assert re.fullmatch(r"[0-9a-f]{64}", chart["sha256"])
         assert chart["repo"].startswith("https://")
     assert len({c["sha256"] for c in charts.values()}) == 3
-    # 打包的 chart 就是安裝的 chart
+    # The packed chart is the installed chart
     assert list(charts) == group_vars("lgtm.yml")["lgtm_releases"]
 
 
@@ -553,7 +568,8 @@ def test_chart_versions_are_the_pinned_ones() -> None:
 
 
 # ---------------------------------------------------------------------------
-# include_role 的 vars 不能直接 lookup('template')：延遲求值，會去 kube 以外的 role 找模板
+# The vars of include_role must not directly lookup('template'): lazy evaluation would look for the
+# template in a role other than kube
 # ---------------------------------------------------------------------------
 
 
@@ -592,7 +608,7 @@ def test_our_template_names_never_collide_with_the_roles_we_include() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 磁碟：安裝前的唯讀檢查
+# Disk: the read-only check before installing
 # ---------------------------------------------------------------------------
 
 
@@ -634,8 +650,8 @@ def test_free_space_is_what_an_unprivileged_process_could_use(
 
     class Stat:
         f_frsize = 4096
-        f_bavail = 2 * 1024**3 // 4096 * 3  # 6 GiB 可用
-        f_bfree = 10 * 1024**3 // 4096  # 含保留區 10 GiB，不能算
+        f_bavail = 2 * 1024**3 // 4096 * 3  # 6 GiB available
+        f_bfree = 10 * 1024**3 // 4096  # 10 GiB including the reserved area, which must not count
 
     monkeypatch.setattr(disk.os, "statvfs", lambda _path: Stat())
     assert disk.free_gb(tmp_path) == pytest.approx(6.0)
@@ -648,7 +664,7 @@ def test_main_prints_findings_as_json_and_never_writes(tmp_path: Path, capsys: A
     assert disk.main(["--min-free-gb", "100000000", str(tmp_path)]) == 0
     out = json.loads(capsys.readouterr().out)
     assert [f["path"] for f in out["fail"]] == [str(tmp_path)]
-    assert not list(tmp_path.iterdir())  # 沒有建立任何東西
+    assert not list(tmp_path.iterdir())  # nothing was created
 
 
 def test_the_disk_check_task_is_read_only_first_and_stops_the_install() -> None:
@@ -670,34 +686,38 @@ def test_the_default_minimum_covers_the_pvc_total_with_room_for_images_and_evict
     lgtm = group_vars("lgtm.yml")
     pvc_gb = sum(int(v.removesuffix("Gi")) for v in lgtm["lgtm_disk"].values())
     assert pvc_gb == 12
-    assert lgtm["lgtm_min_free_gb"] >= pvc_gb * 1.75  # 留給 containerd 的映像與驅逐門檻
+    assert (
+        lgtm["lgtm_min_free_gb"] >= pvc_gb * 1.75
+    )  # leave room for containerd's images and the eviction threshold
     assert lgtm["lgtm_local_path_dir"] == "/var/lib/rancher/k3s/storage"
 
 
 def test_the_inventory_examples_document_the_disk_minimum() -> None:
     examples = sorted((ROOT / "inventories").glob("*/host_vars/*.example.yml"))
-    print(f"範例 host_vars：{len(examples)} 份")
+    print(f"example host_vars: {len(examples)}")
     assert examples
     for path in examples:
         assert "lgtm_min_free_gb" in path.read_text(encoding="utf-8"), path.name
 
 
 # ---------------------------------------------------------------------------
-# Grafana 的密碼：不進 argv、不進 values
+# Grafana password: not in argv, not in values
 # ---------------------------------------------------------------------------
 
 
 def test_grafana_password_never_in_argv_or_values() -> None:
     _, create = _secret_tasks()
-    # 建 Secret 的 task：輸出遮蔽、密碼只走 stdin，不進 argv
+    # The task that creates the Secret: output is masked, and the password goes only through stdin,
+    # not argv
     assert create["no_log"] is True
     assert create[module_of(create)]["argv"] == ["k3s", "kubectl", "create", "--filename", "-"]
     assert "ansible.builtin.password" in create[module_of(create)]["stdin"]
-    # grafana 的 values 沒有密碼欄位，只指向 Secret
+    # grafana's values have no password field, only a pointer to the Secret
     values = yaml_load(render_template_text("grafana.yaml.j2"))
     assert "adminPassword" not in values
     assert values["admin"]["existingSecret"] == group_vars("lgtm.yml")["lgtm_grafana_secret"]
-    # helm 的每個呼叫：values 走 stdin，沒有 --set 類的旗標，argv 與 stdin 都沒有密碼
+    # Every helm call: values go through stdin, there is no --set-style flag, and neither argv nor
+    # stdin has the password
     checked = 0
     for task in _helm_tasks():
         argv = task[module_of(task)]["argv"]
@@ -705,7 +725,7 @@ def test_grafana_password_never_in_argv_or_values() -> None:
         assert "password" not in " ".join(argv).lower()
         assert "lookup" not in task[module_of(task)].get("stdin", "")
         checked += 1
-    print(f"檢查了 {checked} 個 helm task")
+    print(f"checked {checked} helm tasks")
     assert checked >= 3
 
 
@@ -723,7 +743,8 @@ def yaml_load(text: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 乾淨主機的 --check：叢集讀不到，Grafana 的 Secret 與三個 release 都當成還沒有
+# --check on a clean host: the cluster cannot be read, so the Grafana Secret and all three releases
+# are treated as not there yet
 # ---------------------------------------------------------------------------
 
 
@@ -734,7 +755,8 @@ def test_a_dry_run_without_a_cluster_skips_the_password_lookup_and_says_so() -> 
     assert when_holds(warn, kube_cluster_reachable=False) is True
     assert when_holds(warn, kube_cluster_reachable=True) is False
     assert when_holds(look, kube_cluster_reachable=False) is False
-    # 查詢被跳過時沒有 rc：條件要先看 kube_cluster_reachable
+    # When the query is skipped there is no rc: the condition must first look at
+    # kube_cluster_reachable
     skipped = {"skipped": True}
     assert (
         when_holds(create, kube_cluster_reachable=False, observability_fs_secret_lookup=skipped)
