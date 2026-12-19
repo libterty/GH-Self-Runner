@@ -1,25 +1,25 @@
-{# Alloy：DaemonSet 讀主機的 /var/log/pods 送 Loki，只做這一件事：共用池的 listener 與探測把事件印成 JSON log，
-   告警與 dashboard 都查 Loki。不開 OTLP、不 scrape metric（沒有 Mimir、Tempo）。
+{# Alloy: a DaemonSet that reads the host's /var/log/pods and sends it to Loki, and does only that: the shared pool's listener and probe print events as JSON logs,
+   and alerts and dashboards all query Loki. No OTLP and no metric scraping (there is no Mimir or Tempo).
 
-   Alloy 本身的映像只用 digest（image.digest）：chart 拿 image.tag 當 app.kubernetes.io/version 這個 label，
-   tag 欄位寫成 tag@digest 時 label 不合法，API server 會拒絕整個 install。Pod 寫成 repo@sha256，
-   airgap_images 匯入後會補上這筆名稱。config reloader 不進 label，維持 tag 加 digest。
-   imagePullPolicy: Never（airgap）。 #}
+   Alloy's own image uses only a digest (image.digest): the chart uses image.tag as the app.kubernetes.io/version label,
+   and when the tag field is written as tag@digest the label is invalid and the API server rejects the whole install. The Pod is written as repo@sha256,
+   and airgap_images adds that name after import. The config reloader does not go into a label, so it keeps tag plus digest.
+   imagePullPolicy: Never (airgap). #}
 {% set alloy = lgtm_images | selectattr('ref', 'search', '/grafana/alloy:') | first %}
 {% set reloader = lgtm_images | selectattr('ref', 'search', '/prometheus-config-reloader:') | first %}
 image:
   digest: "{{ alloy.digest }}"
   pullPolicy: Never
 configReloader:
-  # chart 注入的 sidecar，也要 requests 等於 limits，Pod 才是 Guaranteed
+  # A sidecar injected by the chart; it also needs requests equal to limits for the Pod to be Guaranteed
   resources: {{ lgtm_resources.alloy_config_reloader | to_json }}
   image:
     tag: "{{ reloader.ref.rpartition(':')[2] }}@{{ reloader.digest }}"
     pullPolicy: Never
-# 只給 discovery.kubernetes（role = "pod"）讀 Pod 要的權限。chart 預設還有 secrets、configmaps、
-# nodes、events 等，這裡用不到；Alloy 以 root 跑又掛了主機目錄，不給它讀 Secret。
-# chart 把 rules 與 clusterRules 接成同一份 ClusterRole，兩個都不能是空清單（會 render 出壞掉的 YAML），
-# 所以 get 放在 clusterRules、list 與 watch 放在 rules，合起來剛好是 Pod 的 get、list、watch。
+# Only the permissions that discovery.kubernetes (role = "pod") needs to read Pods. The chart defaults also include secrets, configmaps,
+# nodes, events and more, which are not used here; Alloy runs as root and mounts a host directory, so it is not allowed to read Secrets.
+# The chart joins rules and clusterRules into one ClusterRole, and neither may be an empty list (it would render broken YAML),
+# so get goes in clusterRules and list and watch go in rules; together they are exactly get, list, watch on Pods.
 rbac:
   rules:
     - apiGroups: [""]
@@ -29,14 +29,14 @@ rbac:
     - apiGroups: [""]
       resources: [pods]
       verbs: [get]
-# Alloy 以 root 跑（讀 /var/log/pods 底下 root 擁有的 log 檔），其餘權限全部拿掉：沒有 capability
-# （root 讀自己擁有的檔案不需要 DAC 的 capability）、不能提權、seccomp RuntimeDefault、根目錄唯讀。
-# 唯一可寫的是 --storage.path（/tmp/alloy，chart 的預設；loki.source.file 的 positions），
-# 掛主機的 lgtm_alloy_storage_dir（目錄由 tasks/main.yml 建）。放 emptyDir 的話 Pod 重建
-# 就清掉 positions，Alloy 會從頭重讀每個 Pod 的 log，舊的那些被 Loki 以 entry too far behind 拒收。
-# 不放映像的 /var/lib/alloy 底下：那層只給映像裡的 alloy 使用者，沒有 capability 的 root 進不去，
-# 啟動時 mkdir 失敗（以前的部署實際 CrashLoopBackOff 過）。/tmp 是 1777。
-# log 只掛 /var/log/pods（唯讀），不掛整個 /var/log（mounts.varlog 會掛整個）。
+# Alloy runs as root (to read log files owned by root under /var/log/pods) and every other privilege is dropped: no capabilities
+# (root reading files it owns needs no DAC capability), no privilege escalation, seccomp RuntimeDefault, read-only root filesystem.
+# The only writable path is --storage.path (/tmp/alloy, the chart default; loki.source.file positions),
+# mounted from the host's lgtm_alloy_storage_dir (the directory is created by tasks/main.yml). With an emptyDir, recreating the Pod
+# would wipe the positions and Alloy would reread every Pod's log from the start, and Loki would reject the old ones with entry too far behind.
+# It is not under the image's /var/lib/alloy: that level belongs only to the alloy user in the image, and root without capabilities cannot enter it,
+# so mkdir fails at startup (an earlier deployment really hit CrashLoopBackOff). /tmp is 1777.
+# Logs mount only /var/log/pods (read-only), not the whole /var/log (mounts.varlog would mount the whole thing).
 controller:
   type: daemonset
   volumes:
@@ -69,12 +69,12 @@ alloy:
         mountPath: /tmp/alloy
   configMap:
     content: |
-      // 單機：叢集裡所有 Pod 都在這台主機上
+      // Single node: every Pod in the cluster is on this host
       discovery.kubernetes "pods" {
         role = "pod"
       }
 
-      // ---- log：讀 /var/log/pods 送 Loki ----
+      // ---- logs: read /var/log/pods and send to Loki ----
       discovery.relabel "pod_logs" {
         targets = discovery.kubernetes.pods.targets
         rule {
@@ -106,7 +106,7 @@ alloy:
         forward_to = [loki.process.pod_logs.receiver]
       }
 
-      // containerd 的 log 是 CRI 格式：拆掉時間戳與串流標記，留下程式印的那一行（JSON 事件原樣進 Loki）
+      // containerd logs are in CRI format: strip the timestamp and stream marker and keep the line the program printed (JSON events go into Loki as-is)
       loki.process "pod_logs" {
         stage.cri {}
         forward_to = [loki.write.default.receiver]

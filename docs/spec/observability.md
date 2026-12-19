@@ -190,7 +190,7 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 
 ### dry-run 能驗到什麼
 
-在叢集讀不到的 `--check`（見 [`k3s-host.md`](./k3s-host.md)〈dry-run 能驗到什麼〉）裡，`observability_fs` 印 `[WARNING] --check：…` 並跳過：
+在叢集讀不到的 `--check`（見 [`k3s-host.md`](./k3s-host.md)〈dry-run 能驗到什麼〉）裡，`observability_fs` 印 `[WARNING] --check: …` 並跳過：
 
 | 沒驗到的事 |
 |---|

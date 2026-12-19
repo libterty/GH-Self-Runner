@@ -1,62 +1,64 @@
-# 觀測元件：Loki、Grafana、Alloy（roles/observability_fs）。chart 版本與 sha256 在 versions.yml，
-# 映像在 images.yml 的 lgtm_images。不裝 Mimir、Tempo：共用池的告警與 dashboard 只查 Loki。
+# Observability stack: Loki, Grafana, Alloy (roles/observability_fs). Chart versions and sha256 are in versions.yml,
+# images are in lgtm_images in images.yml. Mimir and Tempo are not installed: the shared pool's alerts and dashboards only query Loki.
 
-# monitoring namespace 由 observability_fs 建
+# The monitoring namespace is created by observability_fs
 lgtm_namespace: monitoring
-# 安裝順序：Loki 先起來，Grafana 的 datasource 與 Alloy 的送出端才有對象
+# Install order: Loki comes up first, so Grafana's datasource and Alloy's sink have something to point at
 lgtm_releases: [loki, grafana, alloy]
 
-# 保留天數
+# Retention
 lgtm_retention:
   loki: 720h
 
-# 磁碟：local-path 的 PVC 不會真的限制用量，這些數字是分配與告警的依據
+# Disk: a local-path PVC does not actually enforce a quota; these numbers are the basis for allocation and alerts
 lgtm_disk:
   loki: 10Gi
   grafana: 2Gi
 
-# 記憶體與 CPU：Guaranteed（requests 等於 limits，cpu 與 memory 都是）。規則（依據是 2026-12-14 的唯讀量測，
-# 報告未進版控）：memory = max(尖峰 x 3, 128Mi) 往上取整到 64Mi、不超過原本的 limit；
-# cpu = max(尖峰 x 4, 100m) 取整到 50m。規則是暫定值。alloy_config_reloader 是 Alloy chart 注入的 sidecar，
-# 尖峰 12Mi，用下限；grafana_sidecar 沒有量測，先用同一個下限。例外：Go 程式的 GC、Loki 重啟時重播 WAL 是突發用量，平均尖峰 x 4 的 100m
-# 會被 CFS 節流到 probe 失敗，所以 cpu 給 300m～500m；Grafana 原本就貼著 512Mi，給 768Mi。
-# 這組值是 Alloy 還收 metric 與 trace 時量的，只收 log 之後的用量要在部署環境重量
+# Memory and CPU: Guaranteed (requests equal limits, for both cpu and memory). The rule (based on a read-only measurement on 2026-12-14,
+# the report is not in version control): memory = max(peak x 3, 128Mi) rounded up to 64Mi, not above the previous limit;
+# cpu = max(peak x 4, 100m) rounded to 50m. The rule is provisional. alloy_config_reloader is a sidecar injected by the Alloy chart,
+# its peak is 12Mi so it gets the floor; grafana_sidecar was not measured and uses the same floor for now. Exceptions: Go GC and
+# Loki replaying the WAL on restart are bursty, and 100m (average peak x 4)
+# gets CFS-throttled until probes fail, so cpu is 300m-500m; Grafana already sat close to 512Mi, so it gets 768Mi.
+# These values were measured while Alloy still collected metrics and traces; usage after switching to logs only must be re-measured in the deployed environment
 lgtm_resources:
   loki: {requests: {cpu: 500m, memory: 640Mi}, limits: {cpu: 500m, memory: 640Mi}}
   grafana: {requests: {cpu: 500m, memory: 768Mi}, limits: {cpu: 500m, memory: 768Mi}}
   alloy: {requests: {cpu: 300m, memory: 640Mi}, limits: {cpu: 300m, memory: 640Mi}}
   alloy_config_reloader: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
-  # Grafana 的 dashboard 與告警 sidecar：chart 的 sidecar.resources 兩個 sidecar 各套一份（Grafana Pod 多 2 個
-  # container，Guaranteed 要求每個都 requests 等於 limits）。推測值（k8s-sidecar 是 Python 程式，只 watch 與寫檔），
-  # 部署後量實際用量再調
+  # Grafana's dashboard and alert sidecars: the chart's sidecar.resources applies one copy to each of the two sidecars (the Grafana Pod gets 2 extra
+  # containers, and Guaranteed requires requests equal limits on each). A guessed value (k8s-sidecar is a Python program that only watches and writes files);
+  # re-measure actual usage after deployment and adjust
   grafana_sidecar: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
 
 lgtm_grafana_secret: grafana-admin
 
-# Grafana 的 dashboard 與告警 sidecar（chart 的 sidecar.dashboards、sidecar.alerts）。內容不在這個 role：
-# CI 的 dashboard 與告警規則由 roles/github_runner 放進 monitoring namespace 的 ConfigMap，
-# sidecar 只收帶這兩個 label（值是 "true"）的 ConfigMap。dashboard 的 label 沿用以前 ConfigMap 的，
-# 升級時 sidecar 直接認領既有的那份。
+# Grafana's dashboard and alert sidecars (the chart's sidecar.dashboards and sidecar.alerts). The content is not in this role:
+# roles/github_runner puts the CI dashboards and alert rules into ConfigMaps in the monitoring namespace,
+# and the sidecar only picks up ConfigMaps carrying these two labels (value "true"). The dashboard label is kept from the earlier ConfigMap,
+# so that on upgrade the sidecar adopts the existing one directly.
 lgtm_grafana_dashboard_label: gh-self-runner/grafana-dashboard
 lgtm_grafana_alert_label: gh-self-runner/grafana-alert
-# dashboard 放進哪個 Grafana 資料夾，由每份 ConfigMap 的這個 annotation 決定（值是資料夾標題）。
-# provider 不寫死資料夾：寫死的話 Grafana 每次重掃（約 30 秒）都會建回來，刪不掉。
-# 開 foldersFromFilesStructure 之後，只有真的有 dashboard 檔案的目錄才會變成資料夾
+# Which Grafana folder a dashboard goes into is decided by this annotation on each ConfigMap (the value is the folder title).
+# The provider does not hard-code a folder: if it did, Grafana would recreate it on every rescan (about 30 seconds) and it could never be deleted.
+# With foldersFromFilesStructure on, only a directory that really holds dashboard files becomes a folder
 lgtm_grafana_folder_annotation: gh-self-runner/grafana-folder
-# sidecar 讀 ConfigMap 用的 Role（只有 configmaps 的 get、list、watch，沒有 secrets）。
-# chart 自己建的 ClusterRole 與 Role 都帶 secrets，所以用 rbac.useExistingRole 指到這個，
-# 由 observability_fs 建（grafana-sidecar-rbac.yaml.j2），chart 只建 RoleBinding
+# The Role the sidecar uses to read ConfigMaps (get, list, watch on configmaps only, no secrets).
+# The ClusterRole and Role that the chart creates itself both carry secrets, so rbac.useExistingRole points at this one,
+# which observability_fs creates (grafana-sidecar-rbac.yaml.j2); the chart only creates the RoleBinding
 lgtm_grafana_sidecar_role: grafana-sidecar
 
-# Alloy 的 --storage.path（loki.source.file 的 positions）放主機上，Pod 重建後從上次讀到的位置接著讀，
-# 不重送舊 log。目錄由 Ansible 建，歸 root（Alloy 以 root 跑）。路徑可以在 inventory 的主機層改
+# Alloy's --storage.path (loki.source.file positions) lives on the host, so after a Pod is recreated it resumes from where it last read
+# and does not resend old logs. Ansible creates the directory, owned by root (Alloy runs as root). The path can be changed at the host level in the inventory
 lgtm_alloy_storage_dir: /var/lib/gh-self-runner-lgtm/alloy
 
-# 寫入上限。Loki 只有「保留多久」的限制，沒有大小上限：資料跟 containerd 的映像放在同一顆磁碟，
-# 磁碟滿了會 DiskPressure 驅逐 Pod，映像也可能被 GC（我們的映像是 imagePullPolicy: Never，
-# 被清掉就起不來）。所以多一道寫入速率與數量的上限，擋住失控的來源。
-# 下面的數字全是推測值，沒有量測：來源只有共用池與叢集裡其他 Pod 的 log，預期遠低於這些上限；
-# 要在部署環境量過實際的寫入量再調。比 Loki 的預設保守。
+# Ingestion limits. Loki only limits "how long to keep" and has no size cap: the data shares a disk with containerd's images,
+# and a full disk triggers DiskPressure and evicts Pods, and images may also be garbage-collected (our images use imagePullPolicy: Never,
+# so once removed they cannot start). So there is an extra cap on ingestion rate and volume to stop a runaway source.
+# Every number below is a guess and has not been measured: the only sources are the shared pool and the other Pods' logs in the
+# cluster, expected to be far below these limits;
+# measure the real ingestion volume in the deployed environment and adjust. More conservative than Loki's defaults.
 lgtm_limits:
   loki:
     ingestion_rate_mb: 4
@@ -64,9 +66,10 @@ lgtm_limits:
     per_stream_rate_limit: 3MB
     per_stream_rate_limit_burst: 15MB
 
-# 安裝前檢查：local-path 目錄（Loki、Grafana 的 PVC）所在檔案系統的剩餘空間要至少這麼多 GB，不夠就停。
-# 推測值，算法：PVC 合計 12Gi（上面 lgtm_disk 的總和），乘 1.75 留給 containerd 的映像與
-# kubelet 的驅逐門檻（剩餘空間低於 10% 就驅逐），約 21，取整到 25。實際空間由 inventory 的主機層覆蓋
+# Pre-install check: the filesystem holding the local-path directory (the Loki and Grafana PVCs) must have at least this many GB free, or the run stops.
+# A guess, computed as: PVCs total 12Gi (the sum of lgtm_disk above), times 1.75 to leave room for containerd's images and
+# kubelet's eviction threshold (eviction starts when free space drops below 10%), about 21, rounded up to 25. The actual space is
+# overridden at the host level in the inventory
 lgtm_min_free_gb: 25
-# k3s 的 local-path-provisioner 放 PVC 的目錄（預設值）
+# The directory where k3s's local-path-provisioner puts PVCs (the default)
 lgtm_local_path_dir: /var/lib/rancher/k3s/storage

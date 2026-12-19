@@ -116,7 +116,7 @@ def test_every_helm_call_uses_the_infra_helm_and_the_secret_driver() -> None:
 def test_the_comment_explains_why_the_secret_driver() -> None:
     source = (FS / "installed.yml").read_text(encoding="utf-8")
     assert "Secret driver" in source
-    assert "別的 helm" in source
+    assert "other helm" in source
 
 
 def test_observability_fs_uses_kube_and_infra_helm() -> None:
@@ -267,8 +267,8 @@ def test_a_pre_release_suffix_is_compared_by_its_numbers_and_never_crashes() -> 
 
 
 def test_a_chart_version_it_cannot_read_fails_with_a_clear_message() -> None:
-    parse = next(t for t in _check_tasks() if "match" in str(t) or "讀不出" in str(t))
-    assert "讀不出" in parse["ansible.builtin.assert"]["fail_msg"]
+    parse = next(t for t in _check_tasks() if module_of(t) == "ansible.builtin.assert")
+    assert "Cannot read" in parse["ansible.builtin.assert"]["fail_msg"]
     env = jinja_env()
     for chart in ("garbage", "loki", "loki-latest"):
         ok = all(
@@ -617,7 +617,7 @@ def test_each_filesystem_below_the_minimum_is_reported_with_its_numbers() -> Non
     message = findings[1]["message"]
     for needle in ("/var/lib/rancher/k3s/storage", "20", "100", "lgtm_min_free_gb"):
         assert needle in message, needle
-    assert "驅逐" in message and "映像" in message
+    assert "evict" in message and "image" in message
 
 
 def test_a_missing_directory_is_measured_on_its_nearest_existing_parent(tmp_path: Path) -> None:

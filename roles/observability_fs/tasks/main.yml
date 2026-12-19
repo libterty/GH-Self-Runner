@@ -1,18 +1,18 @@
-# 觀測元件（Loki、Grafana、Alloy）：deploy_observability.yml 每次都跑這個 role，沒有任何條件。
-# Loki 與 Grafana 存在 local-path 的 PVC，不用物件儲存。Alloy 只收 Pod 的 log 送 Loki。
-# apply 用 kube、helm 用 infra_helm_path、chart 放 infra_deploy_dir/charts、label 用 infra_managed_by。
-# 映像由 deploy_observability.yml 在這個 role 之前匯入（lgtm_images）。
-# 順序：磁碟檢查、namespace、Alloy 的 storage 目錄、Grafana 的密碼、chart、降版檢查、
-# Grafana sidecar 的 Role、三個 release、NetworkPolicy。
-# 這個 role 不帶 CI 的 dashboard 與告警規則：它們由 roles/github_runner 放進帶 label 的 ConfigMap，
-# Grafana 的 sidecar 收進去（docs/spec/observability.md〈CI 的告警與 dashboard〉）。
-# 前提：k3s 在了、deploy_k3s.yml 已經把 infra_helm_path 與 infra_deploy_dir/{manifests,charts} 準備好。
-# 第一步先量磁碟：空間不夠就停，什麼都還沒改。
+# Observability stack (Loki, Grafana, Alloy): deploy_observability.yml runs this role every time, with no conditions.
+# Loki and Grafana store data on local-path PVCs, not object storage. Alloy only collects Pod logs and sends them to Loki.
+# apply uses kube, helm uses infra_helm_path, charts live in infra_deploy_dir/charts, and labels use infra_managed_by.
+# Images are imported by deploy_observability.yml before this role (lgtm_images).
+# Order: disk check, namespace, Alloy's storage directory, Grafana's password, charts, downgrade check,
+# Grafana sidecar's Role, the three releases, NetworkPolicy.
+# This role does not carry the CI dashboards and alert rules: roles/github_runner puts them into labelled ConfigMaps,
+# and Grafana's sidecar picks them up (docs/spec/observability.md, section "CI alerts and dashboards").
+# Precondition: k3s is present and deploy_k3s.yml has prepared infra_helm_path and infra_deploy_dir/{manifests,charts}.
+# The first step measures the disk: if there is not enough space it stops, with nothing changed yet.
 - name: Check the free disk space for the observability stack
   ansible.builtin.include_tasks: disk.yml
 
-# 模板先在自己的 role 裡 render 成變數，再傳給 kube 的 apply.yml：include_role 的 vars 是延遲求值，
-# 直接寫 lookup('template', ...) 會跑到被 include 的 role 找模板，遇到同名模板就套錯。
+# Templates are first rendered into variables inside this role, then passed to kube's apply.yml: include_role vars are lazily evaluated,
+# so writing lookup('template', ...) directly would look for the template in the included role, and a template with the same name would be picked up wrongly.
 - name: Render the manifests of the observability stack
   ansible.builtin.set_fact:
     observability_fs_manifest_namespace: "{{ lookup('ansible.builtin.template', 'monitoring-namespace.yaml.j2') }}"
@@ -27,8 +27,8 @@
     kube_manifest_name: monitoring-namespace
     kube_manifest: "{{ observability_fs_manifest_namespace }}"
 
-# Alloy 的 storage path（positions）。DaemonSet 的 hostPath 是 type: Directory，要先在。
-# Alloy 以 root 跑，0700 只有它（與 root）進得去；不碰上層目錄的權限
+# Alloy's storage path (positions). The DaemonSet's hostPath is type: Directory, so it must exist beforehand.
+# Alloy runs as root; 0700 lets only it (and root) in; the permissions of parent directories are not touched
 - name: Create the Alloy storage directory
   ansible.builtin.file:
     path: "{{ lgtm_alloy_storage_dir }}"
@@ -47,7 +47,7 @@
     loop_var: observability_fs_release
     label: "{{ observability_fs_release }}"
 
-# 先把三個 release 的降版檢查全部做完，才開始裝第一個
+# Finish the downgrade checks for all three releases before installing the first one
 - name: Check each release before installing any
   ansible.builtin.include_tasks: check.yml
   loop: "{{ lgtm_releases }}"
@@ -55,8 +55,8 @@
     loop_var: observability_fs_release
     label: "{{ observability_fs_release }}"
 
-# 要在 release 之前：chart 的 RoleBinding 指到這個 Role（rbac.useExistingRole）。
-# 沒有 secrets 的權限，所以 Grafana 的 sidecar 只讀得到 ConfigMap
+# Must come before the releases: the chart's RoleBinding points at this Role (rbac.useExistingRole).
+# It has no permission on secrets, so Grafana's sidecar can only read ConfigMaps
 - name: Create the read-only Role of the Grafana sidecars
   ansible.builtin.include_role:
     name: kube

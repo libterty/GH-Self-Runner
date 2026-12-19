@@ -1,5 +1,5 @@
-{# Loki：SingleBinary，存在 local-path PVC 的檔案系統上（不用物件儲存）。
-   映像用 tag 加 digest 寫在 tag 欄位：chart 的 digest 欄位會取代 tag，只剩 digest 就不是 tag 加 digest。 #}
+{# Loki: SingleBinary, stored on the filesystem of a local-path PVC (no object storage).
+   The image is written as tag plus digest in the tag field: the chart's digest field would replace the tag, leaving only a digest, which is not tag plus digest. #}
 {% set image = lgtm_images | selectattr('ref', 'search', '/grafana/loki:') | first %}
 deploymentMode: SingleBinary
 loki:
@@ -45,7 +45,7 @@ resultsCache: {enabled: false}
 lokiCanary: {enabled: false}
 test: {enabled: false}
 minio: {enabled: false}
-# 不用 ruler，不需要從 ConfigMap 收規則的 sidecar
+# No ruler, so no sidecar is needed to collect rules from ConfigMaps
 sidecar:
   rules:
     enabled: false

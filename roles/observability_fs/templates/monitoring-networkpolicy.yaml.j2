@@ -1,6 +1,6 @@
-{# monitoring namespace：連線只收同一個 namespace 的 Pod。
-   Grafana 不開 ingress，看的時候用 kubectl port-forward（不經過 NetworkPolicy）。
-   Alloy 讀主機的 log 檔，不收其他 namespace 的連線。 #}
+{# monitoring namespace: only accepts connections from Pods in the same namespace.
+   Grafana has no ingress; to view it use kubectl port-forward (which does not go through NetworkPolicy).
+   Alloy reads the host's log files and accepts no connections from other namespaces. #}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
