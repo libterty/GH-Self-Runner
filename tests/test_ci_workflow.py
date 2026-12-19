@@ -506,7 +506,7 @@ def test_the_example_scale_sets_match_a_repo_of_the_pool() -> None:
     names = [repo["name"] for repo in group_vars("github_runner.yml")["github_runner_repos"]]
     assert EXAMPLE_REPO in names
     readme = (EXAMPLES / "README.md").read_text(encoding="utf-8")
-    assert f"{EXAMPLE_REPO}-push" in readme and "<你的 repo 名稱>-push" in readme
+    assert f"{EXAMPLE_REPO}-push" in readme and "<your repository name>-push" in readme
 
 
 def test_the_switch_expression_parses_to_the_spec_text() -> None:

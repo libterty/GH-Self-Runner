@@ -89,7 +89,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 
 ## 切換開關
 
-- 被服務 repo 的 repo variable `CI_SELF_HOSTED` 是 `true` 時，那個 repo 寫了切換運算式的 job 跑在共用池；其他值或沒設時全部跑在 `ubuntu-latest`。寫法見 [`examples/consumer-workflows/README.md`](../../examples/consumer-workflows/README.md)。
+- 被服務 repo 的 repo variable `CI_SELF_HOSTED` 是 `true` 時，那個 repo 寫了切換運算式的 job 跑在共用池；其他值或沒設時全部跑在 `ubuntu-latest`。寫法見 [`examples/consumer-workflows/README.md`](../../examples/consumer-workflows/README.zh-TW.md)。
 - 共用池出問題時，repo admin 把 `CI_SELF_HOSTED` 改成 `false`（不要刪掉），之後觸發的 run 就回到 GitHub-hosted，不用開 PR，也不用動叢集。已經排隊的 run 不會重新選 runner，要取消後重新觸發。
 - 要用 `docker run` 的 job 永遠留在 `ubuntu-latest`：runner Pod 裡沒有 docker。`runner-selftest.yml` 則相反，不看開關，固定跑在那個 repo 的 `<repo>-push`。
 - 這個 repo（GH-Self-Runner）自己的 CI 一律跑在 `ubuntu-latest`，不上共用池：repo 會公開，fork 來的 PR 不能碰到共用池；共用池壞掉時，這個 repo 的 CI 也還能跑。

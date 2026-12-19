@@ -1,0 +1,62 @@
+**English** | [繁體中文](./requirements.zh-TW.md)
+
+# Requirements
+
+What you need before the first deployment: tools on the Mac, a Linux host that the Mac reaches over SSH, and on GitHub a private repository to serve plus two fine-grained PATs. Everything is bundled and deployed from the Mac; the host never pulls from a registry and never holds a clone of this repository. When everything below is in place, continue with [`quick-start.md`](quick-start.md).
+
+## Tools on the Mac
+
+`make doctor` checks these tools and prints an install command for anything missing. It installs nothing itself.
+
+```bash
+make doctor
+```
+
+The last line is `All required tools are installed.`; the command exits with 1 when a tool in the first group is missing.
+
+| Group | Tools | Used for |
+|---|---|---|
+| Development (required) | git, uv, helm, shellcheck, go, node (rulesync runs through `npx`), docker with buildx | `make check`; helm and docker buildx are also needed for bundling |
+| Deployment | skopeo, python3, orb (OrbStack) | Bundling and deploying. A missing tool here is reported as `[missing]` but does not change the exit code |
+
+- Ansible is not installed by hand: every `make deploy-*` runs ansible-core 2.22.1 through `uvx`, pinned in the `Makefile`.
+- `make ci-pat-store` runs ansible-core's VaultLib in a temporary uv environment with Python 3.13 or later; uv fetches that Python when the Mac does not have it.
+- Docker Desktop must be running while you bundle: the runner and tools images are built with `docker buildx`. `make doctor` prints a `[warn]` line when docker is installed but the daemon is not running.
+- OrbStack is only needed for the `local` environment.
+
+## The host
+
+The only environment today is `local`: an arm64 OrbStack machine on the Mac running Ubuntu 24.04 (`ubuntu:noble`). It runs the amd64 runner, tools and observability images through Rosetta. No production host has been deployed yet; what changes for a new host is in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#9-換環境要換什麼).
+
+| Item | Why | When it is missing |
+|---|---|---|
+| An account that the Mac can log in to over SSH | Every playbook connects over SSH | Cannot connect |
+| sudo | Every `deploy_*.yml` uses `become` | Add `ANSIBLE_ARGS=-K` when sudo asks for a password |
+| `python3` | Ansible modules and the disk check before the observability stack is installed | Stops at the first task that needs Python |
+| cgroup v2 | kubelet Memory QoS | `memory.high` is not written |
+| Outbound access to `api.github.com` | The private-repository check in `deploy_runner.yml`; the listener and probe only open outbound connections to GitHub | Stops at that check |
+| Architecture matching `host_arch` | Preflight compares the real architecture with `host_arch` (default `amd64`; `local` sets `arm64`) | Preflight stops and prints both values |
+| Free disk for the observability data | The filesystem holding the local-path directory needs at least `lgtm_min_free_gb` GB free (default 25; `local` sets 10) | Stops before Loki and Grafana are installed |
+
+The `local` numbers in `inventories/local/group_vars/local.yml` assume the machine measured in Phase 0: 8 cores, about 8 GiB of memory and about 17 GiB of free disk, which fits 2 runners. A smaller machine needs those numbers recalculated. The full host contract is in [`../spec/k3s-host.md`](../spec/k3s-host.md#host-prerequisites).
+
+## GitHub
+
+| Item | Requirement |
+|---|---|
+| Served repository | **Private and not forkable.** A fork pull request on a public repository could run any code in a runner Pod. Deployment stops when it can read the repository without credentials, which means it is public |
+| Actions secrets | None at repository or environment level for a served repository; deployment does not check this |
+| Repository admin | Needed to create the PATs with access to the repository, to set the `CI_SELF_HOSTED` variable and to delete scale sets |
+| Two fine-grained PATs | One for the listener and one for the probe, see below |
+
+| PAT | Permissions | Repository access |
+|---|---|---|
+| Listener | Administration: Read and write; Actions: Read-only | Only the served repositories |
+| Probe | Actions: Read and write; Metadata: Read-only | Only the served repositories |
+
+Create both under **Settings → Developer settings → Personal access tokens → Fine-grained tokens** on an account that is admin of the served repositories. How they are stored and handed to a deployment is in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#3-準備-github-token); the security model behind them is in [`../spec/ci-runner.md`](../spec/ci-runner.md#where-the-pats-come-from).
+
+## Next steps
+
+- [`quick-start.md`](quick-start.md): deploy k3s, the observability stack and the shared pool to the `local` machine.
+- [`onboard-a-repository.md`](onboard-a-repository.md): move a repository's CI onto the shared pool.
