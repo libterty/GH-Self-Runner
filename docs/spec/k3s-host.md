@@ -4,7 +4,7 @@
 
 This page covers the host layer: the deployment order and the checks each playbook runs before it changes anything, the required inventory values, building the bundle on the Mac and importing images airgapped, installing and configuring k3s itself, kubelet Memory QoS, how manifests are applied, and the label every object from this repository carries.
 
-Loki, Grafana and Alloy are in [`observability.md`](observability.md). The shared pool in the cluster (namespace `ci-runners`) is in [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md). Operating steps are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md), and the reasons behind decisions are in [`../adr/`](../adr/).
+Loki, Grafana and Alloy are in [`observability.md`](observability.md). The shared pool in the cluster (namespace `ci-runners`) is in [`ci-runner.md`](ci-runner.md). Operating steps are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md), and the reasons behind decisions are in [`../adr/`](../adr/).
 
 ## Overview
 
@@ -39,7 +39,7 @@ Terms shared with other pages are in [`../concepts/glossary.zh-TW.md`](../concep
 | 1 | Preflight: `roles/preflight` checks the inventory (see [Preflight checks](#preflight-checks)), then `disk.yml` of `observability_fs` runs as root and measures the free space of the data disk (see [`observability.md`](observability.md#disk-check)) | No; measuring the disk needs root |
 | 2 | `deploy_k3s.yml`: creates `infra_deploy_dir` and its subdirectories, then installs k3s and helm | Yes |
 | 3 | `deploy_observability.yml`: imports `lgtm_images`, installs Loki, Grafana (with the dashboard and alert sidecars) and Alloy | Yes |
-| 4 | `deploy_runner.yml`: the shared pool and the CI dashboard and alert rules (ConfigMaps); see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#部署與註冊) | Yes |
+| 4 | `deploy_runner.yml`: the shared pool and the CI dashboard and alert rules (ConfigMaps); see [`ci-runner.md`](ci-runner.md#deployment-and-registration) | Yes |
 
 **Preflight rejects a wrong environment: when the inventory directory name is not in `github_runner_environments`, `site.yml` stops before it installs k3s.** `deploy_runner.yml` checks this too, but running `deploy_k3s.yml` or `deploy_observability.yml` on its own skips the check.
 
@@ -52,7 +52,7 @@ Each `deploy_*.yml` can also run on its own (`make deploy-k3s`, `make deploy-obs
 
 **A second run of the same playbook should report no changed, except for the shared pool's two PAT Secrets (server-side apply always counts as changed).** Every task that writes compares with the current state first (manifests with `kubectl diff`, helm releases by chart version and values, images by listing containerd) and only acts on a difference.
 
-When the PAT encrypted file exists, `make deploy-site` adds `--ask-vault-pass`, so the vault password is asked at the very start of the playbook, not after k3s and the observability stack are installed. `make deploy-site-check` does not read the encrypted file and does not ask. How the PATs are read is in [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#pat-從哪裡來).
+When the PAT encrypted file exists, `make deploy-site` adds `--ask-vault-pass`, so the vault password is asked at the very start of the playbook, not after k3s and the observability stack are installed. `make deploy-site-check` does not read the encrypted file and does not ask. How the PATs are read is in [`ci-runner.md`](ci-runner.md#where-the-pats-come-from).
 
 ### Bundling
 
@@ -135,7 +135,7 @@ ServiceLB opens Traefik's port 443 on the host through a hostPort. **If another 
 
 The observability stack and the shared pool share one host. When the host runs short, CI must be the first to be slowed down and the first to be killed.
 
-**The observability stack is Guaranteed QoS**: every container, including the config reloader the Alloy chart injects, has cpu and memory requests equal to limits. The values are in `lgtm_resources` in `group_vars/all/lgtm.yml`. The shared pool's runner, listener and probe are Burstable on purpose and use PriorityClass `ci-runner-low` (see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#資源上限)). `tests/test_guaranteed_qos.py` renders the Pods the charts really produce and checks each one; the exception list is empty. To verify on a host, look at the Pod's `.status.qosClass` and its cgroup, not at config files.
+**The observability stack is Guaranteed QoS**: every container, including the config reloader the Alloy chart injects, has cpu and memory requests equal to limits. The values are in `lgtm_resources` in `group_vars/all/lgtm.yml`. The shared pool's runner, listener and probe are Burstable on purpose and use PriorityClass `ci-runner-low` (see [`ci-runner.md`](ci-runner.md#resource-limits)). `tests/test_guaranteed_qos.py` renders the Pods the charts really produce and checks each one; the exception list is empty. To verify on a host, look at the Pod's `.status.qosClass` and its cgroup, not at config files.
 
 **Memory QoS**: the k3s kubelet is configured with `memoryThrottlingFactor` and `memoryReservationPolicy`, so Burstable Pod cgroups get `memory.high`. `roles/k3s` writes the settings as a kubelet drop-in, `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`, which k3s loads through `--config-dir` after its own `00-` and `10-` files (file-name order). Before writing, the role checks that the factor is between 0 and 1 and that the policy is `None` or `TieredReservation`; when it rewrites the file it backs it up and prints the diff first. The values are in `group_vars/all/k3s.yml`: `k3s_memory_qos_enabled: true`, `k3s_memory_throttling_factor: 0.9`, `k3s_memory_reservation_policy: "None"`. When `k3s_memory_qos_enabled` is set to false, the drop-in is backed up and then deleted.
 
@@ -150,7 +150,7 @@ The observability stack and the shared pool share one host. When the host runs s
 - When the kubelet evicts Pods for lack of memory, CI Pods (Burstable, PriorityClass `ci-runner-low`) go first.
 - PriorityClass only affects the kubelet's eviction order, not which process the kernel OOM killer picks. The kernel uses the OOM score that QoS sets, which is why the observability stack must be Guaranteed.
 
-**Disk**: runner Pods have `ephemeral-storage` requests and limits (2Gi and 25Gi), and the `ci-runners` ResourceQuota caps the total (see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#資源上限)). A Pod that goes over is evicted instead of pushing the node into DiskPressure. An emptyDir `sizeLimit` does not cover a container's writable layer or its stdout log, so both are needed. These values are provisional.
+**Disk**: runner Pods have `ephemeral-storage` requests and limits (2Gi and 25Gi), and the `ci-runners` ResourceQuota caps the total (see [`ci-runner.md`](ci-runner.md#resource-limits)). A Pod that goes over is evicted instead of pushing the node into DiskPressure. An emptyDir `sizeLimit` does not cover a container's writable layer or its stdout log, so both are needed. These values are provisional.
 
 ### Applying manifests
 
@@ -205,7 +205,7 @@ The real `hosts.yml` and `host_vars/<host>.yml` are not under version control (`
 | `python3` | Ansible modules and the `observability_fs` disk check | Stops at the first task that needs Python |
 | sudo (Ansible `become`) | Every `deploy_*.yml` | Add `ANSIBLE_ARGS=-K` when it asks for a password |
 | cgroup v2 | Memory QoS | `memory.high` is not written |
-| Outbound access to `api.github.com` | The private-repository check in `deploy_runner.yml`; see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#部署與註冊) | Stops at that check |
+| Outbound access to `api.github.com` | The private-repository check in `deploy_runner.yml`; see [`ci-runner.md`](ci-runner.md#deployment-and-registration) | Stops at that check |
 
 On the Mac: skopeo, docker with buildx and helm (for bundling), and uv (`make deploy-*` runs the pinned ansible-core 2.22.1 with `uvx`). `make doctor` lists what is missing.
 
@@ -219,7 +219,7 @@ On the Mac: skopeo, docker with buildx and helm (for bundling), and uv (`make de
 | `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf` | root, 0600 | The kubelet Memory QoS drop-in |
 | `/etc/rancher/k3s/k3s.yaml` | root, 0600 | The k3s admin kubeconfig, used by Ansible and this repository's helm |
 
-The observability stack's paths on the host are in [`observability.md`](observability.md). The shared pool puts no files on the host; the `/etc/apparmor.d/ci-runner` left by an earlier version is deleted when the pool is removed (see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#移除共用池)).
+The observability stack's paths on the host are in [`observability.md`](observability.md). The shared pool puts no files on the host; the `/etc/apparmor.d/ci-runner` left by an earlier version is deleted when the pool is removed (see [`ci-runner.md`](ci-runner.md#removing-the-pool)).
 
 ### Labels
 
@@ -250,5 +250,5 @@ A dry-run on a host without k3s still needs a built `bundle/`. `tests/test_check
 ## Verification status
 
 - **Locked by tests**: every `make check` runs syntax-check, ansible-lint (production profile) and pytest. pytest renders the templates and evaluates the conditions with jinja2 without connecting to a host; `tests/test_check_mode.py` runs a real ansible-core `--check` with no cluster. CI runs the same set.
-- **Verified on `local`** (the arm64 OrbStack machine; there is no production host yet): on 2026-12-18 `make deploy-site ENV=local` ran from a clean machine to `failed=0`, and a second run changed only the two PAT Secrets (recorded in [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)). Checked by hand before that: the system Pods of arm64 k3s v1.37.3+k3s1 come up; an arm64 node can import and run amd64 images (Rosetta); the kubelet's `/stats/summary` reports the node's memory and CPU usage; the kernel has no AppArmor and no PSI, and has cgroup v2.
+- **Verified on `local`** (the arm64 OrbStack machine; there is no production host yet): on 2026-12-18 `make deploy-site ENV=local` ran from a clean machine to `failed=0`, and a second run changed only the two PAT Secrets (recorded in [`ci-runner.md`](ci-runner.md#verification-status)). Checked by hand before that: the system Pods of arm64 k3s v1.37.3+k3s1 come up; an arm64 node can import and run amd64 images (Rosetta); the kubelet's `/stats/summary` reports the node's memory and CPU usage; the kernel has no AppArmor and no PSI, and has cgroup v2.
 - **Not yet verified**: Memory QoS giving runner Pod cgroups `memory.high` on a host; the observability Pods' `.status.qosClass` being `Guaranteed`; any deployment on a native amd64 host.

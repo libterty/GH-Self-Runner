@@ -4,7 +4,7 @@
 
 This page covers the observability stack that `deploy_observability.yml` installs through `roles/observability_fs`: Alloy collects Pod logs, Loki stores them and Grafana shows them. It covers how versions converge, when a run stops, where data lives and who can reach it. It also covers how the shared pool's alert rules and dashboard get into Grafana: `roles/github_runner` puts the content into labelled ConfigMaps, and this role only makes sure Grafana picks them up.
 
-The shared pool itself, the JSON events it prints and how queue time is measured are in [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md). k3s, bundling and airgap image import are in [`k3s-host.md`](k3s-host.md). Operating steps are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md), and the reasons behind decisions are in [`../adr/`](../adr/).
+The shared pool itself, the JSON events it prints and how queue time is measured are in [`ci-runner.md`](ci-runner.md). k3s, bundling and airgap image import are in [`k3s-host.md`](k3s-host.md). Operating steps are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md), and the reasons behind decisions are in [`../adr/`](../adr/).
 
 ## Overview
 
@@ -133,13 +133,13 @@ Rules for the alert rules:
 
 ### CI alerts and dashboard
 
-Grafana evaluates the alerts on the shared pool's measurements (see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#量排隊時間與-runner-能不能接-job)). The rules are in `roles/github_runner/files/ci-runner-alerts.yaml`, and `deploy_runner.yml` puts them into Grafana:
+Grafana evaluates the alerts on the shared pool's measurements (see [`ci-runner.md`](ci-runner.md#queue-time-and-availability-probe)). The rules are in `roles/github_runner/files/ci-runner-alerts.yaml`, and `deploy_runner.yml` puts them into Grafana:
 
 - The rule group `ci-runner` is in the `CI` folder, evaluated every minute, with `for: 0s`.
 - There is no contact point: no email and no Slack. State is only visible on Grafana's alert page and API (`/api/prometheus/grafana/api/v1/alerts`). **If nobody opens the alert page, there are no alerts.**
 - The only data source is Loki (the JSON events of `{namespace="ci-runners"}`).
 - No Data and query errors both go to Firing. **With No Data set to Normal, a stopped probe or logs that never reach Loki would show every alert as healthy.**
-- The event names and fields the queries use are locked by `tests/ci_events.py`; see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#stdout-事件).
+- The event names and fields the queries use are locked by `tests/ci_events.py`; see [`ci-runner.md`](ci-runner.md#stdout-events).
 - Events are only read from the container that prints them: probe events are filtered to `container="probe"` and listener events to `container="listener"`. **A runner Pod's stdout is the job's output, so without the container filter a job could print one fake JSON line and fire or silence an alert.** The paused `ci-runner-job-stuck` rule has no container filter yet; its description says to add one before unpausing.
 
 | uid | Title | State | Fires when |
@@ -188,7 +188,7 @@ Special cases:
 
 The NetworkPolicy `same-namespace-only` makes every Pod in `monitoring` accept connections only from the same namespace.
 
-The shared pool's listener and probe never connect to `monitoring`: they only print JSON events to stdout, and Alloy collects the Pod logs and sends them to Loki. So `monitoring` has no rule that allows `ci-runners`. The runner Pods' egress rules also block the whole cluster range, so they cannot reach Loki (see [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#runner-pod-的網路)).
+The shared pool's listener and probe never connect to `monitoring`: they only print JSON events to stdout, and Alloy collects the Pod logs and sends them to Loki. So `monitoring` has no rule that allows `ci-runners`. The runner Pods' egress rules also block the whole cluster range, so they cannot reach Loki (see [`ci-runner.md`](ci-runner.md#runner-pod-network)).
 
 `kubectl port-forward` does not go through NetworkPolicy. Grafana has a single account, admin, which sees the logs of every namespace. Before adding more accounts, review the permissions again.
 
@@ -224,7 +224,7 @@ The values below are hard-coded in several places that do not read each other. W
 | Grafana Deployment and sidecar names | `grafana`, `grafana-init-sc-dashboard`, `grafana-init-sc-alerts` | Named by chart 14.7.1; `github_runner` checks them before applying and runs `kubectl exec` into them during removal; `tests/test_lgtm_charts.py` compares them with the render |
 | Sidecar Role | `grafana-sidecar` (`lgtm_grafana_sidecar_role`), only `get`, `list` and `watch` on `configmaps` | Created by `observability_fs`; referenced by the chart's RoleBinding (`rbac.useExistingRole`) |
 | Log labels | `namespace`, `pod`, `container` | Added by `alloy.yaml.j2`; queried by the alert rules and the dashboard |
-| Event names and fields | See [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#stdout-事件) | Printed by the listener and the probe; queried by the alert rules and the dashboard; locked by `tests/ci_events.py` |
+| Event names and fields | See [`ci-runner.md`](ci-runner.md#stdout-events) | Printed by the listener and the probe; queried by the alert rules and the dashboard; locked by `tests/ci_events.py` |
 
 ## Limitations
 

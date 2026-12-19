@@ -409,6 +409,7 @@ listener 與探測各有自己的 NetworkPolicy，不受上面這條影響：
 - PAT 前後的空白會去掉。去掉之後是空的、不符合 classic 或 fine-grained PAT 的格式（規則是 `scripts/secrets_vault.py` 的 `PAT_RE`；中間有空白也算不符合）、vault 密碼錯、現有的加密檔解不開，或現有的加密檔有 `listener`、`probe` 以外的鍵：停下，加密檔不變，也不印出輸入的內容。
 - 加密檔還不存在時，vault 密碼要輸入兩次確認，而且至少 20 個字元。寫入先寫暫存檔再改名，失敗或被中斷不會留下寫一半的檔案。
 - 不碰 git：加密檔不進版控，不開分支、不 commit。
+- 在行程內用 Ansible 的 `VaultLib` 加解密，沿用 [ADR-0004](../adr/0004-encrypted-secrets-in-repo-with-ansible-vault.zh-TW.md) 的做法；不呼叫 `ansible-vault` CLI，也不讀 `ANSIBLE_VAULT_PASSWORD_FILE` 或 `ansible.cfg`。
 
 **加密檔不進 repo，加密過的也一樣：這個 repo 會公開，公開的加密檔可以被離線暴力破解。** 加密檔只在管理者的 Mac 上，Mac 壞了就沒了，所以要另外備份；沒有備份時只能在 GitHub 重建 PAT 再存一次。
 

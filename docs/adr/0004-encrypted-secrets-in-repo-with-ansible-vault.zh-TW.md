@@ -10,7 +10,7 @@ notes: "git 歷史裡的舊密文用舊密碼永遠解得開，vault 密碼外�
 
 > 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
-**這個 repo 的現況跟這份決策不同：** repo 是公開的，所以加密檔不放進這個 repo，現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+**這個 repo 的現況跟這份決策不同：** repo 是公開的，所以加密檔不放進這個 repo，現況見[憑證](../spec/ci-runner.zh-TW.md#憑證)。
 
 ## Context and Problem Statement
 

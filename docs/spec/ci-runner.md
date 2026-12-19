@@ -4,7 +4,7 @@
 
 This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one repository, `libterty/floci-bedrock-cli-demo-ci`, in one environment, `local`.
 
-The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md). Alloy, Loki, Grafana, and the CI alert rules and dashboard (deployed and removed by the `github_runner` role) are in [`observability.zh-TW.md`](observability.zh-TW.md#ci-的告警與-dashboard), together with [how the CI content is deployed and removed](observability.zh-TW.md#ci-內容的部署與移除). Operating steps are in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) and [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md); the reasons behind the design are in [`../adr/`](../adr/). Workflow templates for served repositories are in `examples/consumer-workflows/`.
+The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [`k3s-host.md`](k3s-host.md). Alloy, Loki, Grafana, and the CI alert rules and dashboard (deployed and removed by the `github_runner` role) are in [`observability.md`](observability.md#ci-alerts-and-dashboard), together with [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content). Operating steps are in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) and [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md); the reasons behind the design are in [`../adr/`](../adr/). Workflow templates for served repositories are in `examples/consumer-workflows/`.
 
 ## Overview
 
@@ -80,7 +80,7 @@ GIVEN `bundle/` holds the runner image and the tools image, WHEN the administrat
 3. `https://api.github.com/repos/<owner>/<repo>` is requested without credentials. A repository counts as private only if it answers 404. A 200 means public; any other status (including a 403 rate limit) or no connection also stops the run, and nothing is deployed.
 4. The listener PAT is taken from the vault file, the environment variable `CI_LISTENER_PAT`, or a prompt without echo, in that order. If there is none, the run stops; neither the cluster nor the host has been changed.
 5. Grafana is checked for the dashboard and alert sidecars (read-only). If they are missing, the run stops and asks for `make deploy-observability`.
-6. The two images are imported from the records in `bundle/ci-runner-image` and `bundle/ci-tools-image` (`roles/airgap_images`; see [the airgap image import](k3s-host.zh-TW.md#airgap-匯入映像)). If a record does not match the `<name>:<tag>` format, the run stops and tells you to rerun `make deploy-bundle`.
+6. The two images are imported from the records in `bundle/ci-runner-image` and `bundle/ci-tools-image` (`roles/airgap_images`; see [the airgap image import](k3s-host.md#airgap-image-import)). If a record does not match the `<name>:<tag>` format, the run stops and tells you to rerun `make deploy-bundle`.
 7. The namespace `ci-runners` is applied (Pod Security enforce, warn and audit all `restricted`), then the ResourceQuota, the ServiceAccount `ci-runner`, the runner NetworkPolicy and the PriorityClass.
 8. The node's IPv4 InternalIP is read, and the listener and probe NetworkPolicies are applied.
 9. The two admission rules are applied (ValidatingAdmissionPolicy `ci-runner-pod-template` and `ci-listener-secrets`, each with a Binding of the same name). They must be in force before the listener starts.
@@ -216,7 +216,7 @@ Every 30 seconds (`usageInterval`) the listener reads node usage and moves the s
 
 ### Queue time and availability probe
 
-Two separate sets of numbers are measured. They only raise alerts; nothing is cancelled or rerun automatically. No GitHub webhook is used: the network only allows outbound connections, so a webhook cannot reach in. All numbers are JSON events on stdout; Alloy collects the stdout of Pods in `ci-runners` and sends it to Loki, and Grafana's alerts and dashboard query Loki directly (see [`observability.zh-TW.md`](observability.zh-TW.md)).
+Two separate sets of numbers are measured. They only raise alerts; nothing is cancelled or rerun automatically. No GitHub webhook is used: the network only allows outbound connections, so a webhook cannot reach in. All numbers are JSON events on stdout; Alloy collects the stdout of Pods in `ci-runners` and sends it to Loki, and Grafana's alerts and dashboard query Loki directly (see [`observability.md`](observability.md)).
 
 **Can a runner take a job (the probe)**
 
@@ -327,7 +327,7 @@ The ephemeral-storage limits add up to more than the disk: the 25Gi of each runn
 
 - Before applying, the playbook adds up the CPU, memory, ephemeral-storage and Pod count of "hard max runners plus the listener plus the probe", and stops if they exceed the totals. **The ResourceQuota only blocks new Pods: if the totals are exceeded, the extra runner Pods simply fail to be created, the listener logs `pod_create_failed`, and nothing stops.**
 - The listener Deployment uses `Recreate`: with 20 runners, the listener and the probe present, the Pod count is full, and the extra Pod of a RollingUpdate would be blocked by the quota.
-- Runners, the listener and the probe all use the PriorityClass `ci-runner-low`: value `-100`, lower than Pods without a PriorityClass (0), with `preemptionPolicy: Never`. When the node runs short, runner Pods wait in Pending and preempt nothing; when the kubelet must evict Pods for memory pressure, CI goes first among Pods equally over their requests. The kernel OOM killer ignores the PriorityClass and looks at QoS; see [resource protection](k3s-host.zh-TW.md#資源保護).
+- Runners, the listener and the probe all use the PriorityClass `ci-runner-low`: value `-100`, lower than Pods without a PriorityClass (0), with `preemptionPolicy: Never`. When the node runs short, runner Pods wait in Pending and preempt nothing; when the kubelet must evict Pods for memory pressure, CI goes first among Pods equally over their requests. The kernel OOM killer ignores the PriorityClass and looks at QoS; see [resource protection](k3s-host.md#resource-protection).
 - Runner Pods are Burstable. The kubelet's Memory QoS sets `memory.high = request + 0.9 x (limit - request)` for them: near the limit they are slowed down first, and past `memory.max` they are still OOM-killed and that job fails.
 - When a job writes more than its ephemeral-storage limit or an emptyDir's `sizeLimit`, the kubelet evicts the Pod. The limits are provisional and have not been revisited for whether nodefs and the data directory are on the same disk.
 
@@ -409,6 +409,7 @@ What to enter as inputs is in [running the isolation self-test](../operations/ru
 - Whitespace around the PAT is trimmed. If it is then empty, does not match the format of a classic or fine-grained PAT (the rule is `PAT_RE` in `scripts/secrets_vault.py`; whitespace inside also fails), the vault password is wrong, the existing vault file cannot be decrypted, or the existing vault file has keys other than `listener` and `probe`, it stops, leaves the vault file unchanged, and prints nothing of what was entered.
 - When the vault file does not exist yet, the vault password must be entered twice and be at least 20 characters. The write goes to a temporary file that is then renamed, so a failure or an interruption never leaves a half-written file.
 - It does not touch git: the vault file is not under version control, and no branch or commit is made.
+- It encrypts and decrypts in-process with Ansible's `VaultLib`, the same approach as [ADR-0004](../adr/0004-encrypted-secrets-in-repo-with-ansible-vault.md); it never runs the `ansible-vault` CLI and never reads `ANSIBLE_VAULT_PASSWORD_FILE` or `ansible.cfg`.
 
 **The vault file never goes into the repository, not even encrypted: this repository will be public, and a public encrypted file can be brute-forced offline.** The vault file exists only on the administrator's Mac and is lost with it, so it must be backed up separately; without a backup the only way out is to create new PATs on GitHub and store them again.
 
@@ -450,7 +451,7 @@ GIVEN a served repository has `CI_SELF_HOSTED` set to `true`, WHEN the listener 
 
 - That repository's pool jobs stay queued.
 - That repository's required checks get no result until GitHub's queue timeout (24 hours; not checked against the official documentation) cancels the jobs.
-- The probe times out, and the "Runner cannot pick up jobs" alert fires within 15 minutes (see [CI alerts and dashboard](observability.zh-TW.md#ci-的告警與-dashboard)).
+- The probe times out, and the "Runner cannot pick up jobs" alert fires within 15 minutes (see [CI alerts and dashboard](observability.md#ci-alerts-and-dashboard)).
 
 When a PAT expires, is revoked, or its creator loses repository admin, the listener cannot open sessions, cannot issue JIT configs and cannot read the queue through REST, and CI keeps queueing.
 
@@ -472,7 +473,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | Task | How | What the system does |
 |---|---|---|
 | Remove one repository | Take it out of the repository list and run `make deploy-runner` | The listener config no longer has that repository; after the listener is recreated it no longer connects to the repository's two scale sets. The two scale sets on GitHub are not deleted automatically |
-| Remove everything | `make remove-runner ENV=<env>` (`deploy_runner.yml -e github_runner_state=absent`) | Deletes the whole `ci-runners` namespace (the listener, probe, runner Pods, Secrets and ConfigMaps are all in it; waits up to 300 seconds), then the PriorityClass `ci-runner-low`, the ValidatingAdmissionPolicies and Bindings `ci-runner-pod-template` and `ci-listener-secrets`, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`. If the host still has the AppArmor profile `/etc/apparmor.d/ci-runner` from an old version, it is deleted (unloaded first if the kernel has AppArmor and the profile was loaded; skipped otherwise). It prints the scale sets to delete by hand on GitHub. Last, it cleans the CI content out of Grafana: it deletes the five alert rules and confirms Grafana no longer has them before deleting the alert and dashboard ConfigMaps, then waits for the dashboard to disappear and deletes the empty `CI` folder (details in [how the CI content is deployed and removed](observability.zh-TW.md#ci-內容的部署與移除); if Grafana does not exist it only warns, and if Grafana is still an old version without sidecars it stops and asks for `make deploy-observability` first). It needs no PAT, does not read the PAT vault file and does not ask for the vault password, so removal still works when the vault file is lost or the vault password forgotten |
+| Remove everything | `make remove-runner ENV=<env>` (`deploy_runner.yml -e github_runner_state=absent`) | Deletes the whole `ci-runners` namespace (the listener, probe, runner Pods, Secrets and ConfigMaps are all in it; waits up to 300 seconds), then the PriorityClass `ci-runner-low`, the ValidatingAdmissionPolicies and Bindings `ci-runner-pod-template` and `ci-listener-secrets`, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`. If the host still has the AppArmor profile `/etc/apparmor.d/ci-runner` from an old version, it is deleted (unloaded first if the kernel has AppArmor and the profile was loaded; skipped otherwise). It prints the scale sets to delete by hand on GitHub. Last, it cleans the CI content out of Grafana: it deletes the five alert rules and confirms Grafana no longer has them before deleting the alert and dashboard ConfigMaps, then waits for the dashboard to disappear and deletes the empty `CI` folder (details in [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content); if Grafana does not exist it only warns, and if Grafana is still an old version without sidecars it stops and asks for `make deploy-observability` first). It needs no PAT, does not read the PAT vault file and does not ask for the vault password, so removal still works when the vault file is lost or the vault password forgotten |
 
 Scale sets on GitHub can only be deleted with a token that has Administration write. Removal does not touch GitHub; a repository admin deletes them on the web as in [removing everything](../operations/runner-pool.zh-TW.md#11-全部移除). A scale set left behind receives no jobs without a listener; it just stays on the repository's Runners page.
 
@@ -515,7 +516,7 @@ If `actions/scaleset` did not accept fine-grained PATs, the fallback is to drop 
 
 ### Cluster objects
 
-Objects in the namespace `ci-runners` carry `gh-self-runner/managed-by: gh-self-runner` (see [labels](k3s-host.zh-TW.md#label)):
+Objects in the namespace `ci-runners` carry `gh-self-runner/managed-by: gh-self-runner` (see [labels](k3s-host.md#labels)):
 
 | Object | Kind | Owner | Details |
 |---|---|---|---|
@@ -531,7 +532,7 @@ Objects in the namespace `ci-runners` carry `gh-self-runner/managed-by: gh-self-
 | `ci-probe` | CronJob | `github_runner` role | See [Queue time and availability probe](#queue-time-and-availability-probe) |
 | Runner, one per job | Pod | Listener | Labels `app.kubernetes.io/name: ci-runner`, `app.kubernetes.io/component: runner`, `gh-self-runner/managed-by`, `gh-self-runner/scale-set: <scale set name>`, `gh-self-runner/job-repo`, `gh-self-runner/job-ref` (the listener does not pass it, so it is empty) and `gh-self-runner/job-event` (`push` or `pr`), plus annotations of the same names; environment variables `GH_SELF_RUNNER_IMAGE` (runner image name and tag), `GH_SELF_RUNNER_JOB_REPO`, `GH_SELF_RUNNER_JOB_REF` and `GH_SELF_RUNNER_JOB_EVENT`; runner image, `imagePullPolicy: Never` |
 
-The `monitoring` namespace holds two ConfigMaps placed by `github_runner`: `grafana-dashboard-ci-runner` (the CI dashboard) and `grafana-alert-ci-runner` (the five alert rules). They carry `gh-self-runner/managed-by`, and Grafana's sidecars load them (see [how the CI content is deployed and removed](observability.zh-TW.md#ci-內容的部署與移除)). Deployment first confirms that Grafana has the sidecars that load them and stops if not.
+The `monitoring` namespace holds two ConfigMaps placed by `github_runner`: `grafana-dashboard-ci-runner` (the CI dashboard) and `grafana-alert-ci-runner` (the five alert rules). They carry `gh-self-runner/managed-by`, and Grafana's sidecars load them (see [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content)). Deployment first confirms that Grafana has the sidecars that load them and stops if not.
 
 Cluster-scoped objects: the PriorityClass `ci-runner-low`; the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`; the ValidatingAdmissionPolicies and ValidatingAdmissionPolicyBindings `ci-runner-pod-template` and `ci-listener-secrets`. The pool keeps no files on the host.
 
@@ -585,7 +586,7 @@ The pool was deployed once from scratch on `local` (an arm64 OrbStack machine on
 - Queue-time reconciliation (2026-12-18): in one push, `smoke` (`ubuntu-latest`, started 14:41:14) was not reported; `lint` (`<repo>-push`, started 14:41:33) was reported by the 14:45 round (window `[14:40, 14:45)`); the 14:50 round did not report `lint` again and only reported `ci-ok`, which started at 14:48:19. The job `labels` returned by the real API are exactly the scale set names.
 - All 16 items of `runner-selftest.yml` passed (non-root, NoNewPrivs, no ServiceAccount token, no docker.sock, can kill its child process, no access to the cluster or the host, DNS only through public nameservers).
 - Grafana's `CI` folder had the dashboard "CI runner" and 5 alert rules, all with health `ok`; none of the dashboard's 12 queries returned an error. Queue time, probe and slot panels had data; the failure, cancellation and per-repository-cap counts had no events at the time and showed 0.
-- `make remove-runner ENV=local` deleted `ci-runners`, the PriorityClass `ci-runner-low`, both admission rules and bindings, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`, and also cleared the five CI alert rules, the dashboard and both ConfigMaps from Grafana (how far the Grafana part was verified on `local` is in [observability verification](observability.zh-TW.md#驗證到哪裡)).
+- `make remove-runner ENV=local` deleted `ci-runners`, the PriorityClass `ci-runner-low`, both admission rules and bindings, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`, and also cleared the five CI alert rules, the dashboard and both ConfigMaps from Grafana (how far the Grafana part was verified on `local` is in [observability verification](observability.md#verification-status)).
 
 ### Not yet verified
 
