@@ -33,7 +33,7 @@ advisory.
 
 This repository deploys a shared pool of GitHub Actions self-hosted runners on
 k3s with Ansible. The current behavior is described in
-[`docs/spec/ci-runner.zh-TW.md`](docs/spec/ci-runner.zh-TW.md) (Traditional Chinese until the English page lands). The parts that matter for
+[`docs/spec/ci-runner.md`](docs/spec/ci-runner.md). The parts that matter for
 security:
 
 - **The pool serves private repositories only.** Every repository in the pool
