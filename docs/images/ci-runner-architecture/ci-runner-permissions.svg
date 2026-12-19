@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -90 1523 1195" width="1523" height="1195" font-family='"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Helvetica Neue", Arial, sans-serif'>
-<rect x="-20" y="-90" width="1523" height="1195" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -90 1440 1195" width="1440" height="1195" font-family='"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Helvetica Neue", Arial, sans-serif'>
+<rect x="-20" y="-90" width="1440" height="1195" fill="#ffffff"/>
 <text x="20.0" y="-32.7" font-size="28" fill="#1e1e1e" text-anchor="start">Permissions and isolation: what each identity can do, and what stops it</text>
 <rect x="30.0" y="0.0" width="420.0" height="95.0" rx="23.8" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="240.0" y="33.1" font-size="16" fill="#1e1e1e" text-anchor="middle">listener</text><text x="240.0" y="53.1" font-size="16" fill="#1e1e1e" text-anchor="middle">ServiceAccount ci-listener</text><text x="240.0" y="73.1" font-size="16" fill="#1e1e1e" text-anchor="middle">has a token, can call the kube API</text>
@@ -20,7 +20,7 @@
 <rect x="950.0" y="310.0" width="420.0" height="175.0" rx="32.0" fill="#ffc9c9" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="1160.0" y="384.0" font-size="15" fill="#1e1e1e" text-anchor="middle">Cannot</text><text x="1160.0" y="402.8" font-size="15" fill="#1e1e1e" text-anchor="middle">call the kube API</text><text x="1160.0" y="421.5" font-size="15" fill="#1e1e1e" text-anchor="middle">read the listener PAT</text>
 <rect x="10.0" y="545.0" width="1380.0" height="530.0" rx="0.0" fill="#fff9db" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="886.4" y="1059.5" font-size="20" fill="#495057" text-anchor="start">What stops them: admission rules, Pod settings and NetworkPolicy</text>
+<text x="704.0" y="1059.5" font-size="20" fill="#495057" text-anchor="start">What stops them: admission rules, Pod settings, NetworkPolicy</text>
 <rect x="30.0" y="595.0" width="420.0" height="150.0" rx="32.0" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="240.0" y="637.7" font-size="15" fill="#1e1e1e" text-anchor="middle">admission rule ci-runner-pod-template</text><text x="240.0" y="656.5" font-size="15" fill="#1e1e1e" text-anchor="middle">listener Pods must match a fixed template:</text><text x="240.0" y="675.2" font-size="15" fill="#1e1e1e" text-anchor="middle">emptyDir only, no Secret or host mounts,</text><text x="240.0" y="694.0" font-size="15" fill="#1e1e1e" text-anchor="middle">no token, only the current runner image,</text><text x="240.0" y="712.7" font-size="15" fill="#1e1e1e" text-anchor="middle">not privileged, seccomp RuntimeDefault only</text>
 <rect x="30.0" y="765.0" width="420.0" height="110.0" rx="27.5" fill="#ffffff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>

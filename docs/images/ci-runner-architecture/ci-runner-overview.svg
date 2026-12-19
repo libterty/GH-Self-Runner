@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -90 1540 1410" width="1540" height="1410" font-family='"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Helvetica Neue", Arial, sans-serif'>
-<rect x="-10" y="-90" width="1540" height="1410" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -90 1440 1410" width="1440" height="1410" font-family='"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Helvetica Neue", Arial, sans-serif'>
+<rect x="-10" y="-90" width="1440" height="1410" fill="#ffffff"/>
 <text x="20.0" y="-32.7" font-size="28" fill="#1e1e1e" text-anchor="start">Overview: jobs run in k3s; all GitHub connections go out from the cluster</text>
 <rect x="20.0" y="0.0" width="1380.0" height="235.0" rx="0.0" fill="#e7f5ff" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="36.0" y="29.5" font-size="20" fill="#495057" text-anchor="start">GitHub: private repositories (one today), two scale sets per repository</text>
@@ -11,9 +11,9 @@
 <text x="650.0" y="135.6" font-size="16" fill="#1e1e1e" text-anchor="middle">scale set</text><text x="650.0" y="155.6" font-size="16" fill="#1e1e1e" text-anchor="middle">floci-bedrock-cli-demo-ci-pr</text><text x="650.0" y="175.6" font-size="16" fill="#1e1e1e" text-anchor="middle">(pull_request, schedule)</text>
 <text x="880.0" y="126.6" font-size="15" fill="#495057" text-anchor="start">push, workflow_dispatch → &lt;repo&gt;-push</text><text x="880.0" y="145.4" font-size="15" fill="#495057" text-anchor="start">other events → &lt;repo&gt;-pr</text><text x="880.0" y="164.1" font-size="15" fill="#495057" text-anchor="start">the scale set name is the only runs-on label</text>
 <rect x="20.0" y="470.0" width="1380.0" height="820.0" rx="0.0" fill="#f8f9fa" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="992.0" y="1274.5" font-size="20" fill="#495057" text-anchor="start">k3s on the deployed host (environment local, single node)</text>
+<text x="857.0" y="1274.5" font-size="20" fill="#495057" text-anchor="start">k3s on the host (environment local, single node)</text>
 <rect x="40.0" y="500.0" width="1340.0" height="415.0" rx="0.0" fill="#ebfbee" stroke="#868e96" stroke-width="2" stroke-dasharray="8 8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="947.8" y="900.0" font-size="18" fill="#495057" text-anchor="start">namespace ci-runners (Pod Security restricted)</text>
+<text x="909.6" y="900.0" font-size="18" fill="#495057" text-anchor="start">namespace ci-runners (Pod Security restricted)</text>
 <rect x="70.0" y="565.0" width="360.0" height="100.0" rx="25.0" fill="#d0ebff" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="250.0" y="590.6" font-size="16" fill="#1e1e1e" text-anchor="middle">listener</text><text x="250.0" y="610.6" font-size="16" fill="#1e1e1e" text-anchor="middle">Deployment ci-listener (1 replica)</text><text x="250.0" y="630.6" font-size="16" fill="#1e1e1e" text-anchor="middle">grants slots, creates and</text><text x="250.0" y="650.6" font-size="16" fill="#1e1e1e" text-anchor="middle">deletes runner Pods</text>
 <rect x="562.0" y="553.0" width="380.0" height="100.0" rx="25.0" fill="#fff3bf" stroke="#1e1e1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
