@@ -271,7 +271,10 @@
       - "{{ github_runner_grafana_folder }}"
     stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
   register: github_runner_grafana_folder_deleted
-  changed_when: github_runner_grafana_folder_deleted.stdout | trim is match('.* deleted$')
+  # rc 0 prints either "... is already gone" or "... deleted"; rc 3 lists the kept items, whose names may end with anything
+  changed_when: >-
+    github_runner_grafana_folder_deleted.rc == 0
+    and github_runner_grafana_folder_deleted.stdout | trim is match('.* deleted$')
   failed_when: github_runner_grafana_folder_deleted.rc not in [0, 3]
   when:
     - kube_cluster_reachable | bool

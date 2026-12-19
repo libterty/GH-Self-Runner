@@ -81,7 +81,7 @@ github_runner_image_record: ci-runner-image
 # the kubelet cannot confirm it is not root, so the Pod must use the numeric value
 github_runner_uid: 1001
 
-# --- Listener of the shared pool (docs/spec/ci-runner.md, "One shared pool and the listener", templates/ci-listener.yaml.j2) ---
+# --- Listener of the shared pool (docs/spec/ci-runner.md〈共用一池與 listener〉, templates/ci-listener.yaml.j2) ---
 # The tools image (ci-scheduler/, built into two binaries, /listener and /probe): the name and the bundle record file follow the runner image;
 # at deployment (present.yml) "name:tag" is read from bundle/ci-tools-image and passed to the template as github_runner_tools_image
 github_runner_tools_image_name: gh-self-runner-tools

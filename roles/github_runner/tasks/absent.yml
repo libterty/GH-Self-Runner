@@ -1,8 +1,8 @@
-# Remove everything (github_runner_state: absent, docs/spec/ci-runner.md, "Rolling back to GitHub-hosted"): delete the whole ci-runners namespace
+# Remove everything (github_runner_state: absent, docs/spec/ci-runner.md〈回退到 GitHub-hosted〉): delete the whole ci-runners namespace
 # (listener, probe, runner Pods, Secrets and ConfigMaps all live in it), then the cluster-scoped objects.
 # The scale sets on GitHub and any runners left by the old version are not handled here: removal takes no PAT and has no permission to call
 # the GitHub API,
-# so a repo admin deletes them by hand on the web following the runbook's "Remove everything" section (this only prints a reminder).
+# so a repo admin deletes them by hand on the web following runbook〈全部移除〉 (this only prints a reminder).
 # Last, clean up the CI alert rules, dashboard and CI folder in Grafana (grafana_remove.yml). It goes last so a Grafana problem does not block
 # removing the pool;
 # if it fails the pool is already fully gone, and rerunning after the fix is enough (every step is rerunnable).
@@ -95,7 +95,7 @@
     msg: >-
       [WARNING] The shared pool in the cluster is deleted, but the scale sets on GitHub still exist: each repo has two, <repo>-push and <repo>-pr
       ({{ github_runner_repos | map(attribute='name') | join(', ') }}). They receive no jobs without a listener,
-      but they should be deleted for a clean state: follow step 4 of "Remove everything" in docs/runbook/runbook-ci-runner.md and ask a repo
+      but they should be deleted for a clean state: follow step 4 of docs/runbook/runbook-ci-runner.md〈全部移除〉 and ask a repo
       admin to delete them in GitHub under Settings → Actions → Runners.
       Each repo's workflow must also set vars.CI_SELF_HOSTED to false first so jobs go back to GitHub-hosted.
   when: not ansible_check_mode

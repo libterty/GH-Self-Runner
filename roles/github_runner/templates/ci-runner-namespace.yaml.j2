@@ -1,11 +1,11 @@
-{# The ci-runners namespace and what must be blocked before the listener starts (docs/spec/ci-runner.md, "Deployment and registration"):
+{# The ci-runners namespace and what must be blocked before the listener starts (docs/spec/ci-runner.md〈部署與註冊〉):
       - Namespace: Pod Security enforce restricted (warn and audit too); a Pod missing non-root, no privilege escalation or seccomp cannot be created.
-      - ResourceQuota: the sum of all Pods' limits and the Pod count ("Resource limits"). With it, a Pod without requests and limits is rejected.
+      - ResourceQuota: the sum of all Pods' limits and the Pod count (〈資源上限〉). With it, a Pod without requests and limits is rejected.
       - ServiceAccount ci-runner: used by the runner Pods the listener creates (admission only allows it), bound to no Role, no token mounted.
       - NetworkPolicy: selects runner Pods only (component: runner). A Pod added to this namespace later that needs the k3s API must not be selected by it.
           Every label in the podSelector must be locked by ci-runner-admission.yaml.j2, or the listener could create a Pod this policy does not restrict.
-          No ingress is accepted; egress only allows 0.0.0.0/0 minus private and local ranges ("Network of runner Pods").
-      - PriorityClass: cluster-scoped, used by runner Pods. Lower than the default and non-preempting ("Resource limits").
+          No ingress is accepted; egress only allows 0.0.0.0/0 minus private and local ranges (〈runner Pod 的網路〉).
+      - PriorityClass: cluster-scoped, used by runner Pods. Lower than the default and non-preempting (〈資源上限〉).
           The Namespace must stay in the first document: present.yml applies the first document alone first. #}
 apiVersion: v1
 kind: Namespace

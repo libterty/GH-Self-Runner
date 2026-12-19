@@ -1,4 +1,4 @@
-{# NetworkPolicy for the listener and probe Pods (docs/spec/ci-runner.md, "Separated permissions"). Parameter: github_runner_node_ip (the node's InternalIP,
+{# NetworkPolicy for the listener and probe Pods (docs/spec/ci-runner.md〈權限分開〉). Parameter: github_runner_node_ip (the node's InternalIP,
       looked up from the cluster at deploy time).
       The runner Pod's NetworkPolicy (ci-runner-public-egress-only) is already in ci-runner-namespace.yaml.j2 and is not repeated here;
       it only selects component: runner, so it does not select the two kinds of Pod here.

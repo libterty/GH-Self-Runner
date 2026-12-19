@@ -842,6 +842,35 @@ def test_a_folder_that_still_holds_anything_is_kept(
     assert result.stdout.strip(), "要印出裡面有什麼，警告才有用"
 
 
+def test_only_an_actual_folder_deletion_reports_changed(grafana: tuple[FakeGrafana, str]) -> None:
+    """changed_when reads the script's real output: "already gone" and "kept" are not changes.
+
+    A kept item's name can end with "deleted", so the kept message must not count either.
+    """
+    delete = _named(REMOVE, "Delete the CI folder when it is empty")
+    changed = jinja_env().compile_expression(delete["changed_when"])
+    state, url = grafana
+
+    def reported(result: subprocess.CompletedProcess[str]) -> bool:
+        register = {"rc": result.returncode, "stdout": result.stdout}
+        return bool(changed(**{delete["register"]: register}))
+
+    state.folders = [{"uid": "other", "title": "Other"}]
+    gone = _run(url, "delete-empty-folder", "CI")
+    assert gone.returncode == 0 and not reported(gone), gone.stdout
+
+    state.folders = [{"uid": "abc", "title": "CI"}]
+    state.search = [{"uid": "d1", "title": "old board deleted", "type": "dash-db"}]
+    kept = _run(url, "delete-empty-folder", "CI")
+    assert kept.returncode == 3 and kept.stdout.strip().endswith("deleted"), kept.stdout
+    assert not reported(kept)
+
+    state.search = []
+    done = _run(url, "delete-empty-folder", "CI")
+    assert done.returncode == 0 and state.deleted == ["abc"]
+    assert reported(done), done.stdout
+
+
 def test_alert_rules_of_other_folders_do_not_keep_the_folder(
     grafana: tuple[FakeGrafana, str],
 ) -> None:
