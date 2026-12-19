@@ -54,7 +54,7 @@ make deploy-site ENV=local（第 5 節）                  --SSH-->  k3s → 觀
    make doctor
    ```
 
-   最後一行是 `必要的工具都在。`。缺的工具照它印的 `安裝：` 指令裝。部署用的 `skopeo`、`python3`、`orb` 缺了不會讓結束碼變成 1，但打包與部署需要它們。
+   最後一行是 `All required tools are installed.`。缺的工具照它印的 `Install:` 指令裝。部署用的 `skopeo`、`python3`、`orb` 缺了不會讓結束碼變成 1，但打包與部署需要它們。
 2. 安裝依賴並啟用 pre-commit：
 
    ```bash
@@ -119,7 +119,7 @@ cat bundle/ci-runner-image bundle/ci-tools-image
 make ci-pat-store FOR=both
 ```
 
-先問 PAT（不回顯），再問 vault 密碼；第一次建檔會再問一次確認，密碼至少 20 個字元。成功時印 `已存 listener、probe 的 PAT 到 inventories/local/ci-runner.vault。…`。
+先問 PAT（不回顯），再問 vault 密碼；第一次建檔會再問一次確認，密碼至少 20 個字元。成功時印 `Stored the listener, probe PAT in inventories/local/ci-runner.vault. …`。
 
 **這個檔案不進 git（`.gitignore` 擋住），要另外備份到 repo 以外的地方。** vault 密碼也只在你這裡，忘了就只能重建 PAT。
 

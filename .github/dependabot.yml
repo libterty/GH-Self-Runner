@@ -1,0 +1,45 @@
+# Dependency update PRs: once a month, minor and patch bumps grouped into one PR per ecosystem,
+# major bumps on their own. A new release waits 7 days (cooldown) before dependabot proposes it.
+#
+# No docker ecosystem on purpose: the images/ci-runner versions are tied to
+# group_vars/all/versions.yml, and dependabot would only bump the Dockerfile side.
+# Bump those by hand in both places.
+#
+# The workflows pin actions by commit SHA; dependabot keeps the SHA pin when it bumps them.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /ci-scheduler
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      go-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [dependencies, go]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      python-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [dependencies, python]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [dependencies, github-actions]
