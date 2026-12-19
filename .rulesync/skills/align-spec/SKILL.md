@@ -1,145 +1,182 @@
 ---
 name: align-spec
 description: >-
-  兩件事：功能開發完成後核對 docs/spec/ 與實作，拔掉做完的施工標籤、把 PRD 標成已實作並封存；以及
-  docs/spec/ 的寫作規範。使用者說「對齊 spec」「收尾」「spec 寫得像人寫的」「這段規格看不懂」，或你要改寫既有
-  spec、修 bug 時順手改 spec 時使用。從已確認的 PRD 寫新規格用 prd-to-spec（文字規則仍照這份）。操作步驟
-  （docs/operations/）與決策記錄（docs/adr/）不適用。
+  Two jobs: after a feature is built, compare docs/spec/ with the implementation, remove the planned tags of
+  what is done in both languages, and mark the PRD implemented and archive it; and the writing rules for
+  docs/spec/. Use when the user says "align the spec", "wrap up", "make the spec read like a person wrote it",
+  "I can't follow this spec", "the Mermaid diagram does not render", or when you rewrite an existing spec, draw a
+  Mermaid diagram in any doc, or fix the spec while fixing a bug. Writing a
+  new spec from a confirmed PRD is prd-to-spec (it still follows the writing rules here). Not for operating
+  procedures (docs/operations/, docs/getting-started/) or decision records (docs/adr/).
 ---
 
-# Spec 對齊與撰寫規範
+# Aligning and writing specs
 
-spec 描述系統現況，是長期維護的真相來源。讀者是**沒有前後文、要靠這份文件判斷系統現在怎麼運作的工程師**，不是機器，也不是已經知道答案的作者。
+A spec describes how the system works now and is the long-lived source of truth. The reader is **an engineer with no prior context who has to decide from this page alone what the system does today**, not a machine and not the author who already knows the answer.
 
-這支 skill 管兩件事，通常一起做：開發完成後的對齊收尾，以及動到的段落要照文字規則寫。骨架在 `docs/spec/_template.md`。
+This skill covers two things that usually happen together: wrapping up after a feature is built, and rewriting the passages you touch so they follow the writing rules. The skeleton is `docs/spec/_template.md`; the directory rules are in `docs/spec/README.md`.
 
----
+Every spec is an English page plus a `.zh-TW.md` translation. **The English page is canonical; change the translation in the same change**, following the `zh-tw-translation` skill. `make docs-check` fails when only one side changed or when the two sides carry different planned tags.
 
-## 1. 對齊收尾
+## Wrapping up
 
-1. **找範圍**：確認這次開發對應的 PRD 與受影響的 spec。
-2. **列出標籤**：
+1. **Find the scope**: the PRD this work implements and the specs it affects.
+2. **List the tags**:
 
    ```bash
-   grep -rn "待實作: <PRD 檔名去掉 .md>" docs/spec/
+   grep -rn "planned: <PRD file name without .md>" docs/spec/
    ```
 
-3. **逐段核對**：對照實際程式碼、測試與部署後的驗證結果。
+3. **Check each passage** against the actual code, the tests and the results of verifying after deployment.
 
-   | 核對結果 | 怎麼做 |
+   | Result | What to do |
    |---|---|
-   | 已實作，行為與 spec 一致 | 拔掉標籤，把那段從「預期行為」改寫成「現況行為」 |
-   | 已實作，行為與 spec 不同 | **以實作為準改 spec**，寫明現況。不要讓兩種互斥的敘述並存 |
-   | 還沒實作 | 保留標籤 |
+   | Built, and it behaves as the spec says | Remove the tag and rewrite the passage from target behavior into current behavior |
+   | Built, but it behaves differently | **The implementation wins: fix the spec** to describe what is there. Do not leave two contradicting statements side by side |
+   | Not built yet | Keep the tag |
 
-   功能包在開關後面時（見 `development-workflow`〈什麼要包功能開關、什麼部署就生效〉），「已實作」指程式已 merge、驗收條件在開關打開的環境驗過。拔標籤時把開關寫進 spec：名稱、預設值、打開後的行為。
-4. **更新 PRD 狀態**：
-   - 全部完成：status 改「已實作」，同一次異動執行下面的封存。
-   - 部分完成：status 改「部分已實作」，在 PRD 裡註明哪些完成、哪些沒有。檔案留在根目錄，標籤保留。
-5. **檢查並重產看板**：
+   When the feature sits behind a switch (see [What goes behind a feature switch and what takes effect on deploy](../development-workflow/SKILL.md#what-goes-behind-a-feature-switch-and-what-takes-effect-on-deploy)), "built" means the code is merged and the acceptance criteria were verified in an environment where the switch is on. When you remove the tag, write the switch into the spec: its name, default and what turning it on does.
+4. **Do the same in the `.zh-TW.md` page.** Remove the same tags and translate the rewritten passages, so both pages keep the same headings and the same tag set.
+5. **Update the PRD status**:
+   - Everything done: set `status: "implemented"` and archive it in the same change, as below.
+   - Partly done: set `status: "partially-implemented"` and add a note at the end of the PRD saying what is done and what is not. The file stays at the top level and the remaining tags stay.
+6. **Check and regenerate the dashboards**:
 
    ```bash
    bash scripts/docs-governance-spec.sh
    bash scripts/docs-governance-prd.sh dashboard
+   python3 scripts/docs_i18n.py check
    ```
 
-6. **開一個 subagent 檢查**：spec 是否涵蓋 PRD 的驗收條件、文字規則、相對連結、其他文件有沒有漏改。
-7. **提交**：用 `conventional-commits`（`docs(spec): ...`）。
+   Without an argument, the spec script removes the tags of PRDs already marked `implemented` from both languages, lists the files it changed and regenerates the dashboards. `check` does the same checks without writing anything, as CI does.
+7. **Run a subagent review**: does the spec cover the PRD's acceptance criteria, does it follow the writing rules, do relative links resolve, and was any other doc missed (both languages)?
+8. **Commit** with `conventional-commits` (`docs(spec): ...`).
 
-### 封存
+### Archiving
 
-PRD 標成「已實作」就要在同一次異動封存。`docs/prd/` 根目錄只放進行中的需求，根目錄的檔案清單就是待辦清單。
+A PRD marked `implemented` is archived in the same change. The top level of `docs/prd/` holds only requirements in progress, so its file list is the to-do list.
 
-1. 搬檔，**檔名一模一樣**。PRD 的檔名不能改也不能刪，pre-commit hook 與 CI 的 `docs-check` 只放行「同名搬進 `__ARCHIVED__/`」這一種搬法：
+1. Move the file and **keep the file name exactly the same**. A PRD's file name cannot be renamed or deleted; the pre-commit hook and the CI `docs-check` allow only "the same name moved into `__ARCHIVED__/`":
 
    ```bash
-   git mv docs/prd/<檔名>.md docs/prd/__ARCHIVED__/<檔名>.md
+   git mv docs/prd/<name>.md docs/prd/__ARCHIVED__/<name>.md
    ```
 
-   有附件就一起搬。
-2. 修連結：`grep -rn "<檔名>" . --exclude-dir=.git` 找出所有引用，照 `docs/prd/README.md`〈搬進 `__ARCHIVED__/` 要順手做的事〉的對照表改。被搬的那份自己指向 `spec/`、`adr/` 的 `../` 要改成 `../../`。
+   Move any attachments with it.
+2. Fix the links: `grep -rn "<name>" . --exclude-dir=.git` finds every reference; change them using the table in `docs/prd/README.md#what-to-do-when-you-move-a-prd-into-__archived__`. In the moved file itself, `../` links into `spec/` and `adr/` become `../../`.
 
----
+## Writing rules
 
-## 2. 文字規則
+### Structure
 
-### 結構
+- Start with one paragraph on what the page covers and where the system boundary is, then what it does **not** cover and where that lives. No summary paragraph.
+- The `##` sections are not fixed. A typical spec has Overview, Key terms, How it works, Configuration, Contracts, Limitations and Verification status; keep the ones the page needs, in that order.
+- **`###` headings carry no numbers** and are named after the thing the reader is looking for: "Both tables are written in one transaction", "Where the field's value comes from", "How many retries and how far apart". Not component names, and not format names such as "Core requirements".
+- **Never put a planned tag or anything else that changes later in a heading.** The anchor is computed from the heading, and every `path#anchor` reference in code, tests and other docs breaks when it changes. A whole section that is not built carries its tag on the first line of the section body.
+- Renaming a heading changes its anchor. Update every reference in the same change; `make docs-check` and `tests/test_doc_references.py` report the ones that break.
+- Facts with three or more columns and the same structure per row go in a table, not a long list.
+- One paragraph covers one thing. More than five lines usually means two things stuck together.
 
-- **三個 `##` 外框固定**：`## 1. 核心名詞定義`、`## 2. 系統行為與約束`、`## 3. 相依與資料合約`，不增刪、不改名。它們是跨文件找東西的入口。
-- **`###` 子標題不編號**，用讀者要找的那件事命名：「兩張表在同一個交易裡寫」「欄位的值從哪來」「重試幾次、間隔多久」。不要用元件名或「核心規格要求」「業務場景與行為」這種格式名。編號一改，repo 裡所有引用都會變成死連結，所以引用別份 spec 一律寫標題名稱。
-- 開頭一句話講這份文件負責什麼、邊界在哪；接著寫它**不**負責什麼、那些在哪份文件。不寫摘要段落。
-- 三欄以上、每列結構相同的事實用表格，不要攤成長條列。
-- 一段只講一件事。超過五行通常是兩件事黏在一起。
+### Wording
 
-### 用字
+- No emoji or icons. Say how dangerous something is in words; see [Content requirements](#content-requirements). The only exception is the planned tag `` `[planned: ...]` ``, a machine marker read by the governance script.
+- Emphasis is bold only, at most once per paragraph. Normative keywords (`**MUST**`) and the constraint name at the start of a list item do not count as emphasis.
+- **At most one MUST or MUST NOT per sentence.** Say what a plain sentence can say in a plain sentence, and keep the keyword for the one rule someone will really get backwards:
+  - Before: The frontend **MUST** ignore undefined fields and **MUST NOT** stop or fail to render because of them.
+  - After: The frontend ignores undefined fields and **MUST NOT** stop or fail to render because of them.
+- No inflation: not "critical", not "dramatically improves".
+- No filler or AI tone: "It is worth noting that", "In summary", "First, second, finally", "leverage", "robust", "seamless".
 
-- 不用 emoji 與圖示。危險的事用文字講出份量，寫法見〈內容要求〉。唯一例外是施工標籤 `` `[待實作: ...]` ``，它是給治理腳本讀的機器標記。
-- 強調只用粗體，一段最多一處。規範性關鍵字（`**必須（MUST）**`）與條列開頭的約束名稱不算強調。
-- **一個句子最多一個 MUST 或 MUST NOT**。能用一般句子講清楚的就用一般句子，把關鍵字留給真的有人會踩反的那一條：
-  - 改前：前端遇到未定義欄位 **必須（MUST）** 予以忽略，**不得（MUST NOT）** 因而中斷或渲染失敗。
-  - 改後：前端忽略未定義欄位，**不得（MUST NOT）** 因此中斷或渲染失敗。
-- 不誇飾，不寫「至關重要」「大幅提升」。
-- 不寫 AI 腔與公文腔：「值得注意的是」「綜上所述」「首先／其次／最後」「予以」「之」「係」。其他規則照 `zh-tw-natural-writing`。
+### Written for the reader
 
-### 以讀者為中心
+- Write **what the system actually does**, not what the author was thinking. Reasons for decisions go into `docs/adr/`.
+- Every constraint must say **what happens if it is violated**. A constraint without a consequence is usually a guess.
+- Answer the reader's most likely next question in place, or link to it.
 
-- 寫**系統實際怎麼運作**，不寫作者當初怎麼想。決策理由進 `docs/adr/`。
-- 每個約束要說得出**違反了會怎樣**。說不出後果的約束通常是猜的。
-- 讀者最可能問的下一個問題，就地回答或給連結。
+### Mermaid diagrams
 
----
+These rules apply to every Mermaid block or `*.mmd` file in the repo, not only specs. GitHub, IDE previews and mermaid-cli run different Mermaid versions, so a diagram that renders in one can fail to parse in another.
 
-## 3. 內容要求
+Syntax that breaks the diagram:
 
-**名詞先定義再使用。** `## 1. 核心名詞定義` 是這份文件的字典：中文名、英文 slug、系統定義各一欄。後文的領域名詞要能在這裡或別份 spec 的同名區塊查到。同一個東西全文只用一種叫法，而且跟 `docs/concepts/glossary.zh-TW.md` 一致。
+- **Quote a label that contains parentheses or other special characters**: `A["Server (dev)"]`, not `A[Server (dev)]`, because `(` is shape syntax. Subgraph titles too: `subgraph prod ["Production (primary)"]`.
+- **Never name a node lowercase `end`**: `start --> end` fails because `end` closes a subgraph. Use `End`, `END` or another word.
+- **Do not start a node name after a link with lowercase `o` or `x`**: `dev---ops` parses silently as a circle-ended link to a node called `ps`. Add a space (`dev--- ops`) or capitalize (`dev---Ops`).
+- **Do not use syntax from recent versions only**, such as the v11.3 `A@{ shape: cyl }` node shapes; an older renderer fails the whole diagram.
+- Do not put a planned tag inside a diagram.
 
-**值一律寫實際值。** 列舉值就全部列出，不寫「等」。真的因環境而異，就寫出查出那個值的指令或設定檔位置。
+Conventions (not breaking, but uniform across the repo):
 
-**危險的事要寫得像危險的事。** 最需要標記的是「做錯了不會報錯」那一類：測試不會紅、服務看起來正常，但東西是壞的。用粗體開頭的完整句子寫，句子裡要有錯了會發生什麼：
+- **One node declaration or one link per line.** Do not chain `A --> B --> C`; one line per relation keeps the diff readable.
+- Line breaks inside a label use `<br>`, not a raw newline and not `<br/>`.
+- Put styles at the end of the diagram: define with `classDef`, assign with `class A,B Node_DB`; do not write `A:::Node_DB` on the node.
+- Prefix class names: `Node_*` for nodes (`Node_DB`, `Node_Service`), `Subgraph_*` for subgraphs.
+- When color or shape carries meaning, add a legend subgraph whose ids start with `L_`, listing only the styles the diagram uses.
 
-> **改這份文件的欄位定義時，契約測試的斷言表要跟著改：那張表是每個欄位的斷言，不同步的話測試會照舊定義檢查，而且不會有任何東西報錯。**
+```mermaid
+flowchart LR
+  API["API service (FastAPI)"]
+  DB[(PostgreSQL)]
+  Worker[Background worker]
+  API --> DB
+  Worker --> DB
+  subgraph L_LEGEND [Legend]
+    L_SVC[Service]
+    L_DB[(Database)]
+  end
+  classDef Node_Service fill:#EEF2F7,stroke:#2E4A6B
+  classDef Node_DB fill:#F1F2F6,stroke:#5B6787
+  class API,Worker,L_SVC Node_Service
+  class DB,L_DB Node_DB
+```
 
-只寫「請注意需同步更新」沒有傳達任何份量。
+## Content requirements
 
-**現況與目標分開寫。** 同一段同時有「已經這樣」與「將來要這樣」時，先寫現況，再用「以下為目標行為：」接目標，並掛施工標籤。
+**Define terms before using them.** Terms used across the project are defined in `docs/concepts/glossary.md`; link there. A spec's own Key terms table holds only the terms specific to that page. Use one name per thing across the whole page, the same one the glossary uses.
 
-**跨文件邊界寫出來。** 這份不負責的事寫明在哪：操作步驟在 `docs/operations/`，決策理由在 `docs/adr/`，驗收條件在 `docs/prd/`。
+**Always write actual values.** List every allowed value; do not write "etc.". When a value really differs by environment, give the command or the setting file that shows it.
 
-**不確定就寫不確定。** 沒實測過的寫「未驗證」，只靠讀程式推論的寫「靜態查核」，還沒確認的寫「待確認」並說明怎麼確認。
+**Make dangerous things read as dangerous.** The ones that most need marking are the failures that report nothing: the tests stay green and the service looks healthy, but something is broken. Write them as a complete sentence that starts in bold and says what goes wrong:
 
----
+> **When you change a field definition on this page, change the contract test's assertion table too: it asserts each field, and if the two drift apart the test keeps checking the old definition and nothing reports an error.**
 
-## 4. 寫完檢查
+"Remember to keep this in sync" carries no weight at all.
 
-- [ ] 三個 `##` 外框完整沒被改名，`###` 子標題沒有編號
-- [ ] 子標題是讀者要找的那件事
-- [ ] 領域名詞都查得到，全文一種叫法
-- [ ] 結構相同的多筆事實用表格
-- [ ] 沒有 emoji 與圖示（施工標籤除外）
-- [ ] 一個句子最多一個 MUST／MUST NOT
-- [ ] 每個約束說得出違反的後果
-- [ ] 「做錯了不會報錯」的地方用粗體完整句寫明後果
-- [ ] 沒有誇飾、AI 腔、公文腔
-- [ ] 沒有殘留的決策理由與歷史沿革
-- [ ] 沒實測的部分標了未驗證／靜態查核／待確認
-- [ ] 相對連結都指向存在的檔案
-- [ ] 施工標籤只剩真的還沒做的項目
+**Keep current and target behavior apart.** When one passage has both "it works like this now" and "it will work like this", write the current behavior first, then "Target behavior:" followed by the target, with the planned tag.
 
----
+**Name the boundaries.** Say where the things this page does not cover live: operating steps in `docs/operations/`, reasons for decisions in `docs/adr/`, acceptance criteria in `docs/prd/`, variables and defaults in `docs/configuration/`.
 
-## 5. 改寫既有段落
+**Say when you are not sure.** What was not run for real is "Not verified"; what was inferred only from reading the code is "Static review only"; what is still open is "To be confirmed", with how to confirm it.
 
-不用一次改完整份。**這次動到哪一段就改寫哪一段**，其他留著。改寫時：
+## Checklist
 
-- **警告的強度不能變弱。** 拿掉圖示之後，要用文字把同樣的份量講出來，不是把那句刪掉。
-- **不要改事實。** 這是文字與結構的改寫，不是重新查證。發現敘述已經不成立，另外提出來。
-- **沒把握的標註保留**：「未驗證」「靜態查核」「待確認」原樣留著。
-- **施工標籤不要動。**
+- [ ] An opening paragraph that says what the page covers and what it does not
+- [ ] `###` headings have no numbers and name what the reader is looking for
+- [ ] No planned tag or other changing text in any heading
+- [ ] Every term can be looked up, and each thing has one name across the page
+- [ ] Facts with the same structure are in a table
+- [ ] No emoji or icons (planned tags excepted)
+- [ ] At most one MUST or MUST NOT per sentence
+- [ ] Every constraint says what happens when it is violated
+- [ ] Every silent failure has a bold, complete sentence that says what goes wrong
+- [ ] No inflation, filler or AI tone
+- [ ] No leftover decision reasons or history
+- [ ] What was not run for real is marked "Not verified", "Static review only" or "To be confirmed"
+- [ ] Relative links point to files and anchors that exist
+- [ ] Planned tags remain only on what is really not built
+- [ ] The `.zh-TW.md` page changed in the same change, with the same headings and the same tags
 
----
+## Rewriting an existing passage
 
-## 6. 維護
+You do not have to rewrite a whole page at once. **Rewrite the passages this change touches** and leave the rest. When you rewrite:
 
-- 改動觸及 spec 描述的行為時，同一個 PR 一起改 spec。
-- 敘述不成立就直接改掉。不要「保留原文、上方加註推翻」：疊久了同一主題會有好幾段互斥的敘述，照字面做就會做錯。
-- 決策脈絡寫 ADR，spec 只描述現況。
+- **Do not weaken a warning.** When you remove an icon, say the same weight in words; do not delete the sentence.
+- **Do not change facts.** This is a rewrite of wording and structure, not a new review. If a statement is no longer true, raise it separately.
+- **Keep the uncertainty labels** ("Not verified", "Static review only", "To be confirmed") as they are.
+- **Do not touch planned tags**, except to move one out of a heading onto the first line of the section body.
+
+## Upkeep
+
+- When a change touches behavior a spec describes, change the spec in the same pull request.
+- When a statement is no longer true, rewrite it. Do not keep the old text and add a correction above it: after a few rounds the same topic has several contradicting statements, and whoever follows them literally does the wrong thing.
+- Decision context goes into an ADR; the spec describes only the current state.

@@ -1,7 +1,7 @@
 {
   "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
-  // .rulesync/ 是 AI 規則與 skill 唯一的來源；CLAUDE.md、AGENTS.md、.agents/、.claude/、.cursor/ 都由它產生，不要直接改。
-  // 要支援其他工具（例如 kiro、codexcli）就在 targets 加一項，跑 make rulesync，把產出一起 commit。
+  // .rulesync/ is the only source of the agent rules and skills; CLAUDE.md, AGENTS.md, .agents/, .claude/ and .cursor/ are generated from it. Do not edit them directly.
+  // To support another tool (for example kiro or codexcli), add it to targets, run make rulesync, and commit the output together.
   "targets": {
     "claudecode": { "rules": true, "skills": true },
     "cursor": { "rules": true, "skills": true },

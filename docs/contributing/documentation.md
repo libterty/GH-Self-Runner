@@ -41,7 +41,7 @@ Rules for each pair:
 - English pages link English pages; the switch line is the only exception. zh-TW pages link the `.zh-TW.md` page wherever one exists.
 - Both pages have the same structure: the same number of headings at each level, the same number of fenced code blocks, the same image targets, the same planned tags, and the same frontmatter `status` and `date`.
 - **Change both languages in the same change.** Editing one page without the other fails the check. Rename and delete the two files together.
-- Write the English page first, then translate it sentence by sentence. Write the Chinese following the `zh-tw-natural-writing` skill.
+- Write the English page first, then translate it sentence by sentence. Write the Chinese following the `zh-tw-translation` skill.
 - Images live in `docs/images/` and are shared by both languages, so the text inside an image is English. Translate the alt text.
 - No emoji in written docs. For emphasis use bold, or start the sentence with "Note:" or "Key:".
 

@@ -1,63 +1,63 @@
 ---
 root: false
 targets: ["*"]
-description: "協作慣例：溝通方式、執行指令的習慣、哪些動作要當次授權、怎麼回報狀態"
+description: "Collaboration conventions: how to communicate, habits for running commands, which actions need approval each time, and how to report status"
 globs: ["**/*"]
 ---
-# 協作慣例
+# Working agreements
 
-## 溝通
+## Communication
 
-- 回覆一律用台灣繁體中文，工具呼叫之間的進度更新也是。讀完英文 log 或文件之後最容易漂掉。
-- 被問到「怎麼運作」「白話講」時，先給三到五句的答案，不分節、不展開所有分支，對方追問再補細節。驗證結果與交付文件不在此限。
-- 要對方在兩個以上的方案之間做決定時，給選項讓對方選：有選項提問工具就用（Claude Code 是 AskUserQuestion），沒有就列編號選項。推薦的放第一個並標明，一次最多四題。單純的是非題用一句話問。
-- PR 描述、PRD、spec、文件不用 emoji。改既有段落時只清自己寫的那幾行；移除符號時不要用全域的空白壓縮，那會弄壞程式碼區塊的縮排與清單層級。
-- 回覆外部的人（客戶、其他團隊）時，給的是之後會成立的正式規則。程式目前剛好的暫時做法不能當答案；正式規則還沒定，先跟負責人定下來再回。
-- 改使用者寫的文件時只動他點名的段落，在磁碟上的最新版上改（他可能同時改過），沿用原文件的風格。
+- Reply in the user's language, including progress updates between tool calls. Drift is most likely right after reading logs or docs in another language.
+- When asked "how does this work" or "in plain words", give a three-to-five-sentence answer first, without sections and without covering every branch; add detail when asked. Verification results and deliverable docs are exempt.
+- When the user has to choose between two or more options, give them options to pick from: use the question tool if there is one (in Claude Code, AskUserQuestion), otherwise a numbered list. Put the recommended option first and mark it; ask at most four questions at a time. A plain yes-or-no question is one sentence.
+- No emoji in pull request descriptions, PRDs, specs or docs. When editing an existing passage, clean up only the lines you wrote; when removing symbols, do not collapse whitespace globally, which breaks the indentation of code blocks and the nesting of lists.
+- When replying to people outside the project (customers, other teams), give the rule that will hold from now on. A temporary behavior the code happens to have today is not an answer; if the rule is not decided yet, settle it with the owner first, then reply.
+- When editing a document the user wrote, change only the passages they named, edit the latest version on disk (they may have changed it in the meantime), and keep the document's style.
 
-### 替使用者在 PR 留言
+### Posting pull request comments for the user
 
-- 先在對話裡給草稿：口語、短、一則只講一件事、沒有開場白。使用者改過就貼改過的版本，只貼他點名的那幾則。
-- 行內留言只能掛在 diff hunk 內的行；不在範圍內就用檔案層級的留言（`subject_type: "file"`）。回覆既有討論串走 `pulls/<N>/comments/<id>/replies`。
-- 貼完用 `gh api repos/<owner>/<repo>/pulls/<N>/comments` 核對每則落在哪一行。作者推了新 commit 之後 `line` 會變成 null，要看 `original_line`。
+- Draft them in the conversation first: conversational, short, one point per comment, no preamble. If the user edits a draft, post the edited version, and only the comments they named.
+- An inline comment can only attach to a line inside a diff hunk; outside that, use a file-level comment (`subject_type: "file"`). Reply to an existing thread with `pulls/<N>/comments/<id>/replies`.
+- After posting, check where each comment landed with `gh api repos/<owner>/<repo>/pulls/<N>/comments`. After the author pushes a new commit, `line` becomes null; look at `original_line`.
 
-## 執行指令
+## Running commands
 
-- 可能跑超過一分鐘的指令放背景執行，跑完會有通知，不要前景卡住或用 sleep 迴圈等。
-- 背景指令的最後不要接 `| tail`、`| grep`：它們是塊緩衝，工作跑到一半時輸出檔是空的，看起來像卡住。要過濾就在讀輸出檔時過濾。
-- 監看長工作時，用工作自己印的進度行與結束碼判斷成敗，不要 grep `Traceback` 或 `ERROR`：無害的警告也可能帶 stack trace，監看會在第一筆就誤停。
-- **會決定下一步的檢查（lint、測試）不要接 pipe 再串 `&&`**：`ruff check | tail && git commit` 看的是 `tail` 的結束碼，失敗照樣會 commit。
-- 被中斷或被拒絕的工具呼叫可能已經執行了一部分。回報「沒有執行」之前，先查副作用：檔案內容、遠端物件、資料庫。被拒絕的編輯也要先確認檔案現況再決定要不要重做。
-- 會寫檔的測試套件或腳本（產生器、格式化、會重產文件的檢查），跑之前先確認工作區乾淨，或在隔離的 worktree 跑；不然它的改動會混進你自己的改動裡分不開。
+- Run commands that may take more than a minute in the background; you are notified when they finish. Do not block in the foreground or wait in a sleep loop.
+- Do not end a background command with `| tail` or `| grep`: they buffer, so the output file stays empty while the job runs and it looks stuck. Filter when you read the output file.
+- When watching a long job, judge success by the progress lines it prints and its exit code, not by grepping for `Traceback` or `ERROR`: a harmless warning can carry a stack trace, and the watch stops at the first one.
+- **Do not pipe a check that decides the next step (lint, tests) and then chain `&&`**: in `ruff check | tail && git commit`, `&&` sees the exit code of `tail`, so a failure still commits.
+- A tool call that was interrupted or rejected may have partly run. Before reporting "nothing ran", check for side effects: file contents, remote objects, databases. For a rejected edit, check the file's current state before deciding whether to redo it.
+- Before running a test suite or script that writes files (generators, formatters, checks that regenerate docs), make sure the working tree is clean, or run it in an isolated worktree; otherwise its changes mix with yours and cannot be told apart.
 
-### 工作區與 worktree
+### Working tree and worktrees
 
-- 預設在主工作區改，使用者在 IDE 裡看得到 diff。只有主工作區被長時間的程序佔用時才開 worktree，並告訴使用者 diff 在哪個資料夾。
-- `git worktree add` 不給起點時，用的是那個 repo 當下的 HEAD，不一定是你以為的分支。起點一律給 commit SHA 或 `origin/<分支>`。
-- worktree 裡的 shell 可能還帶著主工作區的 `VIRTUAL_ENV`：`uv pip install` 會裝進主工作區的 venv，甚至把主 venv 的 editable 安裝改指向 worktree。在 worktree 裡裝套件用 `uv pip install --python .venv/bin/python ...`，跑測試用 `env -u VIRTUAL_ENV`。
+- By default, work in the main working tree, where the user sees the diff in the IDE. Open a worktree only when the main working tree is busy with a long-running process, and tell the user which folder holds the diff.
+- `git worktree add` without a start point uses that repository's current HEAD, which may not be the branch you think. Always give a commit SHA or `origin/<branch>` as the start point.
+- A shell in a worktree may still carry the main working tree's `VIRTUAL_ENV`: `uv pip install` then installs into the main venv, or even points the main venv's editable install at the worktree. In a worktree, install packages with `uv pip install --python .venv/bin/python ...` and run tests with `env -u VIRTUAL_ENV`.
 
-## 哪些動作要當次授權
+## Actions that need approval each time
 
-以下動作每一次都要使用者明確同意，前一次同意不延伸到這一次：
+Each of these needs the user's explicit approval every time; an earlier approval does not carry over:
 
-- merge PR、部署、發版、打 tag
-- 寫入共用或外部環境的資料（資料庫、雲端資源、第三方服務）
-- 對外發送：PR 留言、issue、聊天訊息、email
-- force push、刪除分支或檔案、改寫歷史
+- merging a pull request, deploying, releasing, tagging
+- writing data to a shared or external environment (databases, cloud resources, third-party services)
+- sending anything outward: pull request comments, issues, chat messages, email
+- force pushing, deleting branches or files, rewriting history
 
-共用的測試環境只部署**已經 merge** 的程式。PR 還開著時不要為了「部署後驗證」把功能分支推上去，分支上的驗證只到本機；部署時機由 merge 決定，不由驗證計畫決定。例外要使用者明講。
+Deploy only **merged** code to a shared test environment. While a pull request is open, do not push the feature branch there to "verify after deploying"; verification on a branch stays local. The merge decides when to deploy, not the verification plan. Exceptions need the user to say so explicitly.
 
-寫入共用環境之前，先唯讀查清楚現況並留快照；能用新增或更新完成的不要用刪除或整批覆蓋；測試用的寫入做完要還原，並跟快照逐項比對。
+Before writing to a shared environment, look up its current state read-only and keep a snapshot. Prefer adding or updating over deleting or overwriting in bulk. Undo test writes when done and compare against the snapshot item by item.
 
-使用者離開時，照已經講好的計畫做完，不要停下來問「要不要繼續」。做到上面那類動作就停在門口，把需要決定的事列清楚。
+When the user is away, finish the plan that was agreed; do not stop to ask "should I continue". When you reach one of the actions above, stop at that point and list clearly what needs deciding.
 
-要對別人的 PR 或分支動手前，如果它不是剛才在談的那支、是別人開的、或要先改它才能合（衝突、CI 紅），先用一句話確認「是 #NNN（誰的、標題）嗎？」。編號差一碼就會動到別人的分支，而且不容易收回。
+Before acting on someone else's pull request or branch, if it is not the one just discussed, was opened by someone else, or needs changes before it can merge (conflicts, red CI), confirm in one sentence: "Is it #NNN (whose, title)?". One digit off touches someone else's branch, and that is hard to undo.
 
-## 功能與大改動
+## Features and large changes
 
-照 `development-workflow` 的流程：先讀懂架構，實作，開 subagent review，修完重跑驗證再開 PR。
+Follow the `development-workflow` skill: understand the architecture first, implement, run a subagent review, fix, rerun the verification, then open the pull request.
 
-## 回報狀態
+## Reporting status
 
-- 回報 CI 結果時看**最新那次推送**（`gh pr checks`），不要沿用之前的印象。被 path filter 跳過的 job 不等於通過。
-- 測試失敗就照實說並附輸出；跳過的步驟要說跳過了。做完而且驗證過的事，直接說完成，不要加多餘的保留。
+- When reporting CI results, look at **the latest push** (`gh pr checks`); do not reuse an earlier impression. A job skipped by a path filter is not a pass.
+- If tests fail, say so and attach the output; if you skipped a step, say you skipped it. When something is done and verified, say it is done, without extra hedging.

@@ -1,12 +1,14 @@
 ---
 name: conventional-commits
 description: >-
-  寫 commit message、決定 commit 怎麼拆、執行 git commit 時使用。格式是 Conventional Commits
-  的精簡版。 PR 標題與描述用 generate-pr-message；release 的變更清單用 change-summary。
+  Use when writing a commit message, deciding how to split commits, or running
+  git commit. The format is a short form of Conventional Commits. PR titles and
+  descriptions use generate-pr-message; the change list of a release uses
+  change-summary.
 ---
-# Commit 規範
+# Commit conventions
 
-## 格式
+## Format
 
 ```
 <type>(<scope>): <subject>
@@ -14,24 +16,24 @@ description: >-
 <body>
 ```
 
-- **type**：從下表挑一個。
-- **scope**：受影響的模組、服務或文件類別，例如 `api`、`auth`、`prd`、`spec`、`ci`。範圍橫跨整個 repo 時可以省略。
-- **subject**：英文、祈使句、小寫開頭、不加句號，50 個字元以內。說清楚做了什麼。
-- **body**：選填，英文為主。寫**為什麼**這樣改（原因、取捨、依據的決策），不要把 subject 換句話再講一次。
+- **type**: pick one from the table below.
+- **scope**: the affected module, service or doc area, for example `api`, `auth`, `prd`, `spec`, `ci`. Leave it out when the change spans the whole repository.
+- **subject**: English, imperative, lowercase first letter, no trailing period, at most 50 characters. Say clearly what was done.
+- **body**: optional, in English. Say **why** (the cause, the trade-off, the decision it follows); do not restate the subject.
 
-| type | 什麼時候用 |
+| type | When |
 |---|---|
-| `feat` | 新功能、新的可觀察行為 |
-| `fix` | 修 bug |
-| `docs` | 只改文件 |
-| `refactor` | 外部行為不變的程式重構 |
-| `test` | 只新增或修改測試 |
-| `perf` | 效能改善，行為不變 |
-| `ci` | CI 設定與 workflow |
-| `chore` | 建置、工具、依賴、雜項 |
-| `style` | 只改格式，不影響邏輯 |
+| `feat` | New feature, new observable behavior |
+| `fix` | Bug fix |
+| `docs` | Docs only |
+| `refactor` | Code change with the same external behavior |
+| `test` | Adding or changing tests only |
+| `perf` | Performance improvement, same behavior |
+| `ci` | CI configuration and workflows |
+| `chore` | Build, tools, dependencies and other upkeep |
+| `style` | Formatting only, no logic change |
 
-範例：
+Example:
 
 ```
 fix(auth): reject tokens without an exp claim
@@ -40,20 +42,20 @@ Tokens without exp never expired, so a leaked token stayed valid forever.
 The issuer always sets exp, so rejecting missing values breaks no caller.
 ```
 
-## 怎麼拆
+## How to split
 
-- 一個 commit 對應一個邏輯完整、可以單獨理解的變更。不相關的改動分開。
-- 同一次討論產出的幾份高度相關文件（例如一組 ADR）可以放同一個 commit。跨主題的變更要拆開，例如程式邏輯與 CI 設定。
-- 只看 `git log --oneline` 的人，要能猜到每個 commit 動了什麼。
+- One commit is one logically complete change that can be understood on its own. Keep unrelated changes apart.
+- A few closely related docs from one discussion (for example a set of ADRs) can share a commit. Changes across topics are split, for example code logic and CI configuration.
+- Someone reading only `git log --oneline` should be able to guess what each commit touched.
 
-## 動手前
+## Before committing
 
-1. 同時看 `git status`、`git diff`、`git log --oneline -10`，確認有哪些變更、既有訊息怎麼寫。
-2. 確認 git 作者是對的：`git config user.email`。專案對作者 email 有規定（寫在 CLAUDE.md）而不符合時，不要 commit，先提醒使用者設定。
-3. **stage 時列出具體路徑，不要 `git add -A` 或 `git add .`**（從範本初始化的第一個 commit 例外，那時工作區只有範本的檔案）。工作區裡常有不相關或沒有來源的檔案（例如別人的本機 skill），一起帶進去會讓 CI 紅，或洩漏不該進版控的內容。加完看一次 `git status --short`。
-   `git mv` 之後不要再 `git add` 舊路徑：那會讓整個 `git add` 失敗、一個檔都沒加；用 `;` 串著 commit 時，commit 只收進改名、內容還是舊的。commit 前看一次 `git diff --cached --stat`。
-4. 跑 `make check`，不要接 pipe（理由見協作慣例〈執行指令〉）。
-5. commit message 用 heredoc 傳，多行格式才不會壞：
+1. Look at `git status`, `git diff` and `git log --oneline -10` together to see what changed and how existing messages are written.
+2. Confirm the git author is right: `git config user.email`. If the project has a rule for the author email (written in CLAUDE.md) and it does not match, do not commit; remind the user to set it first.
+3. **Stage explicit paths; do not use `git add -A` or `git add .`** (except for the first commit initialized from a template, when the working tree holds only the template's files). The working tree often has unrelated or sourceless files (for example someone's local skills); bringing them in turns CI red or leaks things that must not be committed. Check `git status --short` afterwards.
+   After `git mv`, do not `git add` the old path: that makes the whole `git add` fail and add nothing; when the commit is chained with `;`, it records only the rename with the old contents. Check `git diff --cached --stat` before committing.
+4. Run `make check` without a pipe (the reason is in `.rulesync/rules/working-agreements.md#running-commands`).
+5. Pass the commit message with a heredoc so multi-line formatting survives:
 
    ```bash
    git commit -m "$(cat <<'EOF'
@@ -64,10 +66,10 @@ The issuer always sets exp, so rejecting missing values breaks no caller.
    )"
    ```
 
-6. commit 完 `git show --stat HEAD` 看一次，確認只有自己改的檔案，特別是 `.claude/`、`.cursor/` 底下。
+6. After committing, check `git show --stat HEAD` to confirm only your files are in it, especially under `.claude/` and `.cursor/`.
 
-## 不要做的事
+## Do not
 
-- 使用者沒要求就不要 commit。commit 前先用文字說明這次異動的範圍與原因。
-- 使用者沒要求就不要 `--amend`、不要 `--no-verify` 跳過 hook。hook 失敗時修好問題再重新 commit。
-- 不要直接 commit 到 `main`，從功能分支開 PR。
+- Do not commit unless the user asked. Before committing, describe the scope and reason of the change in words.
+- Do not `--amend` or skip hooks with `--no-verify` unless the user asked. When a hook fails, fix the problem and commit again.
+- Do not commit directly to `main`; open a PR from a feature branch.
