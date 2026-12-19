@@ -4,6 +4,7 @@ date: 2026-12-10
 outcome: "self-hosted runner 改成 k3s 裡 ci-runners namespace 的常駐 Pod，每個 repo 一組 StatefulSet，以一次性的註冊 token 註冊、註冊資訊存在各自的 PVC；不裝 ARC，叢集裡不放 PAT 或 GitHub App 私鑰；runner 映像以官方 actions-runner 映像（依 digest）為底自己建、進 bundle；每天重啟的 CronJob 用獨立、依 digest 釘住的 kubectl 映像；只跑 CI、不放 secret、repo 層級、repo 改成 public 前先移除、公網 DNS、關掉自動更新由版本升級，沿用 ADR-0001。"
 notes: "repo admin 仍能讓自己改過的 workflow 在 runner Pod 裡執行，同一個 Pod 的 job 共用快取到每天重啟為止；並行數與資源上限是設定值，要手動調；NetworkPolicy 由 k3s 內建的 kube-router 執行，擋不擋得住私有網段與主機 IP 要在主機上用自我檢查實測。"
 ---
+**English** | [繁體中文](./0002-ci-runner-as-resident-pods-in-k3s.zh-TW.md)
 
 # self-hosted runner 改成 k3s 裡的常駐 Pod，不用 ARC，映像自己建進 bundle
 

@@ -58,7 +58,7 @@ help:
 	@echo "  make shellcheck      check the shell scripts in scripts/, .githooks/ and images/"
 	@echo "  make go-check        gofmt, go vet and go test for ci-scheduler (with -race when cgo is available)"
 	@echo "  make rulesync-check  regenerate the AI config and confirm it matches the working tree"
-	@echo "  make docs-check      format and dashboard checks for PRDs, specs and ADRs, plus Markdown relative link and anchor checks"
+	@echo "  make docs-check      format and dashboard checks for PRDs, specs and ADRs, plus Markdown relative link and anchor checks and bilingual page pairing and sync checks"
 	@echo ""
 	@echo "Deploy (run on the Mac and reach hosts over SSH; always needs ENV=<env>, and without it the available environments are listed; pass extra arguments with ANSIBLE_ARGS=-K)"
 	@echo "  make deploy-bundle                   bundle.yml: package what airgap needs on the Mac (no ENV needed; k3s and helm are bundled for both amd64 and arm64; needs skopeo, docker buildx and helm)"
@@ -136,6 +136,7 @@ docs-check:
 	bash scripts/docs-governance-spec.sh check
 	bash scripts/docs-governance-adr.sh check $(DOCS_BASE)
 	python3 scripts/docs_i18n.py links
+	python3 scripts/docs_i18n.py check $(DOCS_BASE)
 
 # Syntax and lint only; connects to no host. Every environment's example inventory must pass: each playbook runs once per example.
 ansible-check:

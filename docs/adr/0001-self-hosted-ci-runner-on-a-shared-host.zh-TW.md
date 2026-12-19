@@ -4,6 +4,7 @@ date: 2026-12-10
 outcome: "在正式主機 上裝一個 repo 層級的 self-hosted runner，只跑 ci.yml 的七個靜態檢查 job，不跑任何部署、不引用任何 secret；runner 的自動更新關掉，由 Ansible 依 versions.yml 升版；runner 執行檔與 apt 套件由 playbook 直接連外下載，不經 bundle；repo 改成 public 之前一定要先移除 runner。"
 notes: "repo 的每一位 admin 都能讓自己改過的 workflow 在主機上以 gh-runner 身分執行程式，job 之間不互相隔離，runner 上的綠燈不能當安全審核；runner 要在新版發布後約 30 天內手動升版，沒升會離線；隔離設定在主機上實測之前都只是靜態查核。"
 ---
+[English](./0001-self-hosted-ci-runner-on-a-shared-host.md) | **繁體中文**
 
 # self-hosted runner 放在正式主機，只跑 CI、不放 secret、由 Ansible 升版
 

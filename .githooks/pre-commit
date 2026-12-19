@@ -57,3 +57,9 @@ if touches '^docs/adr/'; then
     bash scripts/docs-governance-adr.sh
     add_readmes docs/adr/README.md
 fi
+
+# Bilingual pairs: the counterpart page, the switch line, the links, and a change that touches
+# both languages. Staged mode looks at what is about to be committed.
+if touches '^(docs/|README|CONTRIBUTING|examples/)'; then
+    python3 scripts/docs_i18n.py check --staged
+fi

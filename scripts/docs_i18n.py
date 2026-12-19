@@ -3,8 +3,11 @@
 
 Subcommands:
   links   Check every relative Markdown link and image target, including #anchors.
+  check   Check the bilingual page pairs: counterpart exists, switch line, link rules, same
+          structure, and (with a base ref, --staged, or the working tree) both sides changed.
 
 Usage: python3 scripts/docs_i18n.py links [--root DIR]
+       python3 scripts/docs_i18n.py check [<base>] [--staged] [--root DIR]
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
@@ -29,11 +33,13 @@ SKIP_PREFIXES = ("docs/reports/", "docs/plans/", ".rulesync/")
 QUOTE_PREFIX = re.compile(r"^(?: {0,3}>[ ]?)+")
 # A fence may sit inside a list item, so any indentation and an optional list marker are allowed.
 FENCE = re.compile(r"^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(`{3,}|~{3,})(.*)$")
-HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
+HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 # A code span: a backtick run closed by a run of the same length (may span lines in a paragraph).
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
-REF_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:[ \t]*(?:\n[ \t]*)?(<[^>\n]*>|\S+)", re.MULTILINE)
+REF_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:[ \t]*(?:\n[ \t]*)?(<[^>\n]*>|\S+)", re.MULTILINE)
+# `![alt][label]`, `![label][]` and `![label]`: the label that names the image's definition.
+IMAGE_REFERENCE = re.compile(r"!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()")
 HTML_ANCHOR = re.compile(r"""<a\s[^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 SCHEME = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)")
 MD_LINK_IN_HEADING = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
@@ -46,6 +52,7 @@ PATH_END = re.compile(r"[?#]")
 class Link:
     line: int
     target: str
+    image: bool = False
 
 
 @dataclass(frozen=True)
@@ -112,18 +119,19 @@ def _prose_lines(text: str) -> list[str]:
     return prose
 
 
-def _headings(prose: list[str]) -> list[str]:
-    """ATX (#) and setext (underlined with = or -) heading texts, in order."""
-    headings: list[str] = []
+def _headings(prose: list[str]) -> list[tuple[int, str]]:
+    """(level, text) of ATX (#) and setext (underlined with = or -) headings, in order."""
+    headings: list[tuple[int, str]] = []
     paragraph: list[str] = []
     for line in prose:
         atx = HEADING.match(line)
         if not line.strip() or atx:
             paragraph = []
             if atx:
-                headings.append(atx.group(1))
+                headings.append((len(atx.group(1)), atx.group(2)))
         elif paragraph and SETEXT_UNDERLINE.match(line):
-            headings.append(" ".join(p.strip() for p in paragraph))
+            level = 1 if line.lstrip().startswith("=") else 2
+            headings.append((level, " ".join(p.strip() for p in paragraph)))
             paragraph = []
         else:
             paragraph.append(line)
@@ -150,17 +158,31 @@ def _blank_code_spans(text: str) -> str:
     return CODE_SPAN.sub(lambda m: "\n" * m.group(0).count("\n"), text)
 
 
-def _inline_targets(line: str) -> list[str]:
-    """Targets of inline links and images: `](target ...)`, with balanced parentheses."""
-    targets: list[str] = []
+def _is_image(line: str, close: int) -> bool:
+    """True when the `]` at `close` ends the text of an image (`![alt](...)`)."""
+    depth = 1
+    for k in range(close - 1, -1, -1):
+        if line[k] == "]":
+            depth += 1
+        elif line[k] == "[":
+            depth -= 1
+            if depth == 0:
+                return k > 0 and line[k - 1] == "!"
+    return False
+
+
+def _inline_targets(line: str) -> list[tuple[str, bool]]:
+    """(target, is image) of inline links and images: `](target ...)`, balanced parentheses."""
+    targets: list[tuple[str, bool]] = []
     i = line.find("](")
     while i >= 0:
+        image = _is_image(line, i)
         j = i + 2
         while j < len(line) and line[j] in " \t":
             j += 1
         if line.startswith("<", j) and ">" in line[j:]:
             end = line.index(">", j)
-            targets.append(line[j : end + 1])
+            targets.append((line[j : end + 1], image))
         else:
             end, depth = j, 0
             while end < len(line) and line[end] not in " \t":
@@ -174,7 +196,7 @@ def _inline_targets(line: str) -> list[str]:
                         break
                     depth -= 1
                 end += 1
-            targets.append(line[j:end])
+            targets.append((line[j:end], image))
         i = line.find("](", end)
     return targets
 
@@ -183,15 +205,28 @@ def parse_markdown(text: str) -> Parsed:
     prose = _prose_lines(text)
     links: list[Link] = []
     explicit: set[str] = set()
-    for start, paragraph in _paragraphs(prose):
-        stripped = _blank_code_spans(paragraph)
+    paragraphs = [(start, _blank_code_spans(p)) for start, p in _paragraphs(prose)]
+    image_labels = {
+        _label(m.group(2) or m.group(1))
+        for _, stripped in paragraphs
+        for m in IMAGE_REFERENCE.finditer(stripped)
+    }
+    for start, stripped in paragraphs:
         for offset, line in enumerate(stripped.split("\n")):
             explicit.update(HTML_ANCHOR.findall(line))
-            links.extend(Link(start + offset, _clean(t)) for t in _inline_targets(line))
+            links.extend(
+                Link(start + offset, _clean(t), image) for t, image in _inline_targets(line)
+            )
         for definition in REF_DEFINITION.finditer(stripped):
             line = start + stripped.count("\n", 0, definition.start())
-            links.append(Link(line, _clean(definition.group(1))))
-    return Parsed(links, _unique_slugs(_headings(prose)), explicit)
+            image = _label(definition.group(1)) in image_labels
+            links.append(Link(line, _clean(definition.group(2)), image))
+    return Parsed(links, _unique_slugs([t for _, t in _headings(prose)]), explicit)
+
+
+def _label(text: str) -> str:
+    """Reference labels match case-insensitively with whitespace collapsed."""
+    return " ".join(text.split()).casefold()
 
 
 def _is_local(target: str) -> bool:
@@ -205,8 +240,12 @@ def _clean(target: str) -> str:
     return MD_ESCAPE.sub(r"\1", target)
 
 
-def list_markdown(root: Path) -> list[str]:
-    """Tracked Markdown files as repo-relative POSIX paths (git when available)."""
+def list_markdown(root: Path, staged: bool = False) -> list[str]:
+    """Tracked Markdown files as repo-relative POSIX paths (git when available).
+
+    staged: the index decides what exists, so a file deleted or added only in the working tree
+    does not count.
+    """
     if (root / ".git").exists():
         out = subprocess.run(
             ["git", "ls-files", "-z", "*.md"],
@@ -218,7 +257,9 @@ def list_markdown(root: Path) -> list[str]:
         names = [n for n in out.split("\0") if n]
     else:
         names = [p.relative_to(root).as_posix() for p in root.rglob("*.md")]
-    kept = [n for n in names if not n.startswith(SKIP_PREFIXES) and (root / n).is_file()]
+    kept = [
+        n for n in names if not n.startswith(SKIP_PREFIXES) and (staged or (root / n).is_file())
+    ]
     return sorted(kept)
 
 
@@ -286,11 +327,321 @@ def run_links(root: Path) -> int:
     return 1 if failures else 0
 
 
+# ---- check: bilingual page pairs ----
+
+ZH_SUFFIX = ".zh-TW.md"
+PENDING_FILE = "docs/.i18n-pending"
+ROOT_PAGES = ("README", "CONTRIBUTING", "examples/consumer-workflows/README")
+# README and playbook under docs/prd/ are documentation pages; everything else there is a PRD.
+PRD_PAGES = ("README", "playbook")
+PLANNED_TAG = re.compile(r"`\[planned: [0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\]`")
+FRONTMATTER_FIELD = re.compile(r"^(status|date):[ \t]*(.*?)[ \t]*$")
+
+
+def page_key(name: str) -> str:
+    """The English path that names a page pair (a.zh-TW.md and a.md share the key a.md)."""
+    return name[: -len(ZH_SUFFIX)] + ".md" if name.endswith(ZH_SUFFIX) else name
+
+
+def _zh_of(key: str) -> str:
+    return key[:-3] + ZH_SUFFIX
+
+
+def _stem(key: str) -> str:
+    return key.rsplit("/", 1)[-1][:-3]
+
+
+def needs_pair(name: str) -> bool:
+    """True for pages that exist in both languages (the scope and exemptions of the plan)."""
+    key = page_key(name)
+    base = key.rsplit("/", 1)[-1]
+    if base.startswith("_template"):
+        return False
+    if key.startswith("docs/"):
+        return not (key.startswith("docs/prd/") and base[:-3] not in PRD_PAGES)
+    return key[:-3] in ROOT_PAGES
+
+
+def _read_index(root: Path, name: str) -> str | None:
+    """Content of `name` as staged, or None when the index has no such file."""
+    proc = subprocess.run(["git", "show", f":{name}"], cwd=root, capture_output=True, check=False)
+    return proc.stdout.decode("utf-8") if proc.returncode == 0 else None
+
+
+def read_pending(root: Path, staged: bool = False) -> set[str]:
+    if staged:
+        text = _read_index(root, PENDING_FILE)
+    else:
+        path = root / PENDING_FILE
+        text = path.read_text(encoding="utf-8") if path.is_file() else None
+    if text is None:
+        return set()
+    lines = (ln.strip() for ln in text.splitlines())
+    return {ln for ln in lines if ln and not ln.startswith("#")}
+
+
+def split_frontmatter(text: str) -> tuple[dict[str, str], list[str], int]:
+    """(status/date fields, all lines, index of the first line after the frontmatter)."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, lines, 0
+    for end in range(1, len(lines)):
+        if lines[end].strip() == "---":
+            fields = {}
+            for line in lines[1:end]:
+                match = FRONTMATTER_FIELD.match(line)
+                if match:
+                    fields[match.group(1)] = match.group(2).strip("\"'")
+            return fields, lines, end + 1
+    return {}, lines, 0  # an unclosed frontmatter is not one
+
+
+def expected_switch_line(key: str, zh: bool) -> str:
+    stem = _stem(key)
+    return (
+        f"[English](./{stem}.md) | **繁體中文**"
+        if zh
+        else f"**English** | [繁體中文](./{stem}{ZH_SUFFIX})"
+    )
+
+
+@dataclass(frozen=True)
+class Shape:
+    """What the two languages of a page must share."""
+
+    headings: tuple[int, ...]
+    fences: int
+    images: tuple[str, ...]
+    tags: frozenset[str]
+    meta: tuple[tuple[str, str], ...]
+
+
+def _count_fences(body: list[str]) -> int:
+    count, open_fence = 0, None
+    for line in body:
+        after = _fence_toggle(QUOTE_PREFIX.sub("", line), open_fence)
+        count += open_fence is None and after is not None
+        open_fence = after
+    return count
+
+
+def shape_of(text: str) -> Shape:
+    fields, lines, start = split_frontmatter(text)
+    body = lines[start:]
+    levels = [level for level, _ in _headings(_prose_lines("\n".join(body)))]
+    images = sorted(link.target for link in parse_markdown("\n".join(body)).links if link.image)
+    return Shape(
+        tuple(levels.count(n) for n in range(1, 7)),
+        _count_fences(body),
+        tuple(images),
+        frozenset(PLANNED_TAG.findall(text)),
+        tuple(sorted(fields.items())),
+    )
+
+
+def _shape_differences(name: str, en_shape: Shape, zh_shape: Shape) -> list[str]:
+    out = []
+    if en_shape.headings != zh_shape.headings:
+        out.append(
+            f"{name}: heading counts differ (en {en_shape.headings}, zh {zh_shape.headings})"
+        )
+    if en_shape.fences != zh_shape.fences:
+        out.append(
+            f"{name}: fenced code block count differs (en {en_shape.fences}, zh {zh_shape.fences})"
+        )
+    if en_shape.images != zh_shape.images:
+        out.append(f"{name}: image targets differ (en {en_shape.images}, zh {zh_shape.images})")
+    if en_shape.tags != zh_shape.tags:
+        out.append(
+            f"{name}: planned tags differ (en {sorted(en_shape.tags)}, zh {sorted(zh_shape.tags)})"
+        )
+    if en_shape.meta != zh_shape.meta:
+        out.append(
+            f"{name}: frontmatter status/date differ (en {en_shape.meta}, zh {zh_shape.meta})"
+        )
+    return out
+
+
+def _switch_failure(name: str, key: str, text: str) -> str | None:
+    zh = name.endswith(ZH_SUFFIX)
+    _, lines, start = split_frontmatter(text)
+    want = expected_switch_line(key, zh)
+    got = lines[start].rstrip() if start < len(lines) else ""
+    if got == want:
+        return None
+    return f"{name}:{start + 1}: switch line must be `{want}` (first line, after any frontmatter)"
+
+
+def _link_failures(root: Path, name: str, text: str, exists: Callable[[Path], bool]) -> list[str]:
+    """English pages link English pages; zh-TW pages link .zh-TW.md wherever it exists.
+
+    A page that has no English version yet (the transition list) can only be reached through its
+    .zh-TW.md file, so an English page may link that one.
+    """
+    zh = name.endswith(ZH_SUFFIX)
+    _, _, start = split_frontmatter(text)
+    out = []
+    for link in parse_markdown(text).links:
+        if link.line == start + 1 or not _is_local(link.target):
+            continue
+        path_part = unquote(PATH_END.split(link.target, maxsplit=1)[0])
+        if not path_part.endswith(".md"):
+            continue
+        target = _resolve(root, name, path_part)
+        if (
+            not zh
+            and path_part.endswith(ZH_SUFFIX)
+            and exists(target.with_name(target.name[: -len(ZH_SUFFIX)] + ".md"))
+        ):
+            out.append(
+                f"{name}:{link.line}: link to {link.target} (English pages link English pages)"
+            )
+        elif (
+            zh
+            and not path_part.endswith(ZH_SUFFIX)
+            and exists(target.with_name(target.name[:-3] + ZH_SUFFIX))
+        ):
+            out.append(
+                f"{name}:{link.line}: link to {link.target} (a {ZH_SUFFIX} version exists, link it)"
+            )
+    return out
+
+
+def _git_lines(root: Path, *args: str) -> list[str]:
+    out = subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, text=True, check=True
+    ).stdout
+    return [t for t in out.split("\0") if t]
+
+
+def changed_paths(root: Path, base: str | None, staged: bool) -> set[str]:
+    """Paths touched by the change, both ends of a rename included.
+
+    base: git diff base...HEAD; staged: the index against HEAD; otherwise staged plus working
+    tree against HEAD (tracked files only).
+    """
+    if base:
+        args = ["diff", "--name-status", "-M", "-z", f"{base}...HEAD"]
+    elif staged:
+        args = ["diff", "--cached", "--name-status", "-M", "-z"]
+    else:
+        args = ["diff", "--name-status", "-M", "-z", "HEAD"]
+    tokens = _git_lines(root, *args)
+    paths: set[str] = set()
+    i = 0
+    while i < len(tokens):
+        width = 3 if tokens[i][0] in "RC" else 2
+        paths.update(tokens[i + 1 : i + width])
+        i += width
+    return paths
+
+
+def list_pages(root: Path, staged: bool = False) -> list[str]:
+    return [n for n in list_markdown(root, staged) if needs_pair(n)]
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    scanned: int
+    pairs: int
+    failures: list[str]
+
+
+def check_pairs(root: Path, changed: set[str] | None, staged: bool = False) -> CheckResult:
+    """staged: read existence, contents and the pending list from the index, not the disk."""
+    pages = list_pages(root, staged)
+    present = set(pages)
+    pending = read_pending(root, staged)
+    failures: list[str] = []
+    if staged:
+        index = set(list_markdown(root, staged=True))
+
+        def exists(path: Path) -> bool:
+            return _rel(root, path) in index
+
+        texts = {n: _read_index(root, n) or "" for n in pages}
+    else:
+        exists = Path.is_file
+        texts = {n: (root / n).read_text(encoding="utf-8") for n in pages}
+    keys = sorted({page_key(n) for n in pages})
+    checked = 0
+    for key in keys:
+        sides = [n for n in (key, _zh_of(key)) if n in present]
+        both = len(sides) == 2
+        is_pending = key in pending
+        problems: list[str] = []
+        if both:
+            problems += filter(None, (_switch_failure(n, key, texts[n]) for n in sides))
+            checked += 1
+            shape_problems = _shape_differences(
+                _zh_of(key), shape_of(texts[key]), shape_of(texts[_zh_of(key)])
+            )
+            if is_pending and not problems and not shape_problems:
+                failures.append(f"{PENDING_FILE}: {key}: pair is complete, remove it from the list")
+            if not is_pending:
+                problems += shape_problems
+        elif not is_pending:
+            missing = _zh_of(key) if sides == [key] else key
+            problems.append(f"{sides[0]}: missing counterpart {missing}")
+        for name in sides:
+            problems += _link_failures(root, name, texts[name], exists)
+        failures += problems
+    for entry in sorted(pending - {page_key(n) for n in pages}):
+        failures.append(f"{PENDING_FILE}: {entry}: names no existing page")
+    if changed is not None:
+        failures += _sync_failures(changed, present, pending)
+    return CheckResult(len(pages), checked, failures)
+
+
+def _sync_failures(changed: set[str], present: set[str], pending: set[str]) -> list[str]:
+    """One-sided changes: only pairs that still have both files (a missing side is reported)."""
+    sides: dict[str, set[str]] = {}
+    for path in changed:
+        if needs_pair(path) and page_key(path) not in pending:
+            sides.setdefault(page_key(path), set()).add(path)
+    out = []
+    for key in sorted(sides):
+        zh_name = _zh_of(key)
+        if key not in present or zh_name not in present or len(sides[key]) == 2:
+            continue
+        done = next(iter(sides[key]))
+        other = zh_name if done == key else key
+        out.append(f"{done} changed without {other} (change both languages together)")
+    return out
+
+
+def run_check(root: Path, base: str | None, staged: bool) -> int:
+    changed: set[str] | None = None
+    if (root / ".git").exists():
+        try:
+            changed = changed_paths(root, base, staged)
+        except subprocess.CalledProcessError as error:
+            print(
+                f"cannot read the change from git: {error.stderr.strip() or error}", file=sys.stderr
+            )
+            return 2
+    elif base or staged:
+        print("--staged and a base ref need a git repository", file=sys.stderr)
+        return 2
+    result = check_pairs(root, changed, staged)
+    for line in result.failures:
+        print(line)
+    print(
+        f"docs i18n: scanned {result.scanned} files, checked {result.pairs} pairs, "
+        f"{len(result.failures)} failures"
+    )
+    return 1 if result.failures else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Documentation checks for Markdown files.")
     sub = parser.add_subparsers(dest="command", required=True)
     links = sub.add_parser("links", help="check relative links, images and #anchors")
     links.add_argument("--root", type=Path, default=REPO_ROOT, help="repo root (default: this one)")
+    check = sub.add_parser("check", help="check bilingual page pairs, switch lines and sync")
+    check.add_argument("base", nargs="?", default="", help="git ref; compare base...HEAD")
+    check.add_argument("--staged", action="store_true", help="compare the index with HEAD")
+    check.add_argument("--root", type=Path, default=REPO_ROOT, help="repo root (default: this one)")
     return parser
 
 
@@ -298,6 +649,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "links":
         return run_links(args.root.resolve())
+    if args.command == "check":
+        return run_check(args.root.resolve(), args.base or None, args.staged)
     return 2  # unreachable: argparse enforces a known subcommand
 
 
