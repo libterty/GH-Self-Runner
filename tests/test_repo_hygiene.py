@@ -161,9 +161,9 @@ def test_overview_has_the_required_sections():
 
 
 def test_release_workflow_points_at_the_release_runbook():
-    """只用 main：release.yml 在 main 的 HEAD 打 tag，步驟寫在 contributing/release.zh-TW.md。"""
+    """只用 main：release.yml 在 main 的 HEAD 打 tag，步驟寫在 contributing/release.md。"""
     text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert "docs/contributing/release.zh-TW.md" in text
+    assert "docs/contributing/release.md" in text
     assert "ref: main" in text
 
 

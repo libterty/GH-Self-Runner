@@ -101,5 +101,5 @@ Chosen option: "whole-file encryption in ansible-vault format, encrypted and dec
 
 * Requirements and acceptance criteria: the original repository's PRD `2026-12-09-encrypted-secrets-backup`.
 * Current-state spec: the original repository's `shared-components.md`, section "Encrypted backup of the secrets directory" (not carried over); for the PAT's current state, see [Where GitHub credentials live](../spec/ci-runner.md#where-github-credentials-live).
-* Procedures: the original repository's deployment runbook, section "Moving or troubleshooting the secrets directory" (not carried over); for the PAT, see the token rotation steps in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#8-換-token).
+* Procedures: the original repository's deployment runbook, section "Moving or troubleshooting the secrets directory" (not carried over); for the PAT, see the PAT rotation steps in [`../operations/runner-pool.md`](../operations/runner-pool.md#rotate-the-pats).
 * The "secrets never enter version control" rule that this reverses was written in the README and `.rulesync/rules/overview.md`, with no corresponding ADR. The Alloy decision for the original repository's #61 takes a later number.

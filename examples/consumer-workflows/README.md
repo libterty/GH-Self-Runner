@@ -1,49 +1,51 @@
-# 被服務的 repo 用的 workflow 範本
+**English** | [繁體中文](./README.zh-TW.md)
 
-這裡的兩支 workflow 不在這個 repo 執行，要複製到**被共用池服務的 repo**（例如 `libterty/floci-bedrock-cli-demo-ci`）的 `.github/workflows/`。這個 repo 自己的 CI 一律跑在 `ubuntu-latest`，不上共用池。
+# Workflow templates for served repositories
 
-| 檔案 | 做什麼 | 什麼時候跑 |
+The two workflows here do not run in this repository. Copy them into `.github/workflows/` of a **repository served by the shared pool** (for example `libterty/floci-bedrock-cli-demo-ci`). This repository's own CI always runs on `ubuntu-latest` and never uses the pool.
+
+| File | What it does | When it runs |
 |---|---|---|
-| `ci-probe.yml` | 讓共用池的探測量排隊時間：job 什麼都不做，只印出 `probe_id` | 探測的 CronJob 用 `workflow_dispatch` 觸發，不用手動跑 |
-| `runner-selftest.yml` | 在 runner Pod 裡檢查隔離：非 root、沒有 ServiceAccount token、連不到叢集與區網、DNS 只用公網 nameserver | 部署或升版之後手動跑一次 |
+| `ci-probe.yml` | Lets the pool's probe measure queue time: the job does nothing except print `probe_id` | The probe CronJob triggers it with `workflow_dispatch`; never run it by hand |
+| `runner-selftest.yml` | Checks isolation from inside a runner Pod: not root, no privilege escalation, no ServiceAccount token, no docker socket, can kill its own child process, cannot reach the cluster, the host or the LAN, DNS only through public nameservers, GitHub reachable | Run it by hand once after each deployment or upgrade |
 
-把一個 repo 加進共用池的完整步驟見 [`../../docs/getting-started/onboard-a-repository.zh-TW.md`](../../docs/getting-started/onboard-a-repository.zh-TW.md)，自我檢查的輸入怎麼填見 [`../../docs/operations/runner-pool.zh-TW.md`](../../docs/operations/runner-pool.zh-TW.md)〈跑隔離的自我檢查〉。
+The full onboarding steps are in [`../../docs/getting-started/onboard-a-repository.md`](../../docs/getting-started/onboard-a-repository.md). What to enter as the self-test's inputs is in [`../../docs/operations/runner-pool.md`](../../docs/operations/runner-pool.md#run-the-isolation-self-test).
 
-## 複製之後要改的地方
+## What to change after copying
 
-1. **scale set 名稱**：範本以驗證 repo 為例寫 `floci-bedrock-cli-demo-ci-push`、`floci-bedrock-cli-demo-ci-pr`。換成 `<你的 repo 名稱>-push`、`<你的 repo 名稱>-pr`，名稱要跟 `group_vars/all/github_runner.yml` 的 `github_runner_repos` 那一筆的 `name` 一致。
-2. 其他都不要改：`ci-probe.yml` 的檔名、`run-name`、`probe_id` 輸入是探測程式認的合約，改了探測會回 `dispatch_failed` 或找不到 run。
+1. **The scale set names.** The templates use the validation repository as the example: `floci-bedrock-cli-demo-ci-push` and `floci-bedrock-cli-demo-ci-pr`. Replace them with `<your repository name>-push` and `<your repository name>-pr`; the name must equal the `name` of that repository's entry in `github_runner_repos` in `group_vars/all/github_runner.yml`.
+2. Nothing else. The file name `ci-probe.yml`, its `run-name` and its `probe_id` input are a contract with the probe; change them and the probe reports `dispatch_failed` or cannot find its run.
 
-## 在 self-hosted 與 GitHub-hosted 之間切換
+## Switch between self-hosted and GitHub-hosted
 
-`ci-probe.yml` 與你自己的 CI 用同一個開關：repo variable `CI_SELF_HOSTED`。
+`ci-probe.yml` uses the same switch as your own CI, the repository variable `CI_SELF_HOSTED`:
 
-- `true`：`push`、`workflow_dispatch` 進 `<repo>-push`，其他事件進 `<repo>-pr`。
-- 其他值或沒設：全部跑在 `ubuntu-latest`。
+- `true`: `push` and `workflow_dispatch` go to `<repo>-push`, every other event to `<repo>-pr`.
+- Any other value, or unset: everything runs on `ubuntu-latest`.
 
-切換只改 repo variable，不用開 PR：
+Switching only changes the repository variable; no pull request is needed:
 
 ```bash
 gh variable set CI_SELF_HOSTED --body true --repo <owner>/<repo>
 ```
 
-共用池停機時改成 `false`，不要刪掉變數。
+When the pool is down, set it to `false`; do not delete the variable.
 
-`runner-selftest.yml` 不看開關，固定跑在 `<repo>-push`。
+`runner-selftest.yml` ignores the switch and always runs on `<repo>-push`.
 
-## 你的 CI 要跑在共用池時的限制
+## Limits for CI that runs on the pool
 
-可能跑在共用池的 job（`runs-on` 不是字面值 `ubuntu-latest` 的都算）要遵守這幾條，GH-Self-Runner 的 `tests/test_ci_workflow.py` 用同一套規則檢查這兩支範本：
+A job that may run on the pool (any job whose `runs-on` is not the literal `ubuntu-latest`) must follow these rules. GH-Self-Runner's `tests/test_ci_workflow.py` checks the two templates with the same rules.
 
-- 不引用任何 secret；repo 與 environment 層級都不要設 Actions secret。
-- `permissions` 不給 write。
-- 不用 `sudo`：runner Pod 是非 root、`allowPrivilegeEscalation: false`。
-- 不部署、不跑真的 `ansible-playbook`。
-- 不用 `pull_request_target`、`workflow_run`。
-- runner Pod 裡沒有 docker：要 `docker run` 的 job 留在 `ubuntu-latest`。
+- Reference no secret, and set no Actions secret at repository or environment level.
+- Grant no `write` in `permissions`.
+- Do not use `sudo`: the runner Pod is not root and has `allowPrivilegeEscalation: false`.
+- Do not deploy or run a real `ansible-playbook`.
+- Do not use `pull_request_target` or `workflow_run`.
+- There is no docker in a runner Pod: keep jobs that need `docker run` on `ubuntu-latest`.
 
-repo 一定要是 **private**：public repo 的 fork PR 能在 runner Pod 裡執行任意程式碼，部署時查到 repo 是 public 就會停。
+The repository must be **private**: a fork pull request on a public repository could run any code in a runner Pod, and deployment stops when it finds the repository is public.
 
-## 快取 key 可以讀 runner 映像
+## Use the runner image in a cache key
 
-listener 把 runner 映像的名稱與 tag 寫進 runner Pod 的環境變數 `GH_SELF_RUNNER_IMAGE`。你的 workflow 想在映像換版時讓快取失效，可以把它加進快取的 key；GitHub-hosted 上沒有這個變數，key 會自然不同。
+The listener puts the runner image name and tag into the runner Pod's environment variable `GH_SELF_RUNNER_IMAGE`. To invalidate a cache when the image changes, add it to the cache key; GitHub-hosted runners do not have the variable, so their key differs anyway.

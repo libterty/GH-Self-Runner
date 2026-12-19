@@ -101,5 +101,5 @@ notes: "git 歷史裡的舊密文用舊密碼永遠解得開，vault 密碼外�
 
 * 需求與驗收條件：原 repo 的 PRD `2026-12-09-encrypted-secrets-backup`。
 * 現況規格：原 repo 的 `shared-components.md`「機密目錄的加密備份」一節（沒有搬過來）；PAT 的現況見 [GitHub 憑證放在哪裡](../spec/ci-runner.zh-TW.md#github-憑證放在哪裡)。
-* 操作步驟：原 repo 的部署 runbook「搬走或排查機密目錄」一節（沒有搬過來）；PAT 見 [換 token](../operations/runner-pool.zh-TW.md#8-換-token)。
+* 操作步驟：原 repo 的部署 runbook「搬走或排查機密目錄」一節（沒有搬過來）；PAT 見[換 PAT](../operations/runner-pool.zh-TW.md#換-pat)。
 * 這份推翻的「機密不進版控」原本寫在 README 與 `.rulesync/rules/overview.md`，沒有對應的 ADR。原 repo #61 的 Alloy 決策改用之後的編號。

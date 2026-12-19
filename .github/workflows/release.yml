@@ -1,7 +1,7 @@
 name: Release
 
 # Only the main branch is used: run it manually when releasing; it creates a tag and a GitHub
-# Release at the HEAD of main. Steps are in docs/contributing/release.zh-TW.md.
+# Release at the HEAD of main. Steps are in docs/contributing/release.md.
 # Always runs on GitHub-hosted ubuntu-latest: it has contents: write, so it must not run on
 # the shared pool (enforced by tests/test_ci_workflow.py).
 #

@@ -4,7 +4,7 @@
 
 This page covers the host layer: the deployment order and the checks each playbook runs before it changes anything, the required inventory values, building the bundle on the Mac and importing images airgapped, installing and configuring k3s itself, kubelet Memory QoS, how manifests are applied, and the label every object from this repository carries.
 
-Loki, Grafana and Alloy are in [`observability.md`](observability.md). The shared pool in the cluster (namespace `ci-runners`) is in [`ci-runner.md`](ci-runner.md). Operating steps are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md), and the reasons behind decisions are in [`../adr/`](../adr/).
+Loki, Grafana and Alloy are in [`observability.md`](observability.md). The shared pool in the cluster (namespace `ci-runners`) is in [`ci-runner.md`](ci-runner.md). Operating steps are in [`../operations/deploy.md`](../operations/deploy.md) and [`../operations/troubleshooting.md`](../operations/troubleshooting.md), and the reasons behind decisions are in [`../adr/`](../adr/).
 
 ## Overview
 
@@ -12,7 +12,7 @@ The deploy machine (the administrator's Mac) builds a bundle of everything the h
 
 ## Key terms
 
-Terms shared with other pages are in [`../concepts/glossary.zh-TW.md`](../concepts/glossary.zh-TW.md).
+Terms shared with other pages, and the Chinese name of each, are in [`../concepts/glossary.md`](../concepts/glossary.md).
 
 | Term | Meaning |
 |---|---|
@@ -166,6 +166,8 @@ Changed is not decided from the apply output: client-side apply prints `configur
 - The caller MUST render the template into a string with `set_fact` and pass that in. Writing `lookup('template')` in the vars of `include_role` is evaluated lazily, so it looks for the template in the `kube` role and picks up the wrong one when names collide (`tests/test_include_role.py` locks this with a real ansible-core).
 
 ## Configuration
+
+The host, k3s and version variables and their defaults are listed in [`../configuration/inventory.md`](../configuration/inventory.md).
 
 ### Preflight checks
 

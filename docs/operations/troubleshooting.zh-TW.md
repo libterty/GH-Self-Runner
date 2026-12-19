@@ -1,0 +1,142 @@
+[English](./troubleshooting.md) | **繁體中文**
+
+# 疑難排解
+
+適用對象：部署停下來、結果不對，或共用池出狀況的管理者。表格每一列是一個症狀、真正的原因，以及怎麼確認與怎麼修。
+
+修法指到的步驟在 [`deploy.zh-TW.md`](deploy.zh-TW.md) 與 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)。查原因的這段時間 CI 被卡住時，先照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#回退到-github-hosted) 把 CI 退回 GitHub-hosted。碰到[遇到這些情況請停止操作](#遇到這些情況請停止操作)列的情況，先停下來。
+
+## 從症狀找章節
+
+共用池的問題，先在主機上（`ssh gh-self-runner-arm64@orb`）看 listener 的 log 與 Pod 的狀態：
+
+```bash
+sudo k3s kubectl -n ci-runners logs deploy/ci-listener --tail=100
+sudo k3s kubectl -n ci-runners logs deploy/ci-listener --previous --tail=50
+sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
+```
+
+第二個指令在 listener 重啟過時，看上一次為什麼結束。再依症狀找下面哪一節：
+
+| 症狀 | 哪一節 |
+| --- | --- |
+| `make deploy-site` 在動主機之前就停下 | [preflight](#preflight) |
+| `make deploy-bundle` 停下、匯入映像停下，或 Pod 出現 `ErrImageNeverPull` | [打包與匯入映像](#打包與匯入映像) |
+| k3s 起不來、拒絕降版，或第二次部署仍有變更 | [主機與 k3s](#主機與-k3s) |
+| `deploy-observability` 拒絕某個 chart，或 CI dashboard 顯示 No data | [觀測元件](#觀測元件) |
+| listener 在 `CrashLoopBackOff`、一直重啟，或重啟後不接 job | [listener 起不來或一直重啟](#listener-起不來或一直重啟) |
+| CI 排隊比平常久、某個 repo 一直排隊，或開出來的 runner 比預期少 | [CI 排隊或並行數不對](#ci-排隊或並行數不對) |
+| runner Pod 停在 `Pending`、`Terminating`、`ErrImageNeverPull`，或 log 有 `pod_create_failed` | [runner Pod 建不起來或卡住](#runner-pod-建不起來或卡住) |
+| Grafana 告警響了、探測失敗 | [告警與探測](#告警與探測) |
+| job 在 runner 上失敗、在 GitHub-hosted 成功 | [job 在 runner 上失敗](#job-在-runner-上失敗) |
+
+## preflight
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| 停在 `Check that this inventory is an environment GH-Self-Runner deploys to` | `ENV` 指的目錄名稱不在 `github_runner_environments` | 確認 `ENV=` 打對。新環境要先開 PR 加進清單、合併 |
+| 停在 `Check that the host is in the group named after its environment` | `hosts.yml` 的主機直接放在 `all.hosts`，或放在別的 group，所以 `group_vars/<環境>.yml` 沒有載入 | 照 `hosts.example.yml` 把主機移到 `all.children.<環境>.hosts` 底下 |
+| 停在 `Check the values every host must set` | `host_arch` 不是 `bundle_host_archs` 裡的值、`image_arch` 不是 `amd64` 或 `arm64`，或 `lgtm_min_free_gb` 不是數字 | 看 `group_vars/<環境>.yml`、`host_vars` 與 `-e` 傳的值 |
+| 停在 `Check that the host has the CPU architecture host_arch says` | 主機實際的架構跟 `host_arch` 不符：`group_vars/<環境>.yml` 寫錯，或連到了別台主機 | 在主機上跑 `uname -m`（`aarch64` 是 arm64、`x86_64` 是 amd64），跟訊息裡的 `host_arch` 比 |
+| 停在 `Stop when there is not enough free disk space for the observability stack` | local-path 目錄 `/var/lib/rancher/k3s/storage` 所在的檔案系統剩不到 `lgtm_min_free_gb`（預設 25 GB）。這時什麼都還沒改 | 在主機上跑 `df -h /var/lib/rancher/k3s`。清出空間，或確認空間夠之後在 `group_vars/<環境>.yml` 調低 `lgtm_min_free_gb`（`local` 是 10） |
+
+## 打包與匯入映像
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| `make deploy-bundle` 停在 `Check that the tools the bundle needs are installed` | Mac 上少了 skopeo、docker（含 buildx）或 helm | 跑 `make doctor`，照它印的指令裝 |
+| 匯入停在「`<bundle_dir>` or the SHA256SUMS in it does not exist, or is writable by group or other」 | 沒打包，或有人改過 `bundle/` 的權限，或打包中途失敗 | 確認沒有別人動過 `bundle/`，`chmod -R go-w bundle` 後重跑 `make deploy-bundle` |
+| 停在「The digest of `<映像>` in containerd is "…", but images.yml pins …」 | containerd 裡的映像不是釘的那一個。訊息說已經把它刪掉了 | 重跑同一支 playbook 會重新匯入。還是不符，就是 `images.yml` 的 digest 釘成多平台 index，要改成 amd64 的 manifest |
+| Pod 停在 `ErrImageNeverPull` | 映像沒匯入（例如改了版本卻沒重新打包），或 containerd 少了 `repository@digest` 這筆名稱 | 跑 `sudo k3s crictl images --digests`，看有沒有那個映像、DIGEST 欄是不是 `<none>`。重跑 `make deploy-bundle` 與對應的 `make deploy-*` |
+
+## 主機與 k3s
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| `deploy-k3s` 之後 k3s 起不來，或系統 Pod 停在 `CreateContainerError`，訊息有 `seccomp is not supported` | 裝到的是 amd64 的 k3s，在 arm64 的機器上被 Rosetta 轉譯執行。通常是單獨跑了 `make deploy-k3s`（沒有 preflight），而主機不在 `local` 這個 group，`host_arch` 停在預設的 `amd64` | 在主機上跑 `file /usr/local/bin/k3s`，是 x86-64 就是這個原因。照 `hosts.example.yml` 把主機放進 `local` 的 group，再跑 `make deploy-site ENV=local`，讓 preflight 先核對架構 |
+| 停在 `Stop when the installed k3s is newer than the target` | 主機上的 k3s 比 `k3s_version` 新：k3s 只升不降 | 確認 `versions.yml` 的版本。真的要降版，先照 [`deploy.zh-TW.md`](deploy.zh-TW.md#移除) 拿掉 k3s |
+| `deploy-observability` 停在「k3s is not Ready yet, or … is missing」 | `deploy-k3s` 還沒跑過或沒跑完 | 先跑 `make deploy-k3s ENV=local`，或用 `make deploy-site ENV=local` 照順序全部跑 |
+| 第二次 `deploy-site` 除了兩個 PAT 的 Secret 之外還有 `changed` | 某個 task 每次都改東西，或主機上有人手動改過 | 看哪些 task 是 `changed`。`kube` 套用的 manifest 會先 `kubectl diff`，有差才 apply，所以那裡有 changed 代表叢集裡的物件真的跟 render 出來的不同 |
+
+## 觀測元件
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| 停在「The existing `<release>` is …, which is newer than the target …; no downgrade」 | 叢集裡的 chart 比 `versions.yml` 的 `lgtm_charts` 新 | 確認 `versions.yml`。不會降版：要嘛把版本改回新的，要嘛照 [`deploy.zh-TW.md`](deploy.zh-TW.md#拿掉觀測元件) 拿掉觀測元件再裝 |
+| 停在「Cannot read the version of the existing chart for `<release>`」 | `helm list` 回報的 chart 名稱不是 `<名稱>-<x.y.z>`，可能是別人裝的同名 release | 在主機上跑 `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -n monitoring`，確認是誰裝的 |
+| CI dashboard 每一格都是 No data | listener 與探測的 log 沒進 Loki：Alloy 沒在跑，或共用池還沒部署 | `sudo k3s kubectl -n monitoring get pods`；在 Explore 選 Loki 查 `{namespace="ci-runners"}` |
+
+## listener 起不來或一直重啟
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| listener 重啟後一兩分鐘內沒有接 job，log 有 `session_conflict_retry` | 上一個 listener 沒關 session 就結束（OOM kill、節點重開、強制刪 Pod），GitHub 約 75 秒內拒絕同一個 scale set 開新的 session（409） | 等。listener 從 5 秒開始加倍重試、最長間隔 30 秒，通常 75 秒左右就會出現 `reconciled`。超過 5 分鐘還在 `session_conflict_retry`，照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#回退到-github-hosted) 回退並留下 log |
+| `CrashLoopBackOff`，`--previous` 的 log 有 `session_open_giving_up`，或最後一行是 `listener: open session for ...` | 409 以外的開 session 錯誤：PAT 無效、過期、被撤銷，或少了 Administration 寫入 | 錯誤訊息裡有 GitHub 回的狀態碼。401 是 PAT 失效、403 是權限不夠：照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat) 換一把對的 |
+| `CrashLoopBackOff`，`--previous` 的最後一行是 `listener: get scale set ...` 或 `listener: create scale set ...` | 啟動時找或建 scale set 失敗，最常見是 PAT 在某個 repo 沒有 Administration 寫入（例如剛加的 repo）。這種失敗不會印 `session_open_giving_up` | 看錯誤裡的 scale set 名稱與狀態碼，照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#兩把-pat-的權限) 補權限或 repo，再換 PAT |
+| `CrashLoopBackOff`，`--previous` 的最後一行是 `listener: token file /run/ci-listener-pat/token is empty`、`listener: read token: ...` 或 `listener: parse config ...` | Secret `ci-listener-pat` 是空的或掛不進來，或 ConfigMap 有程式不認得的鍵 | PAT：照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#部署怎麼拿到-pat) 重跑 `make deploy-runner ENV=local`。ConfigMap：確認 `github_runner_listener_settings` 只有 spec 列的那幾個鍵 |
+| log 一直有 `poll_failed`，最後一筆 `fatal: true`，listener 重啟 | 同一個 session 的 long-poll 連續失敗 6 次（GitHub 或網路出問題、session 被 GitHub 丟掉） | 重啟本身就是修法。一直重複時，在主機上跑 `curl -sS -o /dev/null -w '%{http_code}\n' https://api.github.com` 確認連得到 GitHub，再看 [GitHub Status](https://www.githubstatus.com/) |
+
+## CI 排隊或並行數不對
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| job 排隊比平常久，log 有 `demand_rate_limited` | REST 額度剩不到 100，或 GitHub 回 429、帶 rate limit 訊號的 403；listener 暫停查詢到重設時間（最長 1 小時）。fine-grained PAT 的額度算在建立者帳號的每小時 5000 次裡，跟他自己呼叫 GitHub API 共用 | 在 Mac 上用同一個帳號查 `gh api rate_limit --jq .resources.core`，`remaining` 很低就是這個原因，`reset` 是恢復的 Unix 時間。暫停超過 5 分鐘後，連已經分出、GitHub 還沒指派的名額也會收回（`demand_snapshot_expired`）。要獨立的額度只能改用 GitHub App |
+| log 一直有 `demand_read_failed`，CI 一直排隊，listener 沒有停 | PAT 少了 Actions 讀取，或 Repository access 沒選到那個 repo（REST 回 403 或 404） | 看 `error` 欄的狀態碼與 `repo`。照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#兩把-pat-的權限) 補權限或 repo，再換 PAT |
+| `capacity_limit` 的 `to` 停在 `capacityMin`（預設 2，`local` 1）、`usage_ok: false`，只開得出那麼多 runner | listener 讀不到節點使用率：主機換了 IP（NetworkPolicy 與 `kubeletUrl` 還是舊的 IP）、kubelet 的 10250 不通，或讀不到 Node 物件（ClusterRole `ci-listener-node-stats` 少了 nodes 的 `get`） | 拿 `sudo k3s kubectl -n ci-runners get configmap ci-listener-config -o jsonpath='{.data.config\.json}'` 的 `kubeletUrl` 跟 `hostname -I` 的第一個比。不同就重跑 `make deploy-runner ENV=local` |
+| `capacity_limit` 在 `capacityMin` 與更高的值之間來回，`usage_ok: true` | 節點的可用記憶體低於 15% 或 CPU 使用率高於 80%，listener 照設計讓路 | 不是故障。要調門檻見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#調整並行數) |
+| listener 健康、`slot_granted` 也有，但某個 repo 的 job 一直排隊 | 那個 repo 的 workflow 的 `runs-on` 寫錯（不是 `<repo>-push` 或 `<repo>-pr`），或那個 repo 不在 listener 的設定裡 | 看排隊中 job 的 `labels`：`gh api repos/libterty/<repo>/actions/runs/<run id>/jobs --jq '.jobs[] \| {name, status, labels}'`，跟 `reconciled` 的 `scale_set` 比 |
+| PR 的 job 比 push 的等很久 | listener 照設計先給 push；PR 等超過 `maxWait`（15 分鐘）才會插隊 | 不是故障。`slot_granted` 的 `priority` 0 是 push、1 是 PR |
+| 某個 repo 的 job 一直排隊，池裡卻還有空名額，log 有 `slot_repo_capped` | 那個 repo 已經用滿自己的上限（`perRepoMax`，預設 3，`local` 2），照設計不再分給它 | 不是故障。CI dashboard 的「Slots per repo (held and cap)」看佔用與上限。要調上限見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#調整並行數) |
+
+## runner Pod 建不起來或卡住
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| runner Pod 停在 `Pending`，10 分鐘後被刪，log 有 `pod_pending_reclaimed` | Pod 已經排上節點，但起不來：通常是 `jit-<Pod>` 的 Secret 沒建成，或映像不在 | 看 `sudo k3s kubectl -n ci-runners describe pod <Pod>` 的 Events |
+| runner Pod 停在 `Pending` 不會被刪，Events 是 `FailedScheduling`、`Insufficient memory` 或 `Insufficient cpu`；超過 30 分鐘時 log 有 `pod_unschedulable`，告警「Runner Pod cannot be scheduled」Firing | 節點的 requests 放不下。listener 不回收這種 Pod，等有空間它就會自己排上去 | 偶爾出現不用處理。同一個 Pod 一直排不上、或節點明明有空間時，看 `describe pod` 裡 `FailedScheduling` 的原因：不是資源不足就是範本出錯，停下來查。要讓它馬上消失就刪掉那個 Pod，GitHub 那邊的 job 會等下一個 runner |
+| log 有 `pod_retries_exhausted`，那個 scale set 不再建 Pod | 那個 scale set 連續 3 個 Pod 是 Failed 或卡在 Pending | 先從這張表找出 Pod 失敗的原因並修好。再重啟 listener 清掉這個計數：`sudo k3s kubectl -n ci-runners rollout restart deployment/ci-listener` |
+| log 有 `pod_create_failed`，`error` 是 `create secret jit-...` 加上 admission 的訊息（`The listener may only ...`） | listener 要寫的 Secret 不符合 `ci-listener-secrets`（名稱不是 `jit-` 開頭，或型別不是 `Opaque`）。正常的 listener 不會這樣 | 停下來查：代表 `ci-scheduler/internal/kube/pod.go` 跟 admission 規則不一致，或有東西用 listener 的身分在寫 Secret |
+| log 有 `pod_create_failed`，`error` 是 admission 的訊息（`Pods created by the listener ...` 或 `The ... of Pods created by the listener ...`） | listener 要建的 Pod 不符合 admission 規則。最常見是 `The image of Pods created by the listener must be the runner image ...`：打包後只部署了一半，listener 的 `runnerImage` 跟 admission 規則裡的映像不一樣 | 重跑 `make deploy-runner ENV=local`，兩邊會一起換成 `bundle/ci-runner-image` 的值。其他訊息代表 `pod.go` 的範本跟 admission 規則不一致，停下來查 |
+| log 有 `pod_create_failed` 帶 `quota_rejected: true` | ResourceQuota 滿了。正常情況下硬上限加 listener 與探測剛好放得下，滿了代表 namespace 裡有多出來的 Pod（例如卡在 Terminating 的 runner） | `sudo k3s kubectl -n ci-runners describe resourcequota ci-runners` 與 `get pods`。卡在 `Terminating` 的見下一列 |
+| runner Pod 卡在 `Terminating` 很久，佔著名額 | listener 不會強制刪除 Terminating 的 Pod，它一直算佔用 | 先確認那個 job 在 GitHub 上已經結束（`gh run view`）。結束了才在主機上跑 `sudo k3s kubectl -n ci-runners delete pod <Pod> --grace-period=0 --force` |
+| runner Pod 是 `ErrImageNeverPull` | runner 映像不在 containerd 裡：打包後沒有跑 `make deploy-runner` 匯入 | 看 `sudo k3s crictl images \| grep gh-self-runner-runner` 有沒有 `bundle/ci-runner-image` 那個 tag。重跑 `make deploy-runner ENV=local` |
+
+## 告警與探測
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| 告警「Runner cannot pick up jobs」Firing，探測的 `result` 是 `timeout` | runner 接不到探測 job：listener 有問題，或 job 在排隊 | 照 [listener 起不來或一直重啟](#listener-起不來或一直重啟)與 [CI 排隊或並行數不對](#ci-排隊或並行數不對)查 listener。探測 job 走 push 那一級，只有名額全被佔滿 15 分鐘以上才會因為排隊而逾時 |
+| 告警「Probe is not running」Firing | 20 分鐘內沒有 `probe_cycle`：CronJob 不在（部署時沒給探測的 PAT，playbook 印了 `[SKIPPED]`）、Pod 起不來、log 沒進 Loki，或一輪還沒跑完（每個 repo 最多等 15 分鐘） | 「Runner cannot pick up jobs」也在響時，先照那一列查 listener。只有這條在響時，跑 `sudo k3s kubectl -n ci-runners get cronjob/ci-probe` 與 `sudo k3s kubectl -n ci-runners get pods -l app.kubernetes.io/component=probe`。沒有 CronJob 就確認加密檔裡有探測的 PAT（沒有就 `make ci-pat-store FOR=probe`），再重跑 `make deploy-runner ENV=local`；Pod 有在跑就看 Alloy |
+| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 404 或 422 | 那個 repo 的預設分支上沒有 `ci-probe.yml`，或 `github_runner_probe_refs` 指到不存在的分支 | `gh api 'repos/libterty/floci-bedrock-cli-demo-ci/contents/.github/workflows/ci-probe.yml?ref=main' --jq .name`。沒有就照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 補上 |
+| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 401 或 403 | 探測的 PAT 失效或少了 Actions 寫入 | 照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat) 換掉（探測不用重啟） |
+
+## job 在 runner 上失敗
+
+| 症狀 | 原因 | 怎麼確認與修 |
+| --- | --- | --- |
+| 某個 job 在 runner 上失敗、在 GitHub-hosted 成功 | runner 映像缺了 `ubuntu-latest` 預裝的工具，或工具版本不同；runner Pod 裡也沒有 docker | 看 log 找 `command not found`。在 job 加 setup action，或照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-2--runner-映像沒有的工具) 加進映像；要 `docker run` 的 job 留在 `ubuntu-latest` |
+| job 裡的 `sudo apt-get install` 失敗 | runner 沒有 sudo | 工具加進映像，那一步加 `if: vars.CI_SELF_HOSTED != 'true'` |
+| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試要等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 的預設設定檔不准容器內的程序互送信號 | 只發生在核心有 AppArmor 的主機：runner Pod 不設 AppArmor，containerd 就套它的預設設定檔。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到；新主機要先跑自我檢查的「kill 得了自己的子程序」，不過就回頭處理 Pod 的 AppArmor 設定（見 [runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)） |
+| shellcheck 印出 `commitBuffer: invalid argument (invalid character)` 後失敗 | Pod 沒有 UTF-8 語系，shellcheck 印非 ASCII 的訊息時當掉 | 已修：runner 容器設 `LANG`、`LC_ALL` 為 `C.UTF-8`。再出現就查 Pod 範本裡這兩個變數 |
+| shellcheck 在共用池上回報 `ubuntu-latest` 沒報的警告（例如 SC2015） | 版本不同 | 映像用官方 release 的 0.11.0。`ubuntu-latest` 升 shellcheck 時要跟著改 `images/ci-runner/Dockerfile` |
+| job 被 OOM kill 而失敗 | 那個 job 用超過 2Gi。Memory QoS 會先在約 1.9Gi 拖慢它，但超過 `memory.max` 仍會被殺 | 重跑。常發生就評估調高每個 Pod 的上限，要一起改 `pod.go` 與 `github_runner_pod_resources`，同樣受 quota 總額限制 |
+| job 在 runner 上查不到 DNS | runner Pod 只用 `1.1.1.1`、`8.8.8.8`，主機連不到這兩個的 53 | 在主機上跑 `dig @1.1.1.1 github.com` 與 `dig @8.8.8.8 github.com`。都查不到是網路擋了對外的 DNS |
+| job 查不到內網的主機名稱或叢集的 Service | runner 用公網 DNS、NetworkPolicy 擋掉所有私有網段，這是設計 | 不用修。CI 的 job 不該連內網或叢集裡的服務 |
+
+## 遇到這些情況請停止操作
+
+碰到下面任何一種，停下來，不要繞過：
+
+- 要部署到 `github_runner_environments` 以外的主機，或有人要求跳過 preflight。
+- `inventories/*/ci-runner.vault`、`hosts.yml`、`host_vars/<主機>.yml` 出現在 `git status` 的待 commit 清單，或有人要把加密檔 `git add -f` 進來。
+- 第二次 `make deploy-site` 有預期以外的 `changed`，而且看不出是誰改的。
+- 有人要手動拿掉 namespace 的 finalizer、手動改 admission 規則，或為了讓部署過而刪掉叢集裡的 Secret。
+- k3s 起不來、節點一直 NotReady，而且照 [`deploy.zh-TW.md`](deploy.zh-TW.md#開關-kubelet-的-memory-qos) 關掉 Memory QoS 也救不回來。
+- 有人要把共用池服務的 repo 改成 public。先照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 從共用池拿掉，再改。private 的檢查只在跑 `make deploy-runner` 那一刻有效，之後才改成 public 不會被擋。
+- 隔離的自我檢查有任何一項 `[FAIL]`，卻有人要繼續用共用池或把 `CI_SELF_HOSTED` 設成 `true`。
+- 有人要讓 runner 上的 job 用 secret、`write` 權限、docker 或跑部署。
+- PAT 被貼到聊天室、issue 或其他會留存的地方。立刻在 GitHub 撤銷那把 PAT，照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat) 換新，並請 repo admin 到 **Settings → Actions → Runners** 確認沒有多出不認得的 runner 或 scale set。
+- GitHub 上出現不是 `<repo>-push-<5 碼>`、`<repo>-pr-<5 碼>` 的 runner，或主機上沒有對應 Pod 的 runner 是 `online`。
+- `ci-runners` 裡出現 `ci-listener-pat`、`ci-probe-pat`、`jit-<runner Pod>` 以外的 Secret。
+
+停下來後把指令、完整輸出與 `git log --oneline -1` 留下來，開一個 Bug issue。

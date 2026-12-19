@@ -4,7 +4,7 @@
 
 這份文件負責主機這一層：部署的順序與每支 playbook 動手前的檢查、inventory 的必填值、在 Mac 上打包（bundle）與 airgap 匯入映像、k3s 本身的安裝與設定、kubelet 的 Memory QoS、套用 manifest 的方式，以及這個 repo 建的每個物件都帶的 label。
 
-Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；叢集裡的共用池（namespace `ci-runners`）見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)。操作步驟見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md)，決策理由見 [`../adr/`](../adr/README.zh-TW.md)。
+Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；叢集裡的共用池（namespace `ci-runners`）見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)。操作步驟見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md) 與 [`../operations/troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md)，決策理由見 [`../adr/`](../adr/README.zh-TW.md)。
 
 ## 概觀
 
@@ -12,7 +12,7 @@ Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；
 
 ## 名詞
 
-其他文件也用到的詞見 [`../concepts/glossary.zh-TW.md`](../concepts/glossary.zh-TW.md)。
+其他文件也用到的詞，以及每個詞的英文名稱，見 [`../concepts/glossary.zh-TW.md`](../concepts/glossary.zh-TW.md)。
 
 | 名詞 | 意思 |
 |---|---|
@@ -166,6 +166,8 @@ changed 不看 apply 的輸出判斷：對 ValidatingAdmissionPolicy 這類會�
 - 呼叫端必須（MUST）先用 `set_fact` 把模板 render 成字串再傳進來。在 `include_role` 的 vars 裡寫 `lookup('template')` 會延遲求值，跑到 `kube` 這個 role 找模板，遇到同名模板就套錯（`tests/test_include_role.py` 用真的 ansible-core 鎖住）。
 
 ## 設定
+
+主機、k3s 與版本的變數和預設值列在 [`../configuration/inventory.zh-TW.md`](../configuration/inventory.zh-TW.md)。
 
 ### preflight 的檢查
 

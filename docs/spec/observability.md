@@ -4,7 +4,7 @@
 
 This page covers the observability stack that `deploy_observability.yml` installs through `roles/observability_fs`: Alloy collects Pod logs, Loki stores them and Grafana shows them. It covers how versions converge, when a run stops, where data lives and who can reach it. It also covers how the shared pool's alert rules and dashboard get into Grafana: `roles/github_runner` puts the content into labelled ConfigMaps, and this role only makes sure Grafana picks them up.
 
-The shared pool itself, the JSON events it prints and how queue time is measured are in [`ci-runner.md`](ci-runner.md). k3s, bundling and airgap image import are in [`k3s-host.md`](k3s-host.md). Operating steps are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md), and the reasons behind decisions are in [`../adr/`](../adr/).
+The shared pool itself, the JSON events it prints and how queue time is measured are in [`ci-runner.md`](ci-runner.md). k3s, bundling and airgap image import are in [`k3s-host.md`](k3s-host.md). Operating steps are in [`../operations/deploy.md`](../operations/deploy.md) and [`../operations/troubleshooting.md`](../operations/troubleshooting.md), and the reasons behind decisions are in [`../adr/`](../adr/).
 
 ## Overview
 

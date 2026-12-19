@@ -4,7 +4,7 @@
 
 這份文件負責共用池本身：k3s 裡 namespace `ci-runners` 的 listener、依需求建出來的 runner Pod 與探測 CronJob。內容包括部署、job 怎麼排程與佔用名額、權限、隔離、伸縮、升版、回退與移除；被服務的 repo 怎麼在共用池與 GitHub-hosted runner 之間切換；listener 與探測的 PAT 怎麼加密放在管理者的 Mac、怎麼交給部署。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`，環境只有 `local`。
 
-主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)。Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard（由 `github_runner` role 部署與移除）見 [`observability.zh-TW.md`](observability.zh-TW.md#ci-的告警與-dashboard)，以及 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)。操作步驟見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) 與 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；設計的理由見 [`../adr/`](../adr/README.zh-TW.md)。給被服務的 repo 用的 workflow 範本在 `examples/consumer-workflows/`。
+主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)。Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard（由 `github_runner` role 部署與移除）見 [`observability.zh-TW.md`](observability.zh-TW.md#ci-的告警與-dashboard)，以及 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)。操作步驟見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) 與 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；設計的理由見 [`../adr/`](../adr/README.zh-TW.md)。給被服務的 repo 用的 workflow 範本在 [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.zh-TW.md)。
 
 ## 概觀
 
@@ -388,7 +388,7 @@ listener 與探測各有自己的 NetworkPolicy，不受上面這條影響：
 - `/etc/resolv.conf` 的 nameserver 剛好是 `1.1.1.1 8.8.8.8`，沒有 search domain。
 - `getent hosts api.github.com` 成功，連 `api.github.com:443` 成功。
 
-輸入怎麼填見[跑隔離的自我檢查](../operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查)。
+輸入怎麼填見[跑隔離的自我檢查](../operations/runner-pool.zh-TW.md#跑隔離的自我檢查)。
 
 ## 憑證
 
@@ -415,7 +415,7 @@ listener 與探測各有自己的 NetworkPolicy，不受上面這條影響：
 
 ### 換 PAT
 
-PAT 到期前、權限要調整，或懷疑外洩時，照[換 token](../operations/runner-pool.zh-TW.md#8-換-token)換：
+PAT 到期前、權限要調整，或懷疑外洩時，照[換掉 PAT](../operations/runner-pool.zh-TW.md#換掉-pat)換：
 
 1. 在 GitHub 建新的 PAT，用 `make ci-pat-store` 存進加密檔。
 2. 跑 `make deploy-runner ENV=<環境>`。PAT 的雜湊變了，Pod 範本的 annotation `gh-self-runner/pat-sha256` 跟著變，listener 重建。
@@ -475,13 +475,13 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | 拿掉一個 repo | 從 repo 清單拿掉，跑 `make deploy-runner` | listener 的設定少了那個 repo，listener 重建後不再連它的兩個 scale set。GitHub 上的兩個 scale set 不會自動刪 |
 | 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，最多等 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）。印出要到 GitHub 手動刪除的 scale set。最後清 Grafana 裡 CI 的內容：先刪五條告警規則並確認 Grafana 已經沒有，才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失後刪空的 `CI` 資料夾（細節見 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)；Grafana 不存在時只警告，Grafana 還是沒有 sidecar 的舊版時停下並要求先跑 `make deploy-observability`）。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼，所以加密檔弄丟或忘了 vault 密碼時仍然能移除 |
 
-GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。移除時 playbook 不碰 GitHub，由 repo admin 照[全部移除](../operations/runner-pool.zh-TW.md#11-全部移除)在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
+GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。移除時 playbook 不碰 GitHub，由 repo admin 照[全部移除](../operations/runner-pool.zh-TW.md#全部移除)在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
 
 **repo 要改成 public 之前，必須（MUST）先從共用池拿掉那個 repo。** public repo 的 fork PR 可以在 runner Pod 裡執行程式碼，而改成 public 這個動作本身不會有任何警告。部署時的 private 檢查只在跑 `make deploy-runner` 那一刻有效，之後才改成 public 的 repo 不會被擋。
 
 ## 設定
 
-決定共用池行為的值在 `group_vars/all/github_runner.yml`（預設值）與 `group_vars/all/versions.yml`（runner 版本），各環境在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫。主要的幾個：
+決定共用池行為的值在 `group_vars/all/github_runner.yml`（預設值）與 `group_vars/all/versions.yml`（runner 版本），各環境在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫。每個變數與預設值列在 [`../configuration/runner-pool.zh-TW.md`](../configuration/runner-pool.zh-TW.md)。主要的幾個：
 
 | 變數 | 預設值 | 管什麼 |
 |---|---|---|

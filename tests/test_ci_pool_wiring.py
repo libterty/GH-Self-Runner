@@ -581,7 +581,7 @@ def test_absent_deletes_the_namespace_the_cluster_scoped_objects_and_tells_what_
     assert "ci-listener-secrets" in argv
     hint = _named(TASKS / "absent.yml", "Say which scale sets must be deleted on GitHub by hand")
     message = hint["ansible.builtin.debug"]["msg"]
-    assert "scale set" in message and "docs/operations/runner-pool.zh-TW.md" in message
+    assert "scale set" in message and "docs/operations/runner-pool.md#remove-everything" in message
     assert "-push" in message and "-pr" in message
 
 

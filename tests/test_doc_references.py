@@ -21,7 +21,15 @@ from urllib.parse import unquote
 import pytest
 from helpers import ROOT, git
 
-DOC_DIRS = ("spec", "adr", "operations", "getting-started", "concepts", "contributing")
+DOC_DIRS = (
+    "spec",
+    "adr",
+    "operations",
+    "getting-started",
+    "concepts",
+    "configuration",
+    "contributing",
+)
 _DIRS = "|".join(DOC_DIRS)
 PATH_REF = re.compile(rf"docs/(?:{_DIRS})/[\w.-]+\.md")
 SECTION_REF = re.compile(rf"((?:docs/(?:{_DIRS})/)?[\w.-]+\.md)〈([^〉]+)〉")
@@ -38,11 +46,6 @@ REQUIRED_SECTIONS = {
         "CI 的告警與 dashboard",
         "Grafana 的 dashboard 與告警 sidecar",
         "CI 內容的部署與移除",
-    ),
-    "docs/operations/runner-pool.zh-TW.md": (
-        "跑隔離的自我檢查",
-        "全部移除",
-        "runner Pod 建不起來或卡住",
     ),
 }
 

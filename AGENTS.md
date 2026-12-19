@@ -13,7 +13,7 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
 # CLAUDE.md
 
-**GH-Self-Runner**：GitHub Actions 的 self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在一台 Linux 主機上裝好 k3s，把 listener、runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`。這個 repo 的 Python 只有測試與工具，沒有應用程式。專案介紹與開發流程見 [`README.md`](./README.md)；動手前先讀 [`docs/concepts/glossary.zh-TW.md`](./docs/concepts/glossary.zh-TW.md) 建立網域詞彙，用容易歧義的詞之前先對照它的 `_Avoid_` 清單。
+**GH-Self-Runner**：GitHub Actions 的 self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在一台 Linux 主機上裝好 k3s，把 listener、runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`。這個 repo 的 Python 只有測試與工具，沒有應用程式。專案介紹與開發流程見 [`README.md`](./README.md)；動手前先讀 [`docs/concepts/glossary.md`](./docs/concepts/glossary.md) 建立網域詞彙，用容易歧義的詞之前先對照它的 `_Avoid_` 清單。
 
 ## 文件權威順序
 
@@ -66,11 +66,11 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
 ## 分支、commit、PR
 
-- **只用 `main` 一條分支。** 功能分支從 `main` 開，PR 回 `main`（squash merge）；release 直接在 `main` 上打 tag，步驟見 [`docs/contributing/release.zh-TW.md`](./docs/contributing/release.zh-TW.md)。
+- **只用 `main` 一條分支。** 功能分支從 `main` 開，PR 回 `main`（squash merge）；release 直接在 `main` 上打 tag，步驟見 [`docs/contributing/release.md`](./docs/contributing/release.md)。
 - commit 照 `conventional-commits` skill：英文、祈使句。stage 時列出路徑，不要 `git add -A`。commit 前跑 `make check`。
-- PR 標題與描述用 `generate-pr-message` skill。一個功能拆成好幾支互相疊著的 PR 時，照 [`docs/contributing/stacked-prs.zh-TW.md`](./docs/contributing/stacked-prs.zh-TW.md)。
+- PR 標題與描述用 `generate-pr-message` skill。一個功能拆成好幾支互相疊著的 PR 時，照 [`docs/contributing/stacked-prs.md`](./docs/contributing/stacked-prs.md)。
 - release 說明、changelog 這類「一個變更一句話」的清單用 `change-summary` skill。
-- 長命分支合併 `main` 前後，檢查 git 不會報衝突的撞號（ADR 編號、索引表的列），見 `development-workflow`〈合併前檢查會靜默撞號的東西〉。
+- 長命分支合併 `main` 前後，檢查 git 不會報衝突的撞號（ADR 編號、索引表的列），見 [`.rulesync/skills/development-workflow/SKILL.md`](./.rulesync/skills/development-workflow/SKILL.md#合併前檢查會靜默撞號的東西)。
 - CI（`.github/workflows/ci.yml`）跑的就是 `make check` 的全部項目，一律在 GitHub-hosted 的 `ubuntu-latest`，不上共用池：這個 repo 會公開，fork 的 PR 不能碰到共用池。commit 前仍要在本機跑 `make check`，不要等 CI 才發現。給被服務的 repo 用的 workflow 範本在 `examples/consumer-workflows/`。
 
 ## 寫文件
@@ -84,7 +84,7 @@ As this project's AI coding tool, you must follow the additional conventions bel
 | 讀完知道這塊怎麼運作的概念說明 | `docs/concepts/` | `runbook` |
 | 開發、發版與協作慣例 | `docs/contributing/` | `runbook` |
 | 一次調查、量測、比較的結果 | `docs/reports/`（留在本機，不進版控） | `report` |
-| 網域詞彙與用語邊界 | `docs/concepts/glossary.zh-TW.md` | |
+| 網域詞彙與用語邊界 | `docs/concepts/glossary.md` | |
 
 - 中文照 `zh-tw-natural-writing` 寫。書面文件不用 emoji，要強調就用粗體或「注意：」「關鍵：」開頭。
 - 報告是歷史紀錄，結論被推翻時在檔頭追加「後續進度」，原文留著。
@@ -101,15 +101,19 @@ As this project's AI coding tool, you must follow the additional conventions bel
 | 需要什麼 | 去哪找 |
 |---|---|
 | 專案介紹、開發流程、指令 | `README.md`、`make help` |
-| 網域詞彙 | `docs/concepts/glossary.zh-TW.md` |
+| 網域詞彙 | `docs/concepts/glossary.md` |
 | 進行中的需求 | `docs/prd/` |
 | 系統現況規格 | `docs/spec/` |
 | 架構決策 | `docs/adr/` |
 | 操作步驟（部署、維運、常見故障） | `docs/operations/` |
-| 部署本機環境與新主機、移除 | `docs/operations/deploy.zh-TW.md` |
-| 共用池的部署、日常檢查、調並行數、升版、換 token、回退、移除、常見故障 | `docs/operations/runner-pool.zh-TW.md` |
-| 把一個 repo 加進共用池或拿掉 | `docs/getting-started/onboard-a-repository.zh-TW.md` |
-| 共用池的架構圖解 | `docs/concepts/architecture.zh-TW.md` |
+| 合併後重新部署、只重跑一段、確認已生效、移除、換環境 | `docs/operations/deploy.md` |
+| 共用池的部署、日常檢查、調並行數、升版、換 PAT、回退、全部移除 | `docs/operations/runner-pool.md` |
+| 部署與共用池的常見故障、什麼時候要停下來 | `docs/operations/troubleshooting.md` |
+| 主機與帳號的前提、第一次部署 | `docs/getting-started/requirements.md`、`docs/getting-started/quick-start.md` |
+| 把一個 repo 加進共用池或拿掉 | `docs/getting-started/onboard-a-repository.md` |
+| 共用池的架構圖解 | `docs/concepts/architecture.md` |
+| inventory、共用池、觀測元件的變數與預設值，機密放在哪裡 | `docs/configuration/`（`inventory.md`、`runner-pool.md`、`observability.md`、`secrets.md`） |
+| 開發環境、測試與檢查、寫文件的慣例 | `docs/contributing/development.md`、`docs/contributing/documentation.md` |
 | 被服務的 repo 要放的 workflow 範本（探測、隔離的自我檢查） | `examples/consumer-workflows/` |
 | 調查與量測報告、工作計畫 | 本機的 `docs/reports/`、`docs/plans/`，不進版控；要長期留的結論寫進 spec、ADR 或 runbook |
 | 協作慣例（溝通、執行、授權邊界） | `.rulesync/rules/working-agreements.md`（產生 `.claude/rules/working-agreements.md`） |
