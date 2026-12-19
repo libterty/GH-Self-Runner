@@ -1,13 +1,13 @@
 """共用池的 Grafana 內容（dashboard 與告警規則）由 github_runner role 擁有。
 
-規格見 docs/spec/observability.zh-TW.md〈CI 的告警與 dashboard〉，決策見 docs/adr/0005。
+規格見 docs/spec/observability.md#ci-alerts-and-dashboard，決策見 docs/adr/0005。
 這裡驗：
 - 兩份 ConfigMap 的模板（帶 label、內容就是 repo 裡的檔案）與移除時只含 deleteRules 的那一份；
 - present：套用前先唯讀確認 Grafana 有兩個 sidecar，沒有就停；
 - absent：先刪規則、確認 Grafana 真的沒有了、才刪 ConfigMap，再等 dashboard 消失、刪空的 CI 資料夾；
 - 進 Grafana 容器跑的 API 腳本（files/grafana_api.py），用本機的假 Grafana 實際跑。
 刻意不測、只能在部署環境驗的：kubectl exec 進原生 sidecar、sidecar 實際同步與 reload、
-Grafana 對 deleteRules 與資料夾刪除的實際行為（spec〈驗證到哪裡〉）。
+Grafana 對 deleteRules 與資料夾刪除的實際行為（docs/spec/observability.md#verification-status）。
 """
 
 from __future__ import annotations

@@ -5,7 +5,7 @@
 # When the shared pool is removed, grafana_remove.yml reads the uids in this file and swaps in a
 # ConfigMap that only has deleteRules; Grafana does not delete provisioned rules when the file
 # disappears. Adding or changing a uid needs no extra bookkeeping, but a rule must never lose its uid.
-# Spec: docs/spec/observability.zh-TW.md〈CI 的告警與 dashboard〉.
+# Spec: docs/spec/observability.md#ci-alerts-and-dashboard.
 #
 # - No contact point and no notification policy change: state is only visible on Grafana's alert page and API.
 # - noDataState and execErrState are always Alerting. With No Data set to Normal, a stopped probe or

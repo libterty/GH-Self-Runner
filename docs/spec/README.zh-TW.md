@@ -37,7 +37,7 @@ spec 同時寫已上線的行為與已定案、還沒做的行為。還沒做的
 
 ## 領域看板
 
-由 `scripts/docs-governance-spec.sh` 產生，不要手改。
+由 `scripts/docs-governance-spec.sh` 產生，不要手改。這裡列每份 spec 的 `.zh-TW.md` 頁面，英文的 README 列的是英文頁。
 
 <!-- BEGIN_SPEC_DASHBOARD -->
 | 領域檔案 | 標題 | 施工中的 PRD |

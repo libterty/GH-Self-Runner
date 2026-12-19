@@ -14,7 +14,7 @@
 - listener 與探測各用一把 GitHub PAT。兩把 PAT 用 `make ci-pat-store` 加密在管理者 Mac 上的 `inventories/<環境>/ci-runner.vault`（不進 repo），部署時在 Mac 上解密、經 Ansible 的 SSH 連線送到主機，分別放進 Secret `ci-listener-pat` 與 `ci-probe-pat`。
 - listener 與探測把每個動作印成一行 JSON 事件，Alloy 收進 Loki；dashboard `ci-runner` 與告警都只查 Loki。告警不寄信也不送 Slack，只在 Grafana 的告警頁看得到。dashboard 與告警規則跟共用池一起由 `deploy_runner.yml` 放進 Grafana（`monitoring` 裡帶 label 的 ConfigMap，Grafana 的 sidecar 收進去），`make remove-runner` 會把它們連同 `CI` 資料夾一起清掉。
 
-細節見 spec〈共用一池與 listener〉與 [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)〈CI 的告警與 dashboard〉。
+細節見 spec〈共用一池與 listener〉與 [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md#ci-的告警與-dashboard)。
 
 ## 一個 job 的一生
 
@@ -113,7 +113,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 ## 延伸閱讀
 
 - [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)：共用池的現況規格
-- [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)〈CI 的告警與 dashboard〉：告警規則與 dashboard
+- [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md#ci-的告警與-dashboard)：告警規則與 dashboard
 - [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)：部署、日常檢查、回退、常見故障
 - [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)：把一個 repo 加進共用池或拿掉
 - [`docs/adr/`](../adr/)：為什麼自己寫 listener、每個 repo 兩個 scale set、runner 是 k3s 裡的 Pod
