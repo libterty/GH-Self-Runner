@@ -179,9 +179,9 @@ def test_release_workflow_points_at_the_release_runbook():
 
 
 def test_release_runbook_is_the_main_only_version():
-    text = (ROOT / "docs" / "contributing" / "release.zh-TW.md").read_text(encoding="utf-8")
-    for needed in ("origin/main", "release.yml", "deploy.zh-TW.md"):
-        assert needed in text, f"release.zh-TW.md 少了 {needed}"
+    text = (ROOT / "docs" / "contributing" / "release.md").read_text(encoding="utf-8")
+    for needed in ("origin/main", "release.yml", "deploy.md"):
+        assert needed in text, f"release.md 少了 {needed}"
     # 只用 main：沒有 dev → main 的 release PR
     assert "dev → main" not in text
 
