@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 資安問題
+  - name: Questions & ideas
+    url: https://github.com/libterty/GH-Self-Runner/discussions
+    about: Ask questions and discuss ideas before opening an issue.
+  - name: Report a security vulnerability
     url: https://github.com/libterty/GH-Self-Runner/security/advisories/new
-    about: 資安漏洞不要開公開的 issue，用這裡私下回報。
+    about: Do not open a public issue for security problems. Report them privately here.
+  - name: Documentation
+    url: https://github.com/libterty/GH-Self-Runner/tree/main/docs
+    about: Setup, operation and contribution guides.

@@ -1,0 +1,95 @@
+name: Bug report
+description: Something behaves differently from the spec or from what you expected
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The current behavior of the system is described in `docs/spec/`:
+        behavior that differs from the spec is a bug; behavior the spec does not cover is a feature request.
+        For questions, use Discussions. For security issues, do not open a public issue; use the private vulnerability report linked from the issue chooser.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The behavior you saw. Paste logs and error messages in the field below.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: If the spec covers it, name the section.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps. If you cannot reproduce it, say how often it happens and what you were doing at the time.
+      placeholder: "1. \n2. \n3. "
+    validations:
+      required: true
+  - type: dropdown
+    id: regression
+    attributes:
+      label: Did this work before?
+      options:
+        - It worked before and broke recently
+        - It has always behaved like this
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: env
+    attributes:
+      label: Environment
+      options:
+        - local
+        - Production host
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: playbook
+    attributes:
+      label: Playbook or role
+      placeholder: site.yml, deploy_runner.yml, roles/github_runner
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: The GH-Self-Runner commit, plus the first line of `ansible --version` and `k3s --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      description: The full command with arguments, for example `make deploy-site ENV=local ANSIBLE_ARGS=-v`.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages and logs
+      description: Before pasting, redact keys, tokens, PATs, passwords, host addresses and personal data such as email addresses.
+      render: shell
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and workaround
+      description: Who is affected, how badly, and whether there is a way around it.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true
+        - label: I have redacted keys, tokens, PATs, passwords, host addresses and personal data
+          required: true

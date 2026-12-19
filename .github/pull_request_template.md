@@ -1,24 +1,24 @@
 <!--
-標題：<type>(<scope>): <subject>，有票號時加在最前面：<票號>: <type>(<scope>): <subject>
-英文、祈使句、不加句號。格式見 generate-pr-message skill。
+Title: <type>(<scope>): <subject>, in English, imperative mood, no trailing period.
 -->
 
-## 關聯
+## Related
 
-<!-- 票號、PRD、相關 PR。沒有就寫「無」。 -->
+<!-- Issues, PRD, related PRs. Write "None" if there are none. -->
 
-## 改了什麼
+## What changed
 
-<!-- 第一行一句話講這支 PR 做什麼。變更複雜時，後面再補 reviewer 需要知道的細節。 -->
+<!-- Start with one sentence on what this PR does. For complex changes, add the details a reviewer needs. -->
 
-## 怎麼驗證的
+## How verified
 
-<!-- 實際跑過的指令與結果。只有部署後才驗得到的（權限、外部服務、冷啟動），寫明驗了沒有。 -->
+<!-- Commands you ran and their results. For anything only verifiable after deployment (permissions, external services, cold start), say whether you verified it. -->
 
-- [ ] 本機 `make check` 通過
-- [ ] 單元測試
-- [ ] 需要部署後才驗得到的項目已列在「需要注意」，merge 部署後補驗
+- [ ] `make check` passes locally
+- [ ] No secrets, tokens, PATs, host addresses or personal data in the diff
+- [ ] English docs and their zh-TW translations are updated together
+- [ ] Items that need verification on a real host are listed under Deployment notes
 
-## 需要注意
+## Deployment notes
 
-<!-- 主機路徑的變動、inventory 新的必填值、合併後要重跑哪支 playbook（bundle.yml、deploy_k3s.yml、deploy_observability.yml、deploy_runner.yml 或 site.yml）、被服務的 repo 會讀的值（scale set 名稱、runner Pod 的環境變數、examples/consumer-workflows/ 的範本）有沒有變。沒有就寫「無」。 -->
+<!-- Changes to host paths, new required inventory values, which playbook to rerun after merge (bundle.yml, deploy_k3s.yml, deploy_observability.yml, deploy_runner.yml or site.yml), and whether values read by served repos changed (scale set names, runner Pod environment variables, templates under examples/consumer-workflows/). Write "None" if there are none. -->

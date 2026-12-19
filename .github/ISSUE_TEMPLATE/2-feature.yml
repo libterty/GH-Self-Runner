@@ -1,0 +1,46 @@
+name: Feature request
+description: Propose new behavior or a new capability
+labels:
+  - feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first, then the change you have in mind. For open-ended ideas, start a Discussion instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Who runs into what, and what happens if nothing changes. Describe the problem, not the solution.
+      placeholder: PR jobs from the validation repo wait more than 10 minutes in the shared pool, so people switch back to GitHub-hosted runners.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The behavior you would like to see. Include what is out of scope if it could be confused with this.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you tried, and why they fall short.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Related issues or PRs (use `<owner>/<repo>#N` for other repositories), environment details, or anything else that helps.
+  - type: input
+    id: prd
+    attributes:
+      label: PRD (maintainers)
+      description: Optional. Link to the PRD under `docs/PRD/` once one exists. Leave empty if you are not a maintainer.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true

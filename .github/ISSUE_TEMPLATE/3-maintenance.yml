@@ -1,0 +1,55 @@
+name: Maintenance
+description: Work that does not change product behavior, such as performance, refactoring, CI, dependencies or tooling
+labels:
+  - maintenance
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Maintenance work does not change behavior that users can observe. If it does, open a bug report or a feature request instead.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - performance
+        - refactor
+        - CI
+        - dependencies
+        - tooling
+        - docs-only
+        - agent rules
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: >-
+        What is hard to change, slow, error-prone or about to expire (for example, a version reaching end of life).
+        For performance, include the current numbers and how you measured them, or mark them as an estimate.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Scope
+      description: What will change, and what explicitly will not.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: >-
+        How to tell it is finished, for example `make check` passes, a target such as p95 under 2 seconds is met,
+        or the old version no longer appears in the lock file. For refactors, name the tests that lock in current behavior.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true
