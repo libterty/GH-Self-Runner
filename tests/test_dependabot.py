@@ -45,6 +45,8 @@ def test_dependabot_runs_monthly_with_a_cooldown_and_grouped_minor_and_patch() -
         assert update["cooldown"]["default-days"] == 7, update["package-ecosystem"]
         groups = list(update["groups"].values())
         assert len(groups) == 1, update["package-ecosystem"]
+        assert groups[0]["patterns"] == ["*"], update["package-ecosystem"]
+        assert "exclude-patterns" not in groups[0], update["package-ecosystem"]
         assert sorted(groups[0]["update-types"]) == ["minor", "patch"]
 
 
