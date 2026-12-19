@@ -4,7 +4,7 @@
 
 這份文件負責 `deploy_observability.yml` 透過 `roles/observability_fs` 裝的觀測元件：Alloy 收 Pod 的 log、Loki 存、Grafana 看。內容包括版本怎麼收斂、什麼情況會停下來、資料放在哪、誰連得到；以及共用池的告警規則與 dashboard 怎麼進 Grafana：內容由 `roles/github_runner` 放成帶 label 的 ConfigMap，這個 role 只負責讓 Grafana 收得到。
 
-共用池本身、它印出的 JSON 事件與排隊時間怎麼量，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)；k3s、打包與 airgap 匯入見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)。操作步驟見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md)，決策理由見 [`../adr/`](../adr/README.zh-TW.md)。
+共用池本身、它印出的 JSON 事件與排隊時間怎麼量，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)；k3s、打包與 airgap 匯入見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)。操作步驟見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md) 與 [`../operations/troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md)，決策理由見 [`../adr/`](../adr/README.zh-TW.md)。
 
 ## 概觀
 

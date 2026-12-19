@@ -1,0 +1,138 @@
+**English** | [繁體中文](./troubleshooting.zh-TW.md)
+
+# Troubleshooting
+
+For administrators whose deployment stopped, whose result looks wrong, or whose shared pool is misbehaving. Each table row is a symptom, its real cause, and how to confirm and fix it.
+
+The steps these fixes point to are in [`deploy.md`](deploy.md) and [`runner-pool.md`](runner-pool.md). If CI is blocked while you investigate, first move it back to GitHub-hosted runners as in [`runner-pool.md`](runner-pool.md#fall-back-to-github-hosted). If you hit anything in [When to stop](#when-to-stop), stop first.
+
+## Find your symptom
+
+For problems with the shared pool, first look at the listener's log and the Pods on the host (`ssh gh-self-runner-arm64@orb`):
+
+```bash
+sudo k3s kubectl -n ci-runners logs deploy/ci-listener --tail=100
+sudo k3s kubectl -n ci-runners logs deploy/ci-listener --previous --tail=50
+sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
+```
+
+The second command shows why the previous listener ended, when it has restarted. Then find your symptom:
+
+| Symptom | Section |
+| --- | --- |
+| `make deploy-site` stops before touching the host | [Preflight](#preflight) |
+| `make deploy-bundle` stops, image import stops, or a Pod shows `ErrImageNeverPull` | [Bundle and import](#bundle-and-import) |
+| k3s does not start, refuses to downgrade, or a second deploy still reports changes | [Host and k3s](#host-and-k3s) |
+| `deploy-observability` refuses a chart, or the CI dashboard shows No data | [Observability](#observability) |
+| The listener is in `CrashLoopBackOff`, keeps restarting, or takes no jobs after a restart | [Listener crash-loops](#listener-crash-loops) |
+| CI queues longer than usual, one repository keeps queueing, or fewer runners start than expected | [Queueing or wrong concurrency](#queueing-or-wrong-concurrency) |
+| A runner Pod is `Pending`, `Terminating` or `ErrImageNeverPull`, or the log has `pod_create_failed` | [Runner Pod stuck](#runner-pod-stuck) |
+| A Grafana alert fires or the probe fails | [Alerts and probe](#alerts-and-probe) |
+| A job fails on the runner but passes on GitHub-hosted | [Job fails on the runner](#job-fails-on-the-runner) |
+
+## Preflight
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| Stops at `Check that this inventory is an environment GH-Self-Runner deploys to` | The directory `ENV` names is not in `github_runner_environments` | Check that `ENV=` is spelled right. A new environment has to be added to the list through a merged PR first |
+| Stops at `Check that the host is in the group named after its environment` | The host in `hosts.yml` sits directly under `all.hosts` or in another group, so `group_vars/<env>.yml` is not loaded | Move the host under `all.children.<env>.hosts`, as in `hosts.example.yml` |
+| Stops at `Check the values every host must set` | `host_arch` is not in `bundle_host_archs`, `image_arch` is not `amd64` or `arm64`, or `lgtm_min_free_gb` is not a number | Look at `group_vars/<env>.yml`, `host_vars` and any value passed with `-e` |
+| Stops at `Check that the host has the CPU architecture host_arch says` | The host's real architecture does not match `host_arch`: `group_vars/<env>.yml` is wrong, or you connected to another host | Run `uname -m` on the host (`aarch64` is arm64, `x86_64` is amd64) and compare it with `host_arch` in the message |
+| Stops at `Stop when there is not enough free disk space for the observability stack` | The file system of the local-path directory `/var/lib/rancher/k3s/storage` has less than `lgtm_min_free_gb` free (default 25 GB). Nothing has been changed yet | Run `df -h /var/lib/rancher/k3s` on the host. Free up space, or after confirming there is enough, lower `lgtm_min_free_gb` in `group_vars/<env>.yml` (`local` uses 10) |
+
+## Bundle and import
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| `make deploy-bundle` stops at `Check that the tools the bundle needs are installed` | skopeo, docker (with buildx) or helm is missing on the Mac | Run `make doctor` and install what it prints |
+| Import stops with "`<bundle_dir>` or the SHA256SUMS in it does not exist, or is writable by group or other" | No bundle was built, someone changed the permissions of `bundle/`, or bundling failed halfway | Make sure nobody else touched `bundle/`, run `chmod -R go-w bundle`, then rerun `make deploy-bundle` |
+| Stops with "The digest of `<image>` in containerd is "…", but images.yml pins …" | The image in containerd is not the pinned one. The message says it has already been removed | Rerunning the same playbook imports it again. If it still does not match, the digest in `images.yml` is a multi-platform index; pin the amd64 manifest instead |
+| A Pod stays in `ErrImageNeverPull` | The image was not imported (for example a version changed without bundling again), or containerd lacks the `repository@digest` name | Run `sudo k3s crictl images --digests` and check the image is there and its DIGEST is not `<none>`. Rerun `make deploy-bundle` and the matching `make deploy-*` |
+
+## Host and k3s
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| After `deploy-k3s`, k3s does not start, or system Pods stay in `CreateContainerError` with `seccomp is not supported` | The amd64 k3s was installed and runs under Rosetta on an arm64 machine. Usually `make deploy-k3s` ran on its own (no preflight) while the host was not in the `local` group, so `host_arch` stayed at the default `amd64` | Run `file /usr/local/bin/k3s` on the host; x86-64 means this is the cause. Put the host in the `local` group as in `hosts.example.yml`, then run `make deploy-site ENV=local` so preflight checks the architecture first |
+| Stops at `Stop when the installed k3s is newer than the target` | The k3s on the host is newer than `k3s_version`: k3s is only upgraded, never downgraded | Check the version in `versions.yml`. To really downgrade, first remove k3s as in [`deploy.md`](deploy.md#remove) |
+| `deploy-observability` stops with "k3s is not Ready yet, or … is missing" | `deploy-k3s` has not run, or did not finish | Run `make deploy-k3s ENV=local` first, or `make deploy-site ENV=local` to run everything in order |
+| A second `deploy-site` reports `changed` for more than the two PAT Secrets | A task changes something every time, or someone changed the host by hand | Look at which tasks are `changed`. Manifests applied by `kube` go through `kubectl diff` first and are applied only when they differ, so a change there means the object in the cluster really differs from the rendered one |
+
+## Observability
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| Stops with "The existing `<release>` is …, which is newer than the target …; no downgrade" | The chart in the cluster is newer than `lgtm_charts` in `versions.yml` | Check `versions.yml`. There is no downgrade: either set the version back to the newer one, or remove the observability stack as in [`deploy.md`](deploy.md#remove-the-observability-stack) and install again |
+| Stops with "Cannot read the version of the existing chart for `<release>`" | The chart name `helm list` reports is not `<name>-<x.y.z>`; it may be a release of the same name installed by someone else | On the host, run `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -n monitoring` and find out who installed it |
+| Every panel of the CI dashboard shows No data | The listener and probe logs are not reaching Loki: Alloy is not running, or the shared pool is not deployed yet | `sudo k3s kubectl -n monitoring get pods`; in Explore, query Loki for `{namespace="ci-runners"}` |
+
+## Listener crash-loops
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| After a restart the listener takes no jobs for a minute or two, and the log has `session_conflict_retry` | The previous listener ended without closing its session (OOM kill, node reboot, forced Pod delete), and GitHub rejects a new session on the same scale set for about 75 seconds (409) | Wait. The listener retries from 5 seconds, doubling up to 30 seconds, and `reconciled` usually appears after about 75 seconds. If it is still at `session_conflict_retry` after 5 minutes, fall back as in [`runner-pool.md`](runner-pool.md#fall-back-to-github-hosted) and keep the log |
+| `CrashLoopBackOff`, and the `--previous` log has `session_open_giving_up` or ends with `listener: open session for ...` | Opening the session failed with something other than 409: the PAT is invalid, expired or revoked, or lacks Administration write | The error carries GitHub's status code. 401 means the PAT is no longer valid, 403 means missing permissions: replace it with a correct one as in [`runner-pool.md`](runner-pool.md#rotate-the-pats) |
+| `CrashLoopBackOff`, and the `--previous` log ends with `listener: get scale set ...` or `listener: create scale set ...` | Finding or creating a scale set failed at startup, most often because the PAT lacks Administration write on one repository (for example one just added). This failure does not print `session_open_giving_up` | Read the scale set name and status code in the error, fix the permissions or repository access as in [`runner-pool.md`](runner-pool.md#permissions-of-the-two-pats), then replace the PAT |
+| `CrashLoopBackOff`, and the `--previous` log ends with `listener: token file /run/ci-listener-pat/token is empty`, `listener: read token: ...` or `listener: parse config ...` | The Secret `ci-listener-pat` is empty or not mounted, or the ConfigMap has a key the program does not know | PAT: rerun `make deploy-runner ENV=local` as in [`runner-pool.md`](runner-pool.md#how-the-deploy-gets-the-pats). ConfigMap: make sure `github_runner_listener_settings` has only the keys the spec lists |
+| The log keeps showing `poll_failed`, the last one with `fatal: true`, and the listener restarts | The long-poll of one session failed 6 times in a row (GitHub or network trouble, or GitHub dropped the session) | The restart is the fix. If it keeps happening, run `curl -sS -o /dev/null -w '%{http_code}\n' https://api.github.com` on the host to confirm GitHub is reachable, then check [GitHub Status](https://www.githubstatus.com/) |
+
+## Queueing or wrong concurrency
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| Jobs queue longer than usual and the log has `demand_rate_limited` | Fewer than 100 REST requests remain, or GitHub returned 429 or a 403 with a rate limit signal; the listener stops querying until the reset time (at most 1 hour). A fine-grained PAT counts against its creator's 5000 requests per hour, shared with that person's own API calls | On the Mac, with the same account, run `gh api rate_limit --jq .resources.core`; a low `remaining` confirms it, and `reset` is the Unix time it recovers. After a pause of more than 5 minutes, even slots already granted but not yet assigned by GitHub are taken back (`demand_snapshot_expired`). A separate quota needs a GitHub App |
+| The log keeps showing `demand_read_failed`, CI keeps queueing, the listener does not stop | The PAT lacks Actions read, or its Repository access does not include that repository (REST returns 403 or 404) | Read the status code in `error` and the `repo`. Fix the permissions or repository as in [`runner-pool.md`](runner-pool.md#permissions-of-the-two-pats), then replace the PAT |
+| `capacity_limit` stays at `to` equal to `capacityMin` (default 2, `local` 1) with `usage_ok: false`, and only that many runners start | The listener cannot read node usage: the host changed IP (the NetworkPolicy and `kubeletUrl` still have the old one), the kubelet's port 10250 is unreachable, or the Node object cannot be read (the ClusterRole `ci-listener-node-stats` lacks `get` on nodes) | Compare `kubeletUrl` in `sudo k3s kubectl -n ci-runners get configmap ci-listener-config -o jsonpath='{.data.config\.json}'` with the first address of `hostname -I`. If they differ, rerun `make deploy-runner ENV=local` |
+| `capacity_limit` moves between `capacityMin` and higher values with `usage_ok: true` | The node's available memory is below 15% or its CPU usage above 80%, and the listener backs off by design | Not a fault. To change the thresholds, see [`runner-pool.md`](runner-pool.md#change-concurrency) |
+| The listener is healthy and `slot_granted` appears, but one repository's jobs keep queueing | That repository's workflow has a wrong `runs-on` (not `<repo>-push` or `<repo>-pr`), or the repository is not in the listener's settings | Look at the queued job's `labels`: `gh api repos/libterty/<repo>/actions/runs/<run id>/jobs --jq '.jobs[] \| {name, status, labels}'`, and compare with `scale_set` in `reconciled` |
+| PR jobs wait much longer than push jobs | The listener serves push first by design; a PR jumps the queue only after waiting longer than `maxWait` (15 minutes) | Not a fault. In `slot_granted`, `priority` 0 is push and 1 is PR |
+| One repository's jobs keep queueing while the pool has free slots, and the log has `slot_repo_capped` | That repository has used its own cap (`perRepoMax`, default 3, `local` 2), and by design gets no more | Not a fault. The CI dashboard panel "Slots per repo (held and cap)" shows held slots and the cap. To change the cap, see [`runner-pool.md`](runner-pool.md#change-concurrency) |
+
+## Runner Pod stuck
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| A runner Pod stays `Pending`, is deleted after 10 minutes, and the log has `pod_pending_reclaimed` | The Pod was scheduled onto the node but cannot start: usually the `jit-<Pod>` Secret was not created, or the image is missing | Events of `sudo k3s kubectl -n ci-runners describe pod <Pod>` |
+| A runner Pod stays `Pending` and is not deleted, with Events `FailedScheduling`, `Insufficient memory` or `Insufficient cpu`; after 30 minutes the log has `pod_unschedulable` and the alert "Runner Pod cannot be scheduled" fires | The node's requests cannot fit it. The listener does not reclaim such a Pod; it waits until there is room and then gets scheduled | An occasional one needs no action. If the same Pod never gets scheduled, or the node clearly has room, read the `FailedScheduling` reason in `describe pod`: if it is not a resource shortage the template is wrong, so stop and investigate. To make it go away now, delete the Pod; the job on GitHub waits for the next runner |
+| The log has `pod_retries_exhausted`, and that scale set creates no more Pods | Three Pods of that scale set in a row were Failed or stuck in Pending | First find and fix why the Pods failed, using this table. Then restart the listener to reset the count: `sudo k3s kubectl -n ci-runners rollout restart deployment/ci-listener` |
+| The log has `pod_create_failed` with an `error` of `create secret jit-...` plus an admission message (`The listener may only ...`) | The Secret the listener tried to write does not satisfy `ci-listener-secrets` (the name does not start with `jit-`, or the type is not `Opaque`). A normal listener never does this | Stop and investigate: either `ci-scheduler/internal/kube/pod.go` and the admission rule disagree, or something is writing Secrets with the listener's identity |
+| The log has `pod_create_failed` with an admission message as `error` (`Pods created by the listener ...` or `The ... of Pods created by the listener ...`) | The Pod the listener tried to create does not satisfy the admission rule. Most common is `The image of Pods created by the listener must be the runner image ...`: after bundling only half was deployed, and the listener's `runnerImage` differs from the image in the admission rule | Rerun `make deploy-runner ENV=local`; both switch to the value in `bundle/ci-runner-image`. Any other message means the template in `pod.go` and the admission rule disagree: stop and investigate |
+| The log has `pod_create_failed` with `quota_rejected: true` | The ResourceQuota is full. Normally the hard max plus the listener and the probe fit exactly, so a full quota means extra Pods in the namespace (for example runners stuck in Terminating) | `sudo k3s kubectl -n ci-runners describe resourcequota ci-runners` and `get pods`. For Pods stuck in `Terminating`, see the next row |
+| A runner Pod is stuck in `Terminating` for a long time and holds a slot | The listener never force-deletes a Terminating Pod; it keeps counting it as held | First confirm that job has finished on GitHub (`gh run view`). Only then run `sudo k3s kubectl -n ci-runners delete pod <Pod> --grace-period=0 --force` on the host |
+| A runner Pod is in `ErrImageNeverPull` | The runner image is not in containerd: after bundling, `make deploy-runner` was not run to import it | Check whether `sudo k3s crictl images \| grep gh-self-runner-runner` has the tag in `bundle/ci-runner-image`. Rerun `make deploy-runner ENV=local` |
+
+## Alerts and probe
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| The alert "Runner cannot pick up jobs" fires and the probe's `result` is `timeout` | Runners do not pick up the probe job: the listener has a problem, or the job is queued | Check the listener as in [Listener crash-loops](#listener-crash-loops) and [Queueing or wrong concurrency](#queueing-or-wrong-concurrency). Probe jobs use the push priority, so they time out from queueing only when every slot has been taken for more than 15 minutes |
+| The alert "Probe is not running" fires | No `probe_cycle` for 20 minutes: the CronJob does not exist (no probe PAT was given at deploy and the playbook printed `[SKIPPED]`), its Pod does not start, the logs do not reach Loki, or a round has not finished yet (each repository may wait up to 15 minutes) | If "Runner cannot pick up jobs" also fires, check the listener as in that row first. If only this one fires, run `sudo k3s kubectl -n ci-runners get cronjob/ci-probe` and `sudo k3s kubectl -n ci-runners get pods -l app.kubernetes.io/component=probe`. Without the CronJob, make sure the encrypted file has the probe PAT (otherwise `make ci-pat-store FOR=probe`), then rerun `make deploy-runner ENV=local`; if the Pod runs, look at Alloy |
+| The probe's `result` is `dispatch_failed` with `http_status` 404 or 422 | That repository's default branch has no `ci-probe.yml`, or `github_runner_probe_refs` points to a branch that does not exist | `gh api 'repos/libterty/floci-bedrock-cli-demo-ci/contents/.github/workflows/ci-probe.yml?ref=main' --jq .name`. If it is missing, add it as in [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) |
+| The probe's `result` is `dispatch_failed` with `http_status` 401 or 403 | The probe PAT is no longer valid or lacks Actions write | Replace it as in [`runner-pool.md`](runner-pool.md#rotate-the-pats) (the probe needs no restart) |
+
+## Job fails on the runner
+
+| Symptom | Cause | How to confirm and fix |
+| --- | --- | --- |
+| A job fails on the runner and passes on GitHub-hosted | The runner image lacks a tool that `ubuntu-latest` preinstalls, or has a different version; runner Pods also have no docker | Look for `command not found` in the log. Add the tool as in [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md); jobs that need `docker run` stay on `ubuntu-latest` |
+| A job fails from an OOM kill | The job used more than 2Gi. Memory QoS slows it from about 1.9Gi, but past `memory.max` it is still killed | Rerun it. If it happens often, consider raising the per-Pod limit; `pod.go` and `github_runner_pod_resources` must change together, and the quota total still applies |
+| A job on the runner cannot resolve DNS | Runner Pods use only `1.1.1.1` and `8.8.8.8`, and the host cannot reach port 53 on either | On the host, run `dig @1.1.1.1 github.com` and `dig @8.8.8.8 github.com`. If both fail, the network blocks outbound DNS |
+| A job cannot resolve internal host names or cluster Services | Runners use public DNS and the NetworkPolicy blocks every private range, by design | Nothing to fix. CI jobs must not reach the internal network or services in the cluster |
+
+## When to stop
+
+Stop and do not work around it when:
+
+- Someone wants to deploy to a host outside `github_runner_environments`, or to skip preflight.
+- `inventories/*/ci-runner.vault`, `hosts.yml` or `host_vars/<host>.yml` shows up as staged in `git status`, or someone wants to `git add -f` the vault file.
+- A second `make deploy-site` reports unexpected `changed`, and you cannot tell who changed what.
+- Someone wants to remove a namespace finalizer by hand, edit the admission rules by hand, or delete a Secret in the cluster just to get a deploy through.
+- k3s does not start and the node stays NotReady, and turning Memory QoS off as in [`deploy.md`](deploy.md#turn-kubelet-memory-qos-on-or-off) does not help.
+- Someone wants to make a repository the pool serves public. Remove it from the pool first as in [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md), then change it. The private check only holds at the moment `make deploy-runner` runs; a repository made public afterwards is not stopped.
+- The isolation self-test has any `[FAIL]`, and someone wants to keep using the pool or set `CI_SELF_HOSTED` to `true`.
+- Someone wants jobs on the runner to use secrets, `write` permissions, docker, or to deploy.
+- A PAT was pasted into a chat, issue or anywhere that keeps it. Revoke it on GitHub at once, replace it as in [`runner-pool.md`](runner-pool.md#rotate-the-pats), and ask a repository admin to check **Settings → Actions → Runners** for unknown runners or scale sets.
+- GitHub shows a runner whose name is not `<repo>-push-<5 characters>` or `<repo>-pr-<5 characters>`, or a runner that is `online` with no matching Pod on the host.
+- `ci-runners` has a Secret other than `ci-listener-pat`, `ci-probe-pat` and `jit-<runner Pod>`.
+
+After stopping, keep the commands, their full output and `git log --oneline -1`, and open a Bug issue.

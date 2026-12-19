@@ -4,7 +4,7 @@
 
 這份文件負責主機這一層：部署的順序與每支 playbook 動手前的檢查、inventory 的必填值、在 Mac 上打包（bundle）與 airgap 匯入映像、k3s 本身的安裝與設定、kubelet 的 Memory QoS、套用 manifest 的方式，以及這個 repo 建的每個物件都帶的 label。
 
-Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；叢集裡的共用池（namespace `ci-runners`）見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)。操作步驟見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md)，決策理由見 [`../adr/`](../adr/README.zh-TW.md)。
+Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；叢集裡的共用池（namespace `ci-runners`）見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)。操作步驟見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md) 與 [`../operations/troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md)，決策理由見 [`../adr/`](../adr/README.zh-TW.md)。
 
 ## 概觀
 

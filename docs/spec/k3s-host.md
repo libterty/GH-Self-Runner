@@ -4,7 +4,7 @@
 
 This page covers the host layer: the deployment order and the checks each playbook runs before it changes anything, the required inventory values, building the bundle on the Mac and importing images airgapped, installing and configuring k3s itself, kubelet Memory QoS, how manifests are applied, and the label every object from this repository carries.
 
-Loki, Grafana and Alloy are in [`observability.md`](observability.md). The shared pool in the cluster (namespace `ci-runners`) is in [`ci-runner.md`](ci-runner.md). Operating steps are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md), and the reasons behind decisions are in [`../adr/`](../adr/).
+Loki, Grafana and Alloy are in [`observability.md`](observability.md). The shared pool in the cluster (namespace `ci-runners`) is in [`ci-runner.md`](ci-runner.md). Operating steps are in [`../operations/deploy.md`](../operations/deploy.md) and [`../operations/troubleshooting.md`](../operations/troubleshooting.md), and the reasons behind decisions are in [`../adr/`](../adr/).
 
 ## Overview
 

@@ -388,7 +388,7 @@ listener 與探測各有自己的 NetworkPolicy，不受上面這條影響：
 - `/etc/resolv.conf` 的 nameserver 剛好是 `1.1.1.1 8.8.8.8`，沒有 search domain。
 - `getent hosts api.github.com` 成功，連 `api.github.com:443` 成功。
 
-輸入怎麼填見[跑隔離的自我檢查](../operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查)。
+輸入怎麼填見[跑隔離的自我檢查](../operations/runner-pool.zh-TW.md#跑隔離的自我檢查)。
 
 ## 憑證
 
@@ -415,7 +415,7 @@ listener 與探測各有自己的 NetworkPolicy，不受上面這條影響：
 
 ### 換 PAT
 
-PAT 到期前、權限要調整，或懷疑外洩時，照[換 token](../operations/runner-pool.zh-TW.md#8-換-token)換：
+PAT 到期前、權限要調整，或懷疑外洩時，照[換掉 PAT](../operations/runner-pool.zh-TW.md#換掉-pat)換：
 
 1. 在 GitHub 建新的 PAT，用 `make ci-pat-store` 存進加密檔。
 2. 跑 `make deploy-runner ENV=<環境>`。PAT 的雜湊變了，Pod 範本的 annotation `gh-self-runner/pat-sha256` 跟著變，listener 重建。
@@ -475,7 +475,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | 拿掉一個 repo | 從 repo 清單拿掉，跑 `make deploy-runner` | listener 的設定少了那個 repo，listener 重建後不再連它的兩個 scale set。GitHub 上的兩個 scale set 不會自動刪 |
 | 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、探測、runner Pod、Secret、ConfigMap 都在裡面，最多等 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）。印出要到 GitHub 手動刪除的 scale set。最後清 Grafana 裡 CI 的內容：先刪五條告警規則並確認 Grafana 已經沒有，才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失後刪空的 `CI` 資料夾（細節見 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)；Grafana 不存在時只警告，Grafana 還是沒有 sidecar 的舊版時停下並要求先跑 `make deploy-observability`）。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼，所以加密檔弄丟或忘了 vault 密碼時仍然能移除 |
 
-GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。移除時 playbook 不碰 GitHub，由 repo admin 照[全部移除](../operations/runner-pool.zh-TW.md#11-全部移除)在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
+GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。移除時 playbook 不碰 GitHub，由 repo admin 照[全部移除](../operations/runner-pool.zh-TW.md#全部移除)在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
 
 **repo 要改成 public 之前，必須（MUST）先從共用池拿掉那個 repo。** public repo 的 fork PR 可以在 runner Pod 裡執行程式碼，而改成 public 這個動作本身不會有任何警告。部署時的 private 檢查只在跑 `make deploy-runner` 那一刻有效，之後才改成 public 的 repo 不會被擋。
 

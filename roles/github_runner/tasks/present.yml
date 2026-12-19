@@ -73,7 +73,7 @@
     fail_msg: >-
       No PAT for the listener (CI_LISTENER_PAT is not set and nothing was entered at the prompt): the listener cannot run without it, so
       nothing was deployed,
-      and neither the cluster nor the host was changed. Create a fine-grained PAT following docs/operations/runner-pool.zh-TW.md
+      and neither the cluster nor the host was changed. Create a fine-grained PAT following docs/operations/runner-pool.md#permissions-of-the-two-pats
       (select only the repos the shared pool serves; Administration write, Actions read), export CI_LISTENER_PAT and rerun.
     quiet: true
 

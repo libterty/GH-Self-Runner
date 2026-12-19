@@ -39,11 +39,6 @@ REQUIRED_SECTIONS = {
         "Grafana 的 dashboard 與告警 sidecar",
         "CI 內容的部署與移除",
     ),
-    "docs/operations/runner-pool.zh-TW.md": (
-        "跑隔離的自我檢查",
-        "全部移除",
-        "runner Pod 建不起來或卡住",
-    ),
 }
 
 

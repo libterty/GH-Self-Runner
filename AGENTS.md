@@ -106,8 +106,9 @@ As this project's AI coding tool, you must follow the additional conventions bel
 | 系統現況規格 | `docs/spec/` |
 | 架構決策 | `docs/adr/` |
 | 操作步驟（部署、維運、常見故障） | `docs/operations/` |
-| 部署本機環境與新主機、移除 | `docs/operations/deploy.zh-TW.md` |
-| 共用池的部署、日常檢查、調並行數、升版、換 token、回退、移除、常見故障 | `docs/operations/runner-pool.zh-TW.md` |
+| 合併後重新部署、只重跑一段、確認已生效、移除、換環境 | `docs/operations/deploy.md` |
+| 共用池的部署、日常檢查、調並行數、升版、換 PAT、回退、全部移除 | `docs/operations/runner-pool.md` |
+| 部署與共用池的常見故障、什麼時候要停下來 | `docs/operations/troubleshooting.md` |
 | 把一個 repo 加進共用池或拿掉 | `docs/getting-started/onboard-a-repository.zh-TW.md` |
 | 共用池的架構圖解 | `docs/concepts/architecture.zh-TW.md` |
 | 被服務的 repo 要放的 workflow 範本（探測、隔離的自我檢查） | `examples/consumer-workflows/` |

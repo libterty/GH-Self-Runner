@@ -12,9 +12,6 @@ docs/concepts/glossary.md
 docs/contributing/issues-and-labels.md
 docs/contributing/release.md
 docs/contributing/stacked-prs.md
-docs/operations/README.md
-docs/operations/deploy.md
-docs/operations/runner-pool.md
 README.md
 # The Chinese text is still in the English-named file for these (no .zh-TW.md yet).
 examples/consumer-workflows/README.md

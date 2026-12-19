@@ -1,5 +1,5 @@
 # Shared pool of self-hosted CI runners (roles/github_runner, deploy_runner.yml): the listener in the ci-runners namespace of k3s
-# and the runner Pods it creates on demand. See docs/spec/ci-runner.md for the spec and docs/operations/runner-pool.zh-TW.md for operations.
+# and the runner Pods it creates on demand. See docs/spec/ci-runner.md for the spec and docs/operations/runner-pool.md for operations.
 # The runner version is in versions.yml.
 
 # present deploys the shared pool; absent deletes the namespace and the cluster-scoped objects.

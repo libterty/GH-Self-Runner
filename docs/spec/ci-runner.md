@@ -4,7 +4,7 @@
 
 This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one repository, `libterty/floci-bedrock-cli-demo-ci`, in one environment, `local`.
 
-The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [`k3s-host.md`](k3s-host.md). Alloy, Loki, Grafana, and the CI alert rules and dashboard (deployed and removed by the `github_runner` role) are in [`observability.md`](observability.md#ci-alerts-and-dashboard), together with [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content). Operating steps are in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) and [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md); the reasons behind the design are in [`../adr/`](../adr/). Workflow templates for served repositories are in `examples/consumer-workflows/`.
+The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [`k3s-host.md`](k3s-host.md). Alloy, Loki, Grafana, and the CI alert rules and dashboard (deployed and removed by the `github_runner` role) are in [`observability.md`](observability.md#ci-alerts-and-dashboard), together with [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content). Operating steps are in [`../operations/runner-pool.md`](../operations/runner-pool.md) and [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md); the reasons behind the design are in [`../adr/`](../adr/). Workflow templates for served repositories are in `examples/consumer-workflows/`.
 
 ## Overview
 
@@ -388,7 +388,7 @@ A served repository keeps a copy of `runner-selftest.yml` (template in `examples
 - The nameservers in `/etc/resolv.conf` are exactly `1.1.1.1 8.8.8.8`, with no search domain.
 - `getent hosts api.github.com` succeeds, and a connection to `api.github.com:443` succeeds.
 
-What to enter as inputs is in [running the isolation self-test](../operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查).
+What to enter as inputs is in [running the isolation self-test](../operations/runner-pool.md#run-the-isolation-self-test).
 
 ## Credentials
 
@@ -415,7 +415,7 @@ What to enter as inputs is in [running the isolation self-test](../operations/ru
 
 ### Rotating PATs
 
-Before a PAT expires, when its permissions change, or when a leak is suspected, rotate it as in [rotating the tokens](../operations/runner-pool.zh-TW.md#8-換-token):
+Before a PAT expires, when its permissions change, or when a leak is suspected, rotate it as in [rotating the PATs](../operations/runner-pool.md#replace-the-pats):
 
 1. Create a new PAT on GitHub and store it in the vault file with `make ci-pat-store`.
 2. Run `make deploy-runner ENV=<env>`. The PAT hash changes, so the Pod template annotation `gh-self-runner/pat-sha256` changes and the listener is recreated.
@@ -475,7 +475,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | Remove one repository | Take it out of the repository list and run `make deploy-runner` | The listener config no longer has that repository; after the listener is recreated it no longer connects to the repository's two scale sets. The two scale sets on GitHub are not deleted automatically |
 | Remove everything | `make remove-runner ENV=<env>` (`deploy_runner.yml -e github_runner_state=absent`) | Deletes the whole `ci-runners` namespace (the listener, probe, runner Pods, Secrets and ConfigMaps are all in it; waits up to 300 seconds), then the PriorityClass `ci-runner-low`, the ValidatingAdmissionPolicies and Bindings `ci-runner-pod-template` and `ci-listener-secrets`, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`. If the host still has the AppArmor profile `/etc/apparmor.d/ci-runner` from an old version, it is deleted (unloaded first if the kernel has AppArmor and the profile was loaded; skipped otherwise). It prints the scale sets to delete by hand on GitHub. Last, it cleans the CI content out of Grafana: it deletes the five alert rules and confirms Grafana no longer has them before deleting the alert and dashboard ConfigMaps, then waits for the dashboard to disappear and deletes the empty `CI` folder (details in [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content); if Grafana does not exist it only warns, and if Grafana is still an old version without sidecars it stops and asks for `make deploy-observability` first). It needs no PAT, does not read the PAT vault file and does not ask for the vault password, so removal still works when the vault file is lost or the vault password forgotten |
 
-Scale sets on GitHub can only be deleted with a token that has Administration write. Removal does not touch GitHub; a repository admin deletes them on the web as in [removing everything](../operations/runner-pool.zh-TW.md#11-全部移除). A scale set left behind receives no jobs without a listener; it just stays on the repository's Runners page.
+Scale sets on GitHub can only be deleted with a token that has Administration write. Removal does not touch GitHub; a repository admin deletes them on the web as in [removing everything](../operations/runner-pool.md#remove-everything). A scale set left behind receives no jobs without a listener; it just stays on the repository's Runners page.
 
 **Before a repository is made public, it MUST be removed from the pool first.** Fork pull requests of a public repository can run code in runner Pods, and making a repository public gives no warning. The private check at deployment only holds at the moment `make deploy-runner` runs; a repository made public afterwards is not stopped.
 

@@ -196,7 +196,7 @@ groups:
           component: ci-runner
         annotations:
           summary: "A runner Pod has been Pending for over 30 minutes because no node fits it (pod_unschedulable)"
-          description: "The listener does not reclaim a runner Pod that cannot be scheduled, so it keeps holding a slot. Once a Pod has been Pending for over 30 minutes, the listener prints pod_unschedulable every 30 minutes. An occasional hit at peak is normal (the node's requests cannot fit 20 runners); the same Pod showing up repeatedly means the Pod template or the node has a problem. Follow docs/operations/runner-pool.zh-TW.md〈runner Pod 建不起來或卡住〉."
+          description: "The listener does not reclaim a runner Pod that cannot be scheduled, so it keeps holding a slot. Once a Pod has been Pending for over 30 minutes, the listener prints pod_unschedulable every 30 minutes. An occasional hit at peak is normal (the node's requests cannot fit 20 runners); the same Pod showing up repeatedly means the Pod template or the node has a problem. Follow docs/operations/troubleshooting.md#runner-pod-stuck."
         data:
           - refId: A
             relativeTimeRange: {from: 900, to: 0}
