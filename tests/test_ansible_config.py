@@ -38,6 +38,7 @@ def test_ansible_lint_excludes_role_files_and_generated_copies():
         "bundle/images.yml",
         ".claude/skills/x/SKILL.md",
         ".rulesync/rules/overview.md",
+        ".agents/x",
     ):
         assert any(fnmatch.fnmatch(path, pattern.rstrip("/") + "/*") for pattern in excluded), (
             f"{path} 沒被 .ansible-lint 排除"

@@ -123,6 +123,19 @@ def test_rulesync_outputs_exist_and_claude_md_is_generated_from_overview():
     assert (ROOT / ".cursor" / "rules").is_dir()
 
 
+def test_agents_md_is_generated_from_overview_like_claude_md():
+    agents_md = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    claude_md = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "由 rulesync 從 .rulesync/rules/overview.md 產生" in agents_md
+
+    def body(text):
+        return text.split("-->", 1)[1].strip()
+
+    assert body(agents_md) == body(claude_md)
+    assert (ROOT / ".agents" / "memories" / "working-agreements.md").is_file()
+    assert ".agents/memories/working-agreements.md" in agents_md
+
+
 def test_claude_settings_disable_co_authored_by():
     settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
     assert settings == {"includeCoAuthoredBy": False}

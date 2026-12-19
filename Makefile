@@ -47,7 +47,7 @@ help:
 	@echo "日常"
 	@echo "  make format          ruff 自動修正與排版"
 	@echo "  make test            跑 pytest"
-	@echo "  make rulesync        從 .rulesync/ 重產 CLAUDE.md、.claude/、.cursor/"
+	@echo "  make rulesync        從 .rulesync/ 重產 CLAUDE.md、AGENTS.md、.agents/、.claude/、.cursor/"
 	@echo "  make docs            重產 PRD、spec、ADR 三個看板（會拔掉已實作 PRD 的施工標籤）"
 	@echo ""
 	@echo "提交前"
@@ -118,10 +118,10 @@ rulesync:
 # 注意：rulesync 會刪掉 .claude/skills/ 裡沒有來源的 skill，個人 skill 請放 ~/.claude/skills/。
 rulesync-check:
 	npx -y rulesync@$(RULESYNC_VERSION) generate
-	@if ! git diff --quiet -- CLAUDE.md .claude .cursor \
-		|| [ -n "$$(git ls-files --others --exclude-standard -- CLAUDE.md .claude .cursor)" ]; then \
-		git status --short -- CLAUDE.md .claude .cursor; \
-		echo "rulesync-check：產出跟暫存區不一致。改 .rulesync/ 之後跑 make rulesync，把產出 git add 進來一起 commit；不要直接改 CLAUDE.md 或 .claude/ 底下的副本。"; \
+	@if ! git diff --quiet -- CLAUDE.md AGENTS.md .agents .claude .cursor \
+		|| [ -n "$$(git ls-files --others --exclude-standard -- CLAUDE.md AGENTS.md .agents .claude .cursor)" ]; then \
+		git status --short -- CLAUDE.md AGENTS.md .agents .claude .cursor; \
+		echo "rulesync-check：產出跟暫存區不一致。改 .rulesync/ 之後跑 make rulesync，把產出 git add 進來一起 commit；不要直接改 CLAUDE.md、AGENTS.md 或 .claude/、.agents/ 底下的副本。"; \
 		exit 1; \
 	fi
 
