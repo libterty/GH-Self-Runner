@@ -9,9 +9,6 @@ docs/README.md
 docs/getting-started/onboard-a-repository.md
 docs/concepts/architecture.md
 docs/concepts/glossary.md
-docs/contributing/issues-and-labels.md
-docs/contributing/release.md
-docs/contributing/stacked-prs.md
 docs/operations/README.md
 docs/operations/deploy.md
 docs/operations/runner-pool.md
