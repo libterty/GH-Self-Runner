@@ -11,13 +11,16 @@ import re
 import subprocess
 from fnmatch import fnmatchcase
 
+import pytest
 from helpers import ROOT
 
-# CJK ideographs (incl. extension A and compatibility), CJK symbols and punctuation (U+3000-303F),
-# kana and hangul, and half/full-width forms (U+FF00-FFEF).
+# CJK ideographs (incl. extension A, compatibility and the supplementary planes), CJK symbols and
+# punctuation (U+3000-303F), kana, bopomofo, hangul syllables and jamo (incl. compatibility and
+# extended jamo), and half/full-width forms (U+FF00-FFEF).
 CJK = re.compile(
-    "[\u2e80-\u2fdf\u3000-\u30ff\u3100-\u312f\u3400-\u4dbf\u4e00-\u9fff"
-    "\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]"
+    "[\u1100-\u11ff\u2e80-\u2fdf\u3000-\u30ff\u3100-\u312f\u3130-\u318f"
+    "\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f\uac00-\ud7af\ud7b0-\ud7ff"
+    "\uf900-\ufaff\uff00-\uffef\U00020000-\U0003134f]"
 )
 
 # The link text of the language switch line on every English page (the name of the language in
@@ -80,3 +83,28 @@ def test_tracked_tree_is_english_only():
     print(f"english-only guard: scanned {scanned} files, {len(offenders)} offending lines")
     assert scanned > 0
     assert not offenders, "non-English text found:\n" + "\n".join(offenders)
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [
+        "\u4e2d\u6587",  # Han
+        "\U00020000",  # supplementary Han (extension B)
+        "\u3042",  # hiragana
+        "\u30ab",  # katakana
+        "\u3105",  # bopomofo
+        "\ud55c",  # hangul syllable
+        "\u1112\u1161\u11ab",  # decomposed hangul jamo
+        "\u314e",  # hangul compatibility jamo
+        "\ua960",  # hangul jamo extended-A
+        "\ud7b0",  # hangul jamo extended-B
+        "\u3001",  # CJK punctuation
+        "\uff08",  # full-width form
+    ],
+)
+def test_the_pattern_catches_every_supported_script(sample: str) -> None:
+    assert CJK.search(f"text {sample} text")
+
+
+def test_the_pattern_lets_plain_english_through() -> None:
+    assert not CJK.search("Plain English, with punctuation (and digits 123) - fine.")
