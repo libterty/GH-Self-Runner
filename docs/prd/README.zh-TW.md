@@ -4,13 +4,13 @@
 
 PRD 記錄**一次變更要做什麼、不做什麼、怎樣算做完**。它是一份需求提案，不描述系統現況：現況在 [`../spec/`](../spec/README.zh-TW.md)，決策理由在 [`../adr/`](../adr/README.zh-TW.md)。
 
-PRD 只用英文寫，沒有 `.zh-TW.md` 翻譯。只有這份 README 與 [playbook](./playbook.md) 有繁體中文頁。
+PRD 只用英文寫，沒有 `.zh-TW.md` 翻譯。只有這份 README 與 [playbook](./playbook.zh-TW.md) 有繁體中文頁。
 
 PRD 定案（`confirmed`）之後不再改需求內容，需求變了就開一份新的 PRD。定案後只能改兩樣東西：frontmatter 的 status，以及 `align-spec` 收尾時註明哪些已完成、哪些還沒做。
 
 ## 建檔
 
-- 用 `create-prd` skill 建立，或複製 [`_template.md`](./_template.md)（只有英文）。提問清單與邊界審查見 [`playbook.md`](./playbook.md)。
+- 用 `create-prd` skill 建立，或複製 [`_template.md`](./_template.md)（只有英文）。提問清單與邊界審查見 [`playbook.zh-TW.md`](./playbook.zh-TW.md)。
 - 檔名 `YYYY-MM-DD-<kebab-case>.md`，日期是建檔日。**檔名是主鍵，建立後不能改名也不能刪除**：spec、ADR、其他 PRD 都用檔名指向它，改了不會報錯，只會留下死連結。寫錯要作廢就把 status 改成 `withdrawn`。
 - 送出前跑 `bash scripts/docs-governance-prd.sh validate <檔案>`。
 

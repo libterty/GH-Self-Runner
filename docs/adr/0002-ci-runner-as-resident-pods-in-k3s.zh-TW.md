@@ -12,7 +12,7 @@ notes: "repo admin 仍能讓自己改過的 workflow 在 runner Pod 裡執行，
 
 ## Context and Problem Statement
 
-[ADR-0001](0001-self-hosted-ci-runner-on-a-shared-host.zh-TW.md) 把 runner 做成 正式主機 上的 systemd 服務。2026-12-10 裝上主機、隔離自我檢查全過之後，提出者確認部署形式不對：要的是跑在 k3s 裡、k9s 看得到，之後其他 repo 也能照同一套規則加進來（原 repo 的 PRD `2026-12-10-k3s-ci-runner`）。主機上的 runner 已經移除並向 GitHub 註銷。
+[ADR-0001](0001-self-hosted-ci-runner-on-a-shared-host.zh-TW.md) 把 runner 做成正式主機上的 systemd 服務。2026-12-10 裝上主機、隔離自我檢查全過之後，提出者確認部署形式不對：要的是跑在 k3s 裡、k9s 看得到，之後其他 repo 也能照同一套規則加進來（原 repo 的 PRD `2026-12-10-k3s-ci-runner`）。主機上的 runner 已經移除並向 GitHub 註銷。
 
 要決定的是：runner 在叢集裡用什麼方式跑、誰持有能向 GitHub 註冊 runner 的憑證、映像從哪裡來，以及 ADR-0001 的哪些決定沿用。
 

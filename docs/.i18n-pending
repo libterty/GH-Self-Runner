@@ -20,5 +20,4 @@ docs/spec/k3s-host.md
 docs/spec/observability.md
 README.md
 # The Chinese text is still in the English-named file for these (no .zh-TW.md yet).
-docs/prd/playbook.md
 examples/consumer-workflows/README.md
