@@ -49,9 +49,12 @@ security:
 - **No privileged triggers.** No workflow in this repository, and no example
   workflow in `examples/consumer-workflows/`, uses `pull_request_target` or
   `workflow_run`. `tests/test_ci_workflow.py` enforces this too.
-- **Secrets and encrypted files are never committed.** The PATs live only in an
-  ansible-vault file on the operator's machine, and the vault password never
-  leaves that machine. Real inventories are ignored by git. The encrypted file
+- **Secrets and encrypted files are never committed.** On the operator's
+  machine the PATs are stored only in an ansible-vault file, and the vault
+  password never leaves that machine. At deploy time the playbook copies them
+  into the cluster as the Secrets `ci-listener-pat` and `ci-probe-pat`, which
+  only the listener and the probe mount; rotating a PAT means updating it in
+  both places. Real inventories are ignored by git. The encrypted file
   stays out of the repository as well, because a public encrypted file can be
   brute-forced offline. `make hygiene-check` rejects tracked files that contain
   a GitHub token or an ansible-vault header.
