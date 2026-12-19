@@ -6,7 +6,7 @@ What credentials a deployment needs, where each one is kept, and what must never
 
 ## The two PATs
 
-Both are fine-grained PATs, created on the account that owns the served repositories, with Repository access limited to the served repositories (today `floci-bedrock-cli-demo-ci`):
+Both are fine-grained PATs, created on the account that owns the served repositories, with Repository access limited to the served repositories (the repositories in `github_runner_repos`):
 
 | PAT | Key in the vault file | Environment variable (without a vault file) | Permissions | Secret in the cluster |
 |---|---|---|---|---|

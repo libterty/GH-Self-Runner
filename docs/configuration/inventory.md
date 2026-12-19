@@ -15,11 +15,23 @@ Each environment is a directory under `inventories/`; its name is the `ENV` that
 | `inventories/<env>/hosts.example.yml` | Yes | Example inventory. Copy it to `hosts.yml` and fill in the connection |
 | `inventories/<env>/hosts.yml` | No | The real inventory: host name, `ansible_host`, `ansible_user`. The host must sit under the `<env>` group, or `group_vars/<env>.yml` does not apply; the preflight of `site.yml` stops when it is not |
 | `inventories/<env>/host_vars/<host>.example.yml` | Yes | Example host_vars. Copy it to `<host>.yml`. Its name differs from the host name on purpose, so Ansible never loads it as real host_vars |
-| `inventories/<env>/host_vars/<host>.yml` | No | Values for that host alone that should not be public |
+| `inventories/<env>/host_vars/<host>.yml` | No | Values for that host alone that should not be public, including the repository list (`github_runner_repos`) |
 | `inventories/<env>/group_vars/<env>.yml` | Yes | Settings shared by the environment (host architecture, resources). No host addresses or user names |
 | `inventories/<env>/ci-runner.vault` | No | The encrypted PATs, see [`secrets.md`](secrets.md) |
 
 When `ENV` is missing, the environment does not exist, or `hosts.yml` or a filled-in host_vars file is missing, `make deploy-*` stops before calling Ansible and says what is missing.
+
+## The repository list
+
+The repositories the pool serves are private, so their names stay out of version control. `github_runner_repos` defaults to an empty list in `group_vars/all/github_runner.yml`, and each environment sets the real list in its host_vars file. For `local`, copy `inventories/local/host_vars/gh-self-runner-local.example.yml` to `gh-self-runner-local.yml` and replace the example entry:
+
+```yaml
+github_runner_repos:
+  - name: <repo>                            # the repository name on GitHub, lowercase
+    url: https://github.com/<owner>/<repo>  # repository level, not organization level
+```
+
+`roles/github_runner/tasks/validate.yml` stops `deploy_runner.yml` while the list is empty or an entry is invalid. Settings that name a repository go in the same file: `github_runner_probe_refs`, and a `repoMax` entry (copy the whole `github_runner_listener_settings` there, because Ansible does not merge dicts). The alert `ci-runner-probe-failing` is generated from this list at deployment, so adding a repository is this edit plus `make deploy-runner`; the full procedure is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md#step-5--add-the-repository-to-the-list).
 
 ## Where overrides go
 

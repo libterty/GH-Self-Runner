@@ -16,7 +16,7 @@ from typing import Any
 
 import celpy
 import pytest
-from helpers import ROOT, group_vars, render_docs
+from helpers import ROOT, group_vars, pool_vars, render_docs
 
 Doc = dict[str, Any]
 LISTENER = "system:serviceaccount:ci-runners:ci-listener"
@@ -27,7 +27,7 @@ POD_NAME = "runner-abc12"
 def _docs(**overrides: Any) -> list[Doc]:
     values = {
         **group_vars("main.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "github_runner_image": "gh-self-runner-runner:2.338.2-0123456789ab",
     }
     values.update(overrides)
@@ -151,7 +151,7 @@ def test_every_secret_write_the_listener_role_grants_is_covered_by_the_policy() 
     values = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "github_runner_tools_image": "gh-self-runner-tools:0123456789ab",
         "github_runner_image": "gh-self-runner-runner:2.338.2-0123456789ab",
         "github_runner_node_ip": "192.0.2.10",

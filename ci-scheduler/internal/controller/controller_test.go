@@ -560,7 +560,7 @@ func TestNewRejectsBadConfig(t *testing.T) {
 
 func TestScaleSetName(t *testing.T) {
 	for _, tc := range []struct{ prefix, repo, kind, want string }{
-		{"", "libterty/floci-bedrock-cli-demo-ci", "push", "floci-bedrock-cli-demo-ci-push"},
+		{"", "example-org/example-repo", "push", "example-repo-push"},
 		{"x-", "o/Demo_Repo.Cli", "pr", "x-demo-repo-cli-pr"},
 	} {
 		if got := ScaleSetName(tc.prefix, tc.repo, tc.kind); got != tc.want {

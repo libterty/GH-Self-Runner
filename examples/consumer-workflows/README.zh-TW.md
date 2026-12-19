@@ -2,7 +2,7 @@
 
 # 被服務的 repo 用的 workflow 範本
 
-這裡的兩支 workflow 不在這個 repo 執行，要複製到**被共用池服務的 repo**（例如 `libterty/floci-bedrock-cli-demo-ci`）的 `.github/workflows/`。這個 repo 自己的 CI 一律跑在 `ubuntu-latest`，不上共用池。
+這裡的兩支 workflow 不在這個 repo 執行，要複製到**被共用池服務的 repo**的 `.github/workflows/`。這個 repo 自己的 CI 一律跑在 `ubuntu-latest`，不上共用池。
 
 | 檔案 | 做什麼 | 什麼時候跑 |
 |---|---|---|
@@ -13,7 +13,7 @@
 
 ## 複製之後要改的地方
 
-1. **scale set 名稱。** 範本以驗證 repo 為例，寫的是 `floci-bedrock-cli-demo-ci-push` 與 `floci-bedrock-cli-demo-ci-pr`。換成 `<你的 repo 名稱>-push` 與 `<你的 repo 名稱>-pr`；名稱要跟 `group_vars/all/github_runner.yml` 的 `github_runner_repos` 裡那一筆的 `name` 一致。
+1. **scale set 名稱。** 範本用佔位 repo `example-repo`，寫的是 `example-repo-push` 與 `example-repo-pr`。換成 `<你的 repo 名稱>-push` 與 `<你的 repo 名稱>-pr`；名稱要跟 `github_runner_repos` 裡那一筆的 `name` 一致，這份清單設在 GH-Self-Runner 不進版控的 `inventories/<環境>/host_vars/<主機>.yml`。
 2. 其他都不要改。`ci-probe.yml` 的檔名、`run-name` 與 `probe_id` 輸入是跟探測之間的合約，改了探測會回 `dispatch_failed` 或找不到它的 run。
 
 ## 在 self-hosted 與 GitHub-hosted 之間切換

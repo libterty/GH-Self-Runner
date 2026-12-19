@@ -36,6 +36,7 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | --- | --- | --- |
 | 停在 `Check that this inventory is an environment GH-Self-Runner deploys to` | `ENV` 指的目錄名稱不在 `github_runner_environments` | 確認 `ENV=` 打對。新環境要先開 PR 加進清單、合併 |
 | 停在 `Check that the host is in the group named after its environment` | `hosts.yml` 的主機直接放在 `all.hosts`，或放在別的 group，所以 `group_vars/<環境>.yml` 沒有載入 | 照 `hosts.example.yml` 把主機移到 `all.children.<環境>.hosts` 底下 |
+| `deploy_runner.yml` 停在 `Check each repo in the list` | `github_runner_repos` 是空的（`group_vars/all/github_runner.yml` 的預設值是 `[]`），或有一筆的 `name`、`url` 不合格。清單只設在不進版控的 `inventories/<環境>/host_vars/<主機>.yml` | 照 [repo 清單](../configuration/inventory.zh-TW.md#repo-清單) 把被服務的 repo 加進那個檔案 |
 | 停在 `Check the values every host must set` | `host_arch` 不是 `bundle_host_archs` 裡的值、`image_arch` 不是 `amd64` 或 `arm64`，或 `lgtm_min_free_gb` 不是數字 | 看 `group_vars/<環境>.yml`、`host_vars` 與 `-e` 傳的值 |
 | 停在 `Check that the host has the CPU architecture host_arch says` | 主機實際的架構跟 `host_arch` 不符：`group_vars/<環境>.yml` 寫錯，或連到了別台主機 | 在主機上跑 `uname -m`（`aarch64` 是 arm64、`x86_64` 是 amd64），跟訊息裡的 `host_arch` 比 |
 | 停在 `Stop when there is not enough free disk space for the observability stack` | local-path 目錄 `/var/lib/rancher/k3s/storage` 所在的檔案系統剩不到 `lgtm_min_free_gb`（預設 25 GB）。這時什麼都還沒改 | 在主機上跑 `df -h /var/lib/rancher/k3s`。清出空間，或確認空間夠之後在 `group_vars/<環境>.yml` 調低 `lgtm_min_free_gb`（`local` 是 10） |
@@ -107,7 +108,7 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | --- | --- | --- |
 | 告警「Runner cannot pick up jobs」Firing，探測的 `result` 是 `timeout` | runner 接不到探測 job：listener 有問題，或 job 在排隊 | 照 [listener 起不來或一直重啟](#listener-起不來或一直重啟)與 [CI 排隊或並行數不對](#ci-排隊或並行數不對)查 listener。探測 job 走 push 那一級，只有名額全被佔滿 15 分鐘以上才會因為排隊而逾時 |
 | 告警「Probe is not running」Firing | 20 分鐘內沒有 `probe_cycle`：CronJob 不在（部署時沒給探測的 PAT，playbook 印了 `[SKIPPED]`）、Pod 起不來、log 沒進 Loki，或一輪還沒跑完（每個 repo 最多等 15 分鐘） | 「Runner cannot pick up jobs」也在響時，先照那一列查 listener。只有這條在響時，跑 `sudo k3s kubectl -n ci-runners get cronjob/ci-probe` 與 `sudo k3s kubectl -n ci-runners get pods -l app.kubernetes.io/component=probe`。沒有 CronJob 就確認加密檔裡有探測的 PAT（沒有就 `make ci-pat-store FOR=probe`），再重跑 `make deploy-runner ENV=local`；Pod 有在跑就看 Alloy |
-| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 404 或 422 | 那個 repo 的預設分支上沒有 `ci-probe.yml`，或 `github_runner_probe_refs` 指到不存在的分支 | `gh api 'repos/libterty/floci-bedrock-cli-demo-ci/contents/.github/workflows/ci-probe.yml?ref=main' --jq .name`。沒有就照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 補上 |
+| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 404 或 422 | 那個 repo 的預設分支上沒有 `ci-probe.yml`，或 `github_runner_probe_refs` 指到不存在的分支 | `gh api 'repos/<owner>/<repo>/contents/.github/workflows/ci-probe.yml?ref=main' --jq .name`。沒有就照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 補上 |
 | 探測的 `result` 是 `dispatch_failed`，`http_status` 是 401 或 403 | 探測的 PAT 失效或少了 Actions 寫入 | 照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat) 換掉（探測不用重啟） |
 
 ## job 在 runner 上失敗

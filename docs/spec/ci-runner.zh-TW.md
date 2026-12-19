@@ -2,7 +2,7 @@
 
 # CI 的 self-hosted runner 共用池
 
-這份文件負責共用池本身：k3s 裡 namespace `ci-runners` 的 listener、依需求建出來的 runner Pod 與探測 CronJob。內容包括部署、job 怎麼排程與佔用名額、權限、隔離、伸縮、升版、回退與移除；被服務的 repo 怎麼在共用池與 GitHub-hosted runner 之間切換；listener 與探測的 PAT 怎麼加密放在管理者的 Mac、怎麼交給部署。目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`，環境只有 `local`。
+這份文件負責共用池本身：k3s 裡 namespace `ci-runners` 的 listener、依需求建出來的 runner Pod 與探測 CronJob。內容包括部署、job 怎麼排程與佔用名額、權限、隔離、伸縮、升版、回退與移除；被服務的 repo 怎麼在共用池與 GitHub-hosted runner 之間切換；listener 與探測的 PAT 怎麼加密放在管理者的 Mac、怎麼交給部署。目前服務的 repo 只有一個 private 的驗證 repo，環境只有 `local`。
 
 主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)。Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard（由 `github_runner` role 部署與移除）見 [`observability.zh-TW.md`](observability.zh-TW.md#ci-的告警與-dashboard)，以及 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)。操作步驟見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) 與 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；設計的理由見 [`../adr/`](../adr/README.zh-TW.md)。給被服務的 repo 用的 workflow 範本在 [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.zh-TW.md)。
 
@@ -16,8 +16,8 @@ runner Pod 以非 root 執行、沒有任何 capability、沒有 Kubernetes 憑�
 
 | 名詞 | 意思 |
 |---|---|
-| 被服務的 repo | 把 CI 跑在共用池上的 repo，列在 repo 清單裡。一定要是 private。目前只有 `libterty/floci-bedrock-cli-demo-ci`。 |
-| scale set | 在 GitHub 上註冊的一組 repo 層級的 runner（runner scale set），名稱同時是 workflow `runs-on` 用的唯一標籤。每個 repo 兩個：`<repo>-push` 與 `<repo>-pr`，目前是 `floci-bedrock-cli-demo-ci-push`、`floci-bedrock-cli-demo-ci-pr`。不用 org 層級權限。 |
+| 被服務的 repo | 把 CI 跑在共用池上的 repo，列在 repo 清單裡。一定要是 private。目前只有一個驗證 repo，名稱不寫進這個 repo。 |
+| scale set | 在 GitHub 上註冊的一組 repo 層級的 runner（runner scale set），名稱同時是 workflow `runs-on` 用的唯一標籤。每個 repo 兩個：`<repo>-push` 與 `<repo>-pr`，例如 `example-repo-push`、`example-repo-pr`。不用 org 層級權限。 |
 | listener | `ci-runners` 裡的 Deployment `ci-listener`（1 個副本），程式在 `ci-scheduler/cmd/listener`。用 GitHub 官方的 `actions/scaleset` Go client 連著每個 scale set，用 REST 查排隊中的 job，決定空出的名額給哪個 scale set，建立與刪除 runner Pod。 |
 | runner | 只接一個 job 的 runner Pod（JIT runner）。GitHub 把 job 指派給某個 scale set 之後，listener 向那個 scale set 要一份 JIT 設定建 Pod；runner 跑完一個 job 就向 GitHub 註銷，Pod 結束後被 listener 刪掉。Pod 名稱是 `<scale set 名稱>-<5 碼十六進位>`，GitHub 上看到的 runner 名稱就是這個。 |
 | JIT 設定 | listener 為每個 runner Pod 向 GitHub 要的一次性設定，放在 Secret `jit-<Pod 名稱>`，只以環境變數 `ACTIONS_RUNNER_INPUT_JITCONFIG` 交給 runner，不進進入點的 argv。JIT 設定不綁特定 job，runner 接的是那個 scale set 上已指派的 job。 |
@@ -27,7 +27,7 @@ runner Pod 以非 root 執行、沒有任何 capability、沒有 Kubernetes 憑�
 | 名額上限 | listener 目前允許的 runner 數，跟著節點使用率在最小值與硬上限之間調整，見[容量跟著節點使用率伸縮](#容量跟著節點使用率伸縮)。 |
 | 名額 | 共用池裡的一個 runner 位置。listener 分給某個 scale set 的那一刻開始佔用，runner Pod 從 API server 消失之後才釋放。 |
 | 優先級（job 的） | listener 分名額用的兩級：push 優先於 PR。job 屬於哪一級由 workflow 的 `runs-on` 選哪個 scale set 決定：`push` 與 `workflow_dispatch` 進 `<repo>-push`，其他事件（`pull_request`、`schedule`）進 `<repo>-pr`。跟 Kubernetes 的 PriorityClass 無關。 |
-| repo 清單 | `group_vars/all/github_runner.yml` 的 `github_runner_repos`，每筆有 `name`（跟 GitHub 上的 repo 名稱相同，小寫）與 `url`。沒有 Pod 數：同時幾個 runner 由硬上限與名額上限決定。 |
+| repo 清單 | `github_runner_repos`，每個環境設在不進版控的 `inventories/<環境>/host_vars/<主機>.yml`；`group_vars/all/github_runner.yml` 的預設值是空清單。每筆有 `name`（跟 GitHub 上的 repo 名稱相同，小寫）與 `url`。沒有 Pod 數：同時幾個 runner 由硬上限與名額上限決定。 |
 | 允許的環境 | `group_vars/all/github_runner.yml` 的 `github_runner_environments`：inventory 目錄名稱，目前只有 `local`。其他 inventory，`deploy_runner.yml` 與 `site.yml` 的 preflight 都會停下。 |
 | 切換開關 | `CI_SELF_HOSTED`，被服務的 repo 自己的 repo variable。值是 `true` 時，那個 repo 的 job 跑在共用池；其他值或沒設時全部跑在 `ubuntu-latest`。 |
 | repo admin | 在 GitHub 上對某個 repo 有 admin 權限的人，能改 repo variable、管理 scale set。跟「管理者」（在 Mac 上跑 playbook、在主機上有 sudo 的人）不同。 |
@@ -53,12 +53,12 @@ runner Pod 以非 root 執行、沒有任何 capability、沒有 Kubernetes 憑�
 | `ci-probe.yml` 的 `probe` | 同上（`workflow_dispatch`，所以進 `<repo>-push`） | `ubuntu-latest` |
 | `runner-selftest.yml` 的 `selftest` | `<repo>-push`（不看開關） | `<repo>-push` |
 
-- `runs-on` 的寫法（取自 `examples/consumer-workflows/ci-probe.yml`，以驗證用的 repo 為例，其他 repo 只換 scale set 名稱）：
+- `runs-on` 的寫法（取自 `examples/consumer-workflows/ci-probe.yml`，用佔位 repo `example-repo`，實際的 repo 只換 scale set 名稱）：
 
   ```yaml
   runs-on: >-
     ${{ vars.CI_SELF_HOSTED != 'true' && 'ubuntu-latest' ||
-    (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && 'floci-bedrock-cli-demo-ci-push' || 'floci-bedrock-cli-demo-ci-pr') }}
+    (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && 'example-repo-push' || 'example-repo-pr') }}
   ```
 
   **事件與 scale set 的對應寫在被服務 repo 的 workflow 裡，listener 檢查不到：寫錯時 job 照樣跑，只是進到另一級，不會有任何錯誤。**
@@ -76,7 +76,7 @@ listener 建 runner Pod 時，把 runner 映像的名稱加 tag 寫進環境變�
 GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deploy-runner ENV=local`，THEN 依序：
 
 1. 在 Mac 上讀 PAT 加密檔（見 [PAT 從哪裡來](#pat-從哪裡來)）。
-2. 檢查 repo 清單（名稱格式、不重複、跟 URL 的 repo 名稱相同）與資源總額（見[資源上限](#資源上限)），放不進就停下，什麼都還沒改。
+2. 檢查 repo 清單（不是空的、名稱格式、不重複、跟 URL 的 repo 名稱相同）與資源總額（見[資源上限](#資源上限)），放不進就停下，什麼都還沒改。
 3. 不帶憑證讀 `https://api.github.com/repos/<owner>/<repo>`，回 404 才當成 private。回 200 代表 public；其他狀態碼（含 403 的 rate limit）或連不上也停下，什麼都不部署。
 4. 依序從加密檔、環境變數 `CI_LISTENER_PAT`、不回顯的提示取得 listener 的 PAT。都沒有就停下，叢集與主機都沒有改。
 5. 確認 Grafana 有 dashboard 與告警的 sidecar（唯讀）。沒有就停下，要求先跑 `make deploy-observability`。
@@ -87,7 +87,7 @@ GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deplo
 10. 以 server-side apply 經 stdin 建 Secret `ci-listener-pat`。
 11. 套用 listener 的 ServiceAccount、Role、ClusterRole、ConfigMap `ci-listener-config` 與 Deployment `ci-listener`。設定的 sha256 與 listener 的 PAT 的 sha256 各放一個 Pod 範本的 annotation（`gh-self-runner/config-sha256`、`gh-self-runner/pat-sha256`，PAT 的雜湊在 `no_log` 的 task 裡算），任一個改了，Deployment 就重建 listener。listener 只在啟動時讀一次 PAT，所以換 PAT 一定要重建。
 12. 探測：同樣依序從加密檔、`CI_PROBE_PAT`、提示取得探測的 PAT。都沒有就印一行 `[SKIPPED]`、不部署探測，叢集裡已有的探測維持原狀；有的話建 Secret `ci-probe-pat` 與 CronJob `ci-probe`。
-13. 把 CI 的 dashboard 與告警規則以 ConfigMap 放進 `monitoring`，由 Grafana 的 sidecar 載入。
+13. 用 repo 清單 render `roles/github_runner/templates/ci-runner-alerts.yaml.j2` 產生告警規則，連同 CI 的 dashboard 以 ConfigMap 放進 `monitoring`，由 Grafana 的 sidecar 載入。
 
 - PAT 只經 stdin 交給 `kubectl apply --server-side`：不上命令列，也不寫成主機上的檔案。`deploy_runner.yml` 開了 pipelining，模組參數也不落成暫存檔。碰到 PAT 的 task 一律 `no_log`。
 - 重跑時設定沒變，除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外都是 `changed=0`。
@@ -100,7 +100,7 @@ listener 同時連著每個 scale set，它們共用同一個名額上限。runn
 
 - 啟動時照名稱找每個 scale set（runner group 1），找不到就建，只給一個跟名稱相同的標籤，並設 `DisableUpdate`。scale set 依 repo 加 ID 識別：GitHub 為 repo 層級的 scale set 各自編號，不同 repo 的 ID 會重複。listener 從不刪 scale set。
 - 跟 GitHub 溝通（建 scale set、每個 scale set 一個 message session、long-poll、產生 JIT 設定）用 `actions/scaleset`；排隊中的 job 用 GitHub 的 REST API 查。
-- 設定在 ConfigMap `ci-listener-config` 的 `config.json`，由 `group_vars/all/github_runner.yml` 組成：`repos`（`owner/name`）、`hardMax`、`runnerImage`、`namespace`、`kubeletUrl`，加上 `github_runner_listener_settings` 的 `scaleSetPrefix`（空字串）、`capacityMin`、`memAvailableMinPercent`、`cpuMaxPercent`、`capacityStep`、`demandInterval`、`usageInterval`、`maxWait`、`perRepoMax` 與 `repoMax`。多了程式不認得的鍵時 listener 啟動失敗。
+- 設定在 ConfigMap `ci-listener-config` 的 `config.json`，由 `github_runner_repos` 與 `group_vars/all/github_runner.yml` 組成：`repos`（`owner/name`）、`hardMax`、`runnerImage`、`namespace`、`kubeletUrl`，加上 `github_runner_listener_settings` 的 `scaleSetPrefix`（空字串）、`capacityMin`、`memAvailableMinPercent`、`cpuMaxPercent`、`capacityStep`、`demandInterval`、`usageInterval`、`maxWait`、`perRepoMax` 與 `repoMax`。多了程式不認得的鍵時 listener 啟動失敗。
 - listener 用一份固定的 runner 範本建 Pod（`ci-scheduler/internal/kube/pod.go`）；repo、scale set 名稱與事件種類只會進環境變數、label 與 annotation，改不到 Pod 的安全欄位。
 - listener 收到 SIGTERM 時關掉每個 session（最多等 10 秒）。**沒關 session 就結束（OOM kill、節點重開）時，GitHub 在約 75 秒內拒絕同一個 scale set 開新的 session（409 `RunnerScaleSetSessionConflictException`，在原本的部署環境實測過一次）。** listener 記 `session_conflict_retry`，從 5 秒開始加倍退避、最長間隔 30 秒，一直重試到成功；這段時間新的 job 留在 GitHub 排隊。
 - 409 以外的錯誤（token 無效、scale set 不見）等也不會好：同一個 scale set 失敗 3 次，listener 就記 `session_open_giving_up` 並結束程序，由 Deployment 重啟。
@@ -481,12 +481,12 @@ GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。
 
 ## 設定
 
-決定共用池行為的值在 `group_vars/all/github_runner.yml`（預設值）與 `group_vars/all/versions.yml`（runner 版本），各環境在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫。每個變數與預設值列在 [`../configuration/runner-pool.zh-TW.md`](../configuration/runner-pool.zh-TW.md)。主要的幾個：
+決定共用池行為的值在 `group_vars/all/github_runner.yml`（預設值）與 `group_vars/all/versions.yml`（runner 版本），各環境在 `inventories/<環境>/group_vars/<環境>.yml` 覆寫，repo 清單則設在不進版控的 `inventories/<環境>/host_vars/<主機>.yml`。每個變數與預設值列在 [`../configuration/runner-pool.zh-TW.md`](../configuration/runner-pool.zh-TW.md)。主要的幾個：
 
 | 變數 | 預設值 | 管什麼 |
 |---|---|---|
 | `github_runner_environments` | `[local]` | `deploy_runner.yml` 接受的 inventory |
-| `github_runner_repos` | `floci-bedrock-cli-demo-ci` | 被服務的 repo（`name`、`url`） |
+| `github_runner_repos` | `[]` | 被服務的 repo（`name`、`url`）；空的時候部署停下 |
 | `github_runner_max_runners` | `20` | 硬上限（`hardMax`） |
 | `github_runner_listener_settings` | 見[共用一池與 listener](#共用一池與-listener) | `capacityMin` 2、`memAvailableMinPercent` 15、`cpuMaxPercent` 80、`capacityStep` 1、`demandInterval` 15s、`usageInterval` 30s、`maxWait` 15m、`perRepoMax` 3、`repoMax` `{}`、`scaleSetPrefix` `""` |
 | `github_runner_quota_*` | 見[資源上限](#資源上限) | `ci-runners` 的 ResourceQuota 總額 |
@@ -542,7 +542,7 @@ GitHub 上的物件：每個 repo 兩個 repo 層級的 scale set（`<repo>-push
 
 ### stdout 事件
 
-listener 與探測每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC 3339，UTC）。Grafana 的告警與 dashboard 查的事件名稱與欄位由 `tests/ci_events.py` 鎖住（探測的所有事件，加上 listener 的 `capacity_limit`、`slot_repo_capped`、`repo_slots`、`pod_unschedulable`、`pod_unschedulable_released`）。改了事件名稱或欄位，`roles/github_runner/files/ci-runner-alerts.yaml` 與 `ci-runner-dashboard.json` 要一起改，否則告警會因為查不到資料而一直 Firing，或查錯欄位而一直正常。
+listener 與探測每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC 3339，UTC）。Grafana 的告警與 dashboard 查的事件名稱與欄位由 `tests/ci_events.py` 鎖住（探測的所有事件，加上 listener 的 `capacity_limit`、`slot_repo_capped`、`repo_slots`、`pod_unschedulable`、`pod_unschedulable_released`）。改了事件名稱或欄位，`roles/github_runner/templates/ci-runner-alerts.yaml.j2` 與 `roles/github_runner/files/ci-runner-dashboard.json` 要一起改，否則告警會因為查不到資料而一直 Firing，或查錯欄位而一直正常。
 
 | 事件 | 誰印 | 欄位 | 意思 |
 |---|---|---|---|

@@ -24,6 +24,7 @@ from helpers import (
     jinja_env,
     module_of,
     playbook_plays,
+    pool_vars,
     render_docs,
     render_string,
     tasks_in,
@@ -51,7 +52,7 @@ def _vars(**overrides: Any) -> dict[str, Any]:
     values: dict[str, Any] = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "playbook_dir": "/repo",
         "github_runner_image": IMAGE,
     }
@@ -89,12 +90,8 @@ def _docs(template: str, **overrides: Any) -> dict[str, dict[str, Any]]:
 
 def test_the_repos_share_one_pool_and_have_no_replica_count() -> None:
     values = group_vars("github_runner.yml")
-    assert values["github_runner_repos"] == [
-        {
-            "name": "floci-bedrock-cli-demo-ci",
-            "url": "https://github.com/libterty/floci-bedrock-cli-demo-ci",
-        }
-    ]
+    # 服務的 repo 不進版控：清單在 host_vars，這裡的預設是空的
+    assert values["github_runner_repos"] == []
     assert values["github_runner_max_runners"] == 20
     assert values["github_runner_namespace"] == "ci-runners"
     assert values["github_runner_state"] == "present"
@@ -346,6 +343,18 @@ def test_the_repo_list_check(repo: dict[str, Any], valid: bool) -> None:
         for e in check["ansible.builtin.assert"]["that"]
     )
     assert held is valid
+
+
+def test_an_empty_repo_list_stops_the_deployment() -> None:
+    """group_vars 的清單是空的（repo 只在 host_vars）：沒設就在這裡停下，訊息指向 host_vars。"""
+    check = _validate("Check each repo in the list")
+    env = jinja_env()
+    assert not all(
+        bool(env.compile_expression(e)(github_runner_repos=[]))
+        for e in check["ansible.builtin.assert"]["that"]
+    )
+    assert "host_vars" in check["ansible.builtin.assert"]["fail_msg"]
+    assert group_vars("github_runner.yml")["github_runner_repos"] == []
 
 
 def test_two_repos_with_the_same_name_are_refused() -> None:
@@ -619,7 +628,7 @@ def _repo_caps_ok(**settings: Any) -> bool:
 def test_the_repo_cap_check_passes_for_the_defaults() -> None:
     assert _repo_caps_ok()
     # repoMax 預設是空的；寫了一個 repo 的合法上限也要過（負面的案例只靠空的預設值測不出來）
-    assert _repo_caps_ok(repoMax={"libterty/floci-bedrock-cli-demo-ci": 2})
+    assert _repo_caps_ok(repoMax={"example-org/example-repo": 2})
 
 
 @pytest.mark.parametrize(
@@ -627,10 +636,10 @@ def test_the_repo_cap_check_passes_for_the_defaults() -> None:
     [
         {"perRepoMax": 0},
         {"perRepoMax": 21},
-        {"repoMax": {"libterty/floci-bedrock-cli-demo-ci": 0}},
-        {"repoMax": {"libterty/floci-bedrock-cli-demo-ci": 21}},
+        {"repoMax": {"example-org/example-repo": 0}},
+        {"repoMax": {"example-org/example-repo": 21}},
         {"repoMax": {"libterty/nope": 3}},
-        {"repoMax": {"floci-bedrock-cli-demo-ci": 3}},
+        {"repoMax": {"example-repo": 3}},
     ],
 )
 def test_the_repo_cap_check_rejects_bad_caps(settings: dict[str, Any]) -> None:

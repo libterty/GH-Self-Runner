@@ -24,7 +24,7 @@
 - name: Read the alert rule uids from the rule file
   ansible.builtin.set_fact:
     github_runner_alert_uids: >-
-      {{ (lookup('ansible.builtin.file', role_path ~ '/files/ci-runner-alerts.yaml') | from_yaml).groups
+      {{ (lookup('ansible.builtin.template', 'ci-runner-alerts.yaml.j2') | from_yaml).groups
          | map(attribute='rules') | flatten | map(attribute='uid') | list }}
 
 - name: Read the dashboard uid from the dashboard file

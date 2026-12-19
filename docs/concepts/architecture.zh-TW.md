@@ -12,7 +12,7 @@
 
 - **listener、runner、探測都是自己往外連 GitHub，GitHub 不會連進叢集。** 沒有 webhook，網路只放行往外連。
 - 每個 repo 兩個 scale set，名稱同時是 `runs-on` 唯一的標籤。push 與 `workflow_dispatch` 進 `<repo>-push`，其他事件進 `<repo>-pr`。這個對應寫在被服務 repo 的 workflow 裡（範本在 [`examples/consumer-workflows/`](../../examples/consumer-workflows/)）。寫錯時 listener 檢查不到，job 照樣跑，只是進到另一級。
-- 目前服務的 repo 只有 `libterty/floci-bedrock-cli-demo-ci`，環境只有 `local`（Mac 上 OrbStack 的 arm64 機器）。叢集是單節點，所以 spec 與 NetworkPolicy 裡的「節點 IP」就是這台主機的 IP。共用池由 `deploy_runner.yml` 部署，`site.yml` 最後也會跑它。
+- 目前服務的 repo 只有一個 private 的驗證 repo（清單在不進版控的 host_vars，見 [repo 清單](../configuration/inventory.zh-TW.md#repo-清單)），環境只有 `local`（Mac 上 OrbStack 的 arm64 機器）。叢集是單節點，所以 spec 與 NetworkPolicy 裡的「節點 IP」就是這台主機的 IP。共用池由 `deploy_runner.yml` 部署，`site.yml` 最後也會跑它。
 - listener 與探測各用一把 GitHub PAT。`make ci-pat-store` 把兩把加密存在管理者 Mac 上的 `inventories/<環境>/ci-runner.vault`（不進 repo）。部署時在 Mac 上解密，經 Ansible 的 SSH 連線送到主機，分別放進 Secret `ci-listener-pat` 與 `ci-probe-pat`。見 [`../configuration/secrets.zh-TW.md`](../configuration/secrets.zh-TW.md)。
 - listener 與探測把每個動作印成一行 JSON，Alloy 收進 Loki；dashboard `ci-runner` 與告警都只查 Loki。告警不寄信也不送 Slack，只在 Grafana 的告警頁看得到。dashboard 與告警規則跟共用池一起由 `deploy_runner.yml` 放進 Grafana（`monitoring` 裡帶 label 的 ConfigMap，由 Grafana 的 sidecar 收進去），`make remove-runner` 會把它們連同 `CI` 資料夾一起清掉。
 
@@ -25,7 +25,7 @@
 圖：每一格放在做這件事的一方底下。狀態依序是 queued、granted、assigned、provisioning、running、terminal；Pod 從 API server 消失後才釋放名額。
 
 - listener 只決定名額加給哪個 scale set，同一個 scale set 裡先跑哪個 job 由 GitHub 決定。capacity 是 0 時 GitHub 什麼都不送，job 就留在 GitHub 排隊。
-- runner Pod 的名稱就是 GitHub 上看到的 runner 名稱（例如 `floci-bedrock-cli-demo-ci-push-d5703`）。runner 只在跑 job 時出現在 repo 的 Runners 清單，閒置時清單是空的。
+- runner Pod 的名稱就是 GitHub 上看到的 runner 名稱（例如 `example-repo-push-d5703`）。runner 只在跑 job 時出現在 repo 的 Runners 清單，閒置時清單是空的。
 - `runs-on` 寫了不存在的 scale set 名稱時，沒有 listener 連著它，推論 job 會一直排隊到 GitHub 的排隊逾時（未實測）。
 - 名額在 Pod 從 API server 消失之後才釋放。卡在 Terminating 的 Pod 目前不會被強制刪除，會一直佔著名額。
 

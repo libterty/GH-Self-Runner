@@ -12,15 +12,15 @@ The pool's capacity is shared by all repositories, not given to each one. Adding
 
 ### Order of the steps
 
-Onboarding touches two repositories, the GitHub PATs and a deployment. **Keep this order: CI behaves exactly as before until Step 8.**
+Onboarding touches the new repository, the GitHub PATs, the inventory on the Mac and a deployment. **Keep this order: CI behaves exactly as before until Step 8.**
 
 | Order | Where | What | CI afterwards | Step |
 | --- | --- | --- | --- | --- |
 | 1 | New repository | Every item in [Check the repository](#check-the-repository) holds, and each job is checked | Unchanged | Before you start, 1 |
 | 2 | Pull request in the new repository | `runs-on` follows `CI_SELF_HOSTED`; add `ci-probe.yml` and `runner-selftest.yml`; handle sudo and preinstalled tools | Unchanged: `CI_SELF_HOSTED` is not set, so everything runs on `ubuntu-latest` | 2, 3 |
 | 3 | GitHub | The listener and probe PATs cover the new repository | Unchanged | 4 |
-| 4 | Pull request in this repository | Add the repository to `github_runner_repos` and to the alert's repository list; change `images/ci-runner/Dockerfile` if needed | Unchanged | 5 |
-| 5 | Mac | `make deploy-runner ENV=<env>`: the listener creates the two scale sets, the probe starts probing, and the alert rule (the repository list of `ci-runner-probe-failing`) is updated in the same run | Unchanged (`CI_SELF_HOSTED` is not set, so the probe's job also runs on `ubuntu-latest`) | 6 |
+| 4 | Mac | Add the repository to `github_runner_repos` in the environment's host_vars file (not under version control); a pull request in this repository only when `images/ci-runner/Dockerfile` must change | Unchanged | 5 |
+| 5 | Mac | `make deploy-runner ENV=<env>`: the listener creates the two scale sets, the probe starts probing, and the alert rule `ci-runner-probe-failing`, generated from the repository list, is updated in the same run | Unchanged (`CI_SELF_HOSTED` is not set, so the probe's job also runs on `ubuntu-latest`) | 6 |
 | 6 | New repository | Run the self-test | Unchanged | 7 |
 | 7 | New repository | `CI_SELF_HOSTED=true` | The moved jobs run on the pool | 8 |
 
@@ -39,7 +39,7 @@ repo=<repo>     # the new repository's name
 
 The repository name is the prefix of the scale set names (`<repo>-push`, `<repo>-pr`). It must be the repository name on GitHub in lowercase, 1 to 42 lowercase letters, digits and hyphens, not starting or ending with a hyphen, and not already in the list; `roles/github_runner/tasks/validate.yml` stops the deployment otherwise.
 
-The repository already in the list, `libterty/floci-bedrock-cli-demo-ci`, was onboarded with this page; its workflows are a working example.
+The validation repository the pool already serves was onboarded with this page; its workflows match the templates in [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md), which use the placeholder name `example-repo`.
 
 ### Check the repository
 
@@ -51,7 +51,7 @@ The repository already in the list, `libterty/floci-bedrock-cli-demo-ci`, was on
 | No Actions secret reaches the repository | `gh secret list -R $owner/$repo`; `gh api repos/$owner/$repo/environments --jq '.environments[].name'`; when the owner is an organization, also `gh api orgs/$owner/actions/secrets --jq '.secrets[] \| {name, visibility}'` (needs organization admin) | The first two print nothing; no organization secret has `visibility` `all` or `private`, or selects this repository |
 | The jobs to move only run CI | Read the workflow, see [Step 1](#step-1--check-each-job-can-move) | No job to move uses `sudo`, docker, `services:`, secrets or `write` permissions, or deploys |
 | The jobs to move run on Linux | Look at `runs-on` | Currently `ubuntu-*`. Runners are Linux; `macos-*` jobs cannot move |
-| Default branch | `gh api repos/$owner/$repo --jq .default_branch` | `main`. Otherwise add `<repo>: <branch>` to `github_runner_probe_refs` in `group_vars/all/github_runner.yml` |
+| Default branch | `gh api repos/$owner/$repo --jq .default_branch` | `main`. Otherwise add `<repo>: <branch>` to `github_runner_probe_refs` in the host_vars file of [Step 5](#step-5--add-the-repository-to-the-list) |
 | The pool can take the load | In Grafana's CI dashboard, look at the queue time of the existing repositories at peak | If jobs already queue often, one more repository makes it longer; agree with the administrator first |
 
 The repository must be private: a fork pull request on a public repository could run any code in a runner Pod. Before deploying, the playbook queries the GitHub API without credentials and stops when it can read the repository (public), see [deployment and registration](../spec/ci-runner.md#deployment-and-registration).
@@ -90,7 +90,7 @@ The runner image only has what `images/ci-runner/Dockerfile` installs (`git`, `m
 
 Example: a job installs `xmllint` with `sudo apt-get install libxml2-utils`.
 
-1. In this repository, add the package to the `apt-get install` line of `images/ci-runner/Dockerfile`, in the same pull request as the repository list. Changing the Dockerfile changes the image tag.
+1. In this repository, add the package to the `apt-get install` line of `images/ci-runner/Dockerfile`, open a pull request and merge it into `main` before [Step 6](#step-6--deploy). Changing the Dockerfile changes the image tag.
 2. In the new repository's workflow, make that step run only on GitHub-hosted runners:
 
    ```yaml
@@ -135,12 +135,12 @@ Open one pull request in the new repository. **Merging it does not change CI beh
    - Move summary jobs such as `ci-ok` too; otherwise they wait on GitHub-hosted runners while the pool is offline.
    - Leave the jobs that cannot move (macOS, docker, `release.yml`) as they are.
 2. Handle sudo steps and preinstalled tools as in [Step 2](#step-2--tools-missing-from-the-runner-image).
-3. Copy the two templates from [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md) into the new repository's `.github/workflows/`, replacing the validation repository's name with the new one. Run this from the root of a clone of the new repository (replace `<path to GH-Self-Runner>` with where this repository is on your Mac):
+3. Copy the two templates from [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md) into the new repository's `.github/workflows/`, replacing the placeholder name `example-repo` with the new repository's name. Run this from the root of a clone of the new repository (replace `<path to GH-Self-Runner>` with where this repository is on your Mac):
 
    ```bash
    src=<path to GH-Self-Runner>/examples/consumer-workflows
    for f in ci-probe.yml runner-selftest.yml; do
-     sed "s/floci-bedrock-cli-demo-ci-push/$repo-push/; s/floci-bedrock-cli-demo-ci-pr/$repo-pr/" \
+     sed "s/example-repo-push/$repo-push/; s/example-repo-pr/$repo-pr/" \
        "$src/$f" > ".github/workflows/$f"
    done
    grep -n "$repo-p" .github/workflows/ci-probe.yml .github/workflows/runner-selftest.yml
@@ -169,24 +169,28 @@ The listener creates scale sets and reads queued jobs in the new repository, and
 
 ## Step 5 — Add the repository to the list
 
-1. On the Mac, branch from `main` and add an entry to `github_runner_repos` in `group_vars/all/github_runner.yml`:
+The repository list is not under version control: served repositories are private, so their names stay out of this repository. The list is `github_runner_repos` in the environment's host_vars file on the Mac, `inventories/<env>/host_vars/<host>.yml` (for `local`, `inventories/local/host_vars/gh-self-runner-local.yml`, copied from `gh-self-runner-local.example.yml`). The default in `group_vars/all/github_runner.yml` is an empty list, and `roles/github_runner/tasks/validate.yml` stops the deployment while the list is empty.
+
+1. On the Mac, add an entry to `github_runner_repos` in that file:
 
    ```yaml
+   github_runner_repos:
+     - name: <existing repository>
+       url: https://github.com/<owner>/<existing repository>
      - name: <repo>
        url: https://github.com/<owner>/<repo>
    ```
 
-   There is no Pod count and the quota does not change. If the default branch is not `main`, add the `github_runner_probe_refs` entry in the same change.
-2. Edit `ci-runner-probe-failing` in `roles/github_runner/files/ci-runner-alerts.yaml`: the query ends with one `or label_replace(vector(0), "repo", "<owner>/<repo>", "", "")` per repository; add one for the new repository. Without it, the alert does not fire when the new repository has no probe samples at all. `tests/test_ci_runner_alerts.py` compares the two repository lists.
-3. Change the Dockerfile too if needed ([jobs with a sudo step](#jobs-with-a-sudo-step)).
-4. Run `make check`, open a pull request and merge it into `main`.
+   There is no Pod count and the quota does not change. If the default branch is not `main`, add `<repo>: <branch>` to `github_runner_probe_refs` in the same file.
+2. Nothing else changes for the alert: `make deploy-runner` renders `roles/github_runner/templates/ci-runner-alerts.yaml.j2`, which generates the zero series of `ci-runner-probe-failing` (one `or label_replace(vector(0), "repo", "<owner>/<repo>", "", "")` per repository) from `github_runner_repos`. That zero series is what makes the alert fire when the new repository has no probe samples at all.
+3. Only when the Dockerfile must change ([jobs with a sudo step](#jobs-with-a-sudo-step)): branch from `main`, change it, run `make check`, open a pull request and merge it into `main`.
 
 ## Step 6 — Deploy
 
 **All three must hold first:**
 
 - The pull request of [Step 3](#step-3--update-the-workflows) is merged into the new repository's default branch.
-- The pull request of [Step 5](#step-5--add-the-repository-to-the-list) is merged into `main`.
+- The host_vars file of [Step 5](#step-5--add-the-repository-to-the-list) lists the new repository, and the Dockerfile pull request, if any, is merged into `main`.
 - Both PATs cover the new repository.
 
 1. On the Mac, follow [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy) (run `make deploy-bundle` first if the Dockerfile changed) and dry-run:
@@ -208,7 +212,7 @@ The listener creates scale sets and reads queued jobs in the new repository, and
 
    When `inventories/local/ci-runner.vault` exists it asks for the vault password, and the file must hold both `listener` and `probe` (without the file, `CI_LISTENER_PAT` and `CI_PROBE_PAT` are read, or you are prompted). It ends with `failed=0`. How the PATs reach the playbook is in [`../operations/runner-pool.md`](../operations/runner-pool.md#how-the-deploy-gets-the-pats).
 
-   The alert rule is updated in this step too: `make deploy-runner` puts `roles/github_runner/files/ci-runner-alerts.yaml` (with the repository list from [Step 5](#step-5--add-the-repository-to-the-list)) into a ConfigMap in `monitoring`, and Grafana's sidecar loads it. No separate `make deploy-observability` is needed.
+   The alert rule is updated in this step too: `make deploy-runner` renders `roles/github_runner/templates/ci-runner-alerts.yaml.j2` from the repository list of [Step 5](#step-5--add-the-repository-to-the-list), puts the result into a ConfigMap in `monitoring`, and Grafana's sidecar loads it. No separate `make deploy-observability` is needed.
 3. Confirm that the listener connected the two new scale sets (on the Mac with a kubectl that reaches the cluster, or on the host with `sudo k3s kubectl` over SSH):
 
    ```bash
@@ -278,8 +282,8 @@ gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 To remove the last repository, follow [`../operations/runner-pool.md`](../operations/runner-pool.md#remove-everything) instead.
 
 1. [Roll back](#roll-back) first: set `CI_SELF_HOSTED` to `false` and cancel queued runs.
-2. On the Mac, remove the entry from `github_runner_repos` (and from `github_runner_probe_refs` if it is there), remove that repository's `label_replace` part from the `ci-runner-probe-failing` alert, run `make check`, open a pull request and merge it into `main`. The new repository's `runs-on`, `ci-probe.yml` and `runner-selftest.yml` can stay: with `CI_SELF_HOSTED` at `false` they are unused, and the probe no longer dispatches there.
-3. Follow [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy): run `make deploy-runner-check ENV=local` (the diff removes the repository from `repos` in `ci-listener-config` and from `PROBE_REPOS` of `ci-probe`), then `make deploy-runner ENV=local` with **both** PATs; it ends with `failed=0`. The alert rule (without the removed `label_replace` part) is updated in the same deployment. **Deploying without the change from item 2 merged leaves the removed repository without probe samples, and `ci-runner-probe-failing` keeps firing.**
+2. On the Mac, remove the entry from `github_runner_repos` in the host_vars file of [Step 5](#step-5--add-the-repository-to-the-list) (and from `github_runner_probe_refs` if it is there). The alert needs no edit. The new repository's `runs-on`, `ci-probe.yml` and `runner-selftest.yml` can stay: with `CI_SELF_HOSTED` at `false` they are unused, and the probe no longer dispatches there.
+3. Follow [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy): run `make deploy-runner-check ENV=local` (the diff removes the repository from `repos` in `ci-listener-config` and from `PROBE_REPOS` of `ci-probe`), then `make deploy-runner ENV=local` with **both** PATs; it ends with `failed=0`. The alert rule, generated again without the removed repository, is updated in the same deployment.
 4. Confirm:
 
    ```bash

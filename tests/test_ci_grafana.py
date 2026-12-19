@@ -32,8 +32,10 @@ from helpers import (
     jinja_env,
     kubectl_verb,
     module_of,
+    pool_vars,
     render_docs,
     render_string,
+    render_template,
     tasks_in,
     when_holds,
 )
@@ -42,7 +44,7 @@ ROLE = ROLES / "github_runner"
 TASKS = ROLE / "tasks"
 FILES = ROLE / "files"
 DASHBOARD_FILE = FILES / "ci-runner-dashboard.json"
-ALERTS_FILE = FILES / "ci-runner-alerts.yaml"
+ALERTS_TEMPLATE = "ci-runner-alerts.yaml.j2"
 API_SCRIPT = FILES / "grafana_api.py"
 Task = dict[str, Any]
 
@@ -65,7 +67,7 @@ def _vars(**overrides: Any) -> dict[str, Any]:
         **group_vars("versions.yml"),
         **group_vars("images.yml"),
         **group_vars("lgtm.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "role_path": str(ROLE),
         "github_runner_alert_uids": UIDS,
     }
@@ -73,10 +75,16 @@ def _vars(**overrides: Any) -> dict[str, Any]:
     return values
 
 
-def _read_file(kind: str, path: str) -> str:
-    """Ansible 的 lookup('ansible.builtin.file')：讀控制端的檔案，去掉結尾換行。"""
-    assert kind == "ansible.builtin.file", kind
-    return Path(path).read_text(encoding="utf-8").rstrip("\n")
+def _lookup(variables: dict[str, Any]) -> Any:
+    """Ansible 的 lookup：file 讀控制端的檔案，template 用同一組變數渲染模板；去掉結尾換行。"""
+
+    def lookup(kind: str, path: str) -> str:
+        if kind == "ansible.builtin.template":
+            return render_template("github_runner", path, **variables).rstrip("\n")
+        assert kind == "ansible.builtin.file", kind
+        return Path(path).read_text(encoding="utf-8").rstrip("\n")
+
+    return lookup
 
 
 def _named(path: Path, name: str) -> Task:
@@ -95,20 +103,20 @@ def _names(path: Path) -> list[str]:
 
 
 def _configmaps(**overrides: Any) -> dict[str, dict[str, Any]]:
+    variables = _vars(**overrides)
     docs = render_docs(
-        "github_runner", "ci-grafana.yaml.j2", **_vars(**overrides), lookup=_read_file
+        "github_runner", "ci-grafana.yaml.j2", **variables, lookup=_lookup(variables)
     )
     return {d["metadata"]["name"]: d for d in docs}
 
 
 def test_the_role_ships_the_two_files_the_script_and_the_templates() -> None:
     assert {p.name for p in FILES.iterdir() if p.is_file()} == {
-        "ci-runner-alerts.yaml",
         "ci-runner-dashboard.json",
         "grafana_api.py",
     }
     templates = {p.name for p in (ROLE / "templates").iterdir()}
-    assert {"ci-grafana.yaml.j2", "ci-grafana-alert-delete.yaml.j2"} <= templates
+    assert {"ci-grafana.yaml.j2", "ci-grafana-alert-delete.yaml.j2", ALERTS_TEMPLATE} <= templates
 
 
 def test_the_dashboard_and_the_alerts_become_two_labelled_configmaps_in_monitoring() -> None:
@@ -148,7 +156,7 @@ def test_the_dashboard_label_is_the_one_the_old_configmap_had() -> None:
     )
 
 
-def test_the_configmaps_hold_the_files_unchanged() -> None:
+def test_the_configmaps_hold_the_dashboard_file_and_the_rendered_alerts() -> None:
     runner = group_vars("github_runner.yml")
     found = _configmaps()
     dashboard = found[runner["github_runner_grafana_dashboard_configmap"]]["data"]
@@ -159,7 +167,7 @@ def test_the_configmaps_hold_the_files_unchanged() -> None:
         DASHBOARD_FILE.read_text(encoding="utf-8")
     )
     assert yaml.safe_load(alerts[runner["github_runner_grafana_alerts_key"]]) == yaml.safe_load(
-        ALERTS_FILE.read_text(encoding="utf-8")
+        render_template("github_runner", ALERTS_TEMPLATE, **_vars())
     )
 
 
@@ -170,7 +178,7 @@ def test_the_configmap_keeps_go_templates_quotes_and_backslashes_intact() -> Non
     key = group_vars("github_runner.yml")["github_runner_grafana_alerts_key"]
 
     def lookup(kind: str, path: str) -> str:
-        return tricky if path.endswith(".yaml") else "{}"
+        return tricky if kind == "ansible.builtin.template" else "{}"
 
     docs = render_docs("github_runner", "ci-grafana.yaml.j2", **_vars(), lookup=lookup)
     (alerts,) = [d for d in docs if key in d["data"]]
@@ -212,18 +220,15 @@ def test_the_removal_configmap_follows_the_uids_it_is_given() -> None:
 def test_the_uids_to_delete_are_read_from_the_alert_file_not_typed_twice() -> None:
     task = _named(TASKS / "grafana_remove.yml", "Read the alert rule uids from the rule file")
     expression = task["ansible.builtin.set_fact"]["github_runner_alert_uids"]
-    assert "ci-runner-alerts.yaml" in expression
-    found = render_string(
-        expression,
-        role_path=str(ROLE),
-        lookup=_read_file,
-    )
+    assert ALERTS_TEMPLATE in expression
+    variables = _vars()
+    found = render_string(expression, **variables, lookup=_lookup(variables))
     assert yaml.safe_load(found) == UIDS
 
 
 def test_the_alert_file_and_the_dashboard_folder_are_the_same_folder() -> None:
     folder = group_vars("github_runner.yml")["github_runner_grafana_folder"]
-    document = yaml.safe_load(ALERTS_FILE.read_text(encoding="utf-8"))
+    document = yaml.safe_load(render_template("github_runner", ALERTS_TEMPLATE, **_vars()))
     assert {g["folder"] for g in document["groups"]} == {folder}
 
 
@@ -518,7 +523,7 @@ def test_the_dashboard_uid_is_read_from_the_dashboard_file() -> None:
     task = _named(REMOVE, "Read the dashboard uid from the dashboard file")
     expression = task["ansible.builtin.set_fact"]["github_runner_dashboard_uid"]
     assert "ci-runner-dashboard.json" in expression
-    found = render_string(expression, role_path=str(ROLE), lookup=_read_file)
+    found = render_string(expression, role_path=str(ROLE), lookup=_lookup({}))
     assert found.strip() == "ci-runner"
 
 

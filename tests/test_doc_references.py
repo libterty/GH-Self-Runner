@@ -28,9 +28,6 @@ DOC_DIRS = (
 _DIRS = "|".join(DOC_DIRS)
 PATH_REF = re.compile(rf"docs/(?:{_DIRS})/[\w.-]+\.md")
 ANCHOR_REF = re.compile(rf"(docs/(?:{_DIRS})/[\w.-]+\.md)#([\w%-]+)")
-# 角括號的掃描範圍排除這些：它們由 .rulesync 產生，還沒改成英文（C2 合併後移除這個排除）。
-# until C2 lands
-SECTION_MARK_EXCLUDED = (".rulesync/skills/", ".claude/skills/", ".cursor/skills/")
 SECTION_MARK = "\u3008"  # 左角括號，用跳脫寫法免得這個檔案自己被掃到
 
 
@@ -84,8 +81,6 @@ def test_no_section_references_in_the_old_angle_bracket_style() -> None:
     scanned, found = 0, []
     for path in _tracked_text_files():
         where = path.relative_to(ROOT).as_posix()
-        if where.startswith(SECTION_MARK_EXCLUDED):
-            continue
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:

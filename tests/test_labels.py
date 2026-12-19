@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import ROLES, ROOT, group_vars, render_docs, render_string, tasks_in
+from helpers import ROLES, ROOT, group_vars, pool_vars, render_docs, render_string, tasks_in
 
 LABEL = "gh-self-runner/managed-by"
 PREFIX = "gh-self-runner/"
@@ -40,7 +40,7 @@ def _variables(**overrides: Any) -> dict[str, Any]:
         **group_vars("versions.yml"),
         **group_vars("images.yml"),
         **group_vars("lgtm.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "playbook_dir": "/repo",
         "github_runner_image": "gh-self-runner-runner:2.338.2-0123456789ab",
         "github_runner_tools_image": "gh-self-runner-tools:0123456789ab",

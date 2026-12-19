@@ -6,7 +6,7 @@
 
 ## 兩把 PAT
 
-兩把都是 fine-grained PAT，在擁有被服務 repo 的帳號底下建，Repository access 只選被服務的 repo（目前是 `floci-bedrock-cli-demo-ci`）：
+兩把都是 fine-grained PAT，在擁有被服務 repo 的帳號底下建，Repository access 只選被服務的 repo（`github_runner_repos` 裡的 repo）：
 
 | PAT | 加密檔裡的鍵 | 環境變數（沒有加密檔時） | 權限 | 放進叢集的 Secret |
 |---|---|---|---|---|

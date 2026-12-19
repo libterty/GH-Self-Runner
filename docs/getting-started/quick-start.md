@@ -44,7 +44,7 @@ Everything in [`requirements.md`](requirements.md), then:
    cp inventories/local/host_vars/gh-self-runner-local.example.yml inventories/local/host_vars/gh-self-runner-local.yml
    ```
 
-   If your machine is not named `gh-self-runner-arm64`, change `ansible_user` in `hosts.yml`. Keep the host under `all.children.local.hosts`: the `local` settings in `inventories/local/group_vars/local.yml` only apply to hosts in that group, and preflight stops otherwise. **Put overrides in `host_vars/gh-self-runner-local.yml`, never in `all.vars` of `hosts.yml` or in `inventories/local/group_vars/all.yml`: both rank below the defaults in `group_vars/all/` and are silently overridden** ([where inventory values go](../spec/k3s-host.md#where-inventory-values-go)).
+   In `gh-self-runner-local.yml`, replace the example entry of `github_runner_repos` with the private repositories the pool should serve, as in [the repository list](../configuration/inventory.md#the-repository-list); deploying the pool stops while the list is empty. If your machine is not named `gh-self-runner-arm64`, change `ansible_user` in `hosts.yml`. Keep the host under `all.children.local.hosts`: the `local` settings in `inventories/local/group_vars/local.yml` only apply to hosts in that group, and preflight stops otherwise. **Put overrides in `host_vars/gh-self-runner-local.yml`, never in `all.vars` of `hosts.yml` or in `inventories/local/group_vars/all.yml`: both rank below the defaults in `group_vars/all/` and are silently overridden** ([where inventory values go](../spec/k3s-host.md#where-inventory-values-go)).
 2. Confirm that Ansible can connect:
 
    ```bash
@@ -138,7 +138,7 @@ make deploy-site ENV=local
    | `get pods -A` | Pods in `kube-system`, `monitoring` and `ci-runners` are `Running` (`helm-install-*` are `Completed`) |
    | `helm list -A` | `loki`, `grafana` and `alloy` are `deployed` |
    | `ci-runners` | `ci-listener` is `1/1`; the `ci-probe` CronJob exists (it is missing when no probe PAT was given) |
-   | `reconciled` | One line per scale set: `floci-bedrock-cli-demo-ci-push` and `floci-bedrock-cli-demo-ci-pr` |
+   | `reconciled` | One line per scale set: `<repo>-push` and `<repo>-pr` for each repository in `github_runner_repos` |
 
 2. Open Grafana. It has no ingress: start a port-forward on the host, and tunnel to it from a second terminal on the Mac:
 

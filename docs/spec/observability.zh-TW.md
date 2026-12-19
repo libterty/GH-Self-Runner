@@ -19,7 +19,7 @@
 | 收斂（converge） | 每次跑都把每個 release 調到 `versions.yml` 釘的 chart 版本與這個 role 產生的 values；已經一致時不動。 |
 | dashboard | `roles/github_runner/files/ci-runner-dashboard.json` 這份 JSON。`github_runner` 把它放進 ConfigMap，Grafana 的 dashboard sidecar 收進去。目前只有一份，uid 是 `ci-runner`。在 Grafana UI 改了存不回去。 |
 | CI dashboard | `ci-runner` 這份 dashboard。只查 Loki：`ci-runners` 裡 job 的排隊時間、探測成功率與 `queue_seconds`、`job_cancelled_before_start` 的數量、每個 repo 的名額，加上告警清單。資料是 listener 與探測印到 stdout 的 JSON 事件。 |
-| 告警規則（alert rules） | `roles/github_runner/files/ci-runner-alerts.yaml`，格式是 Grafana 的 file provisioning。`github_runner` 把它放進 ConfigMap，Grafana 的告警 sidecar 收進去。 |
+| 告警規則（alert rules） | Jinja 範本 `roles/github_runner/templates/ci-runner-alerts.yaml.j2`，render 出來是 Grafana 的 file provisioning 格式。`github_runner` 用 `github_runner_repos` render 之後放進 ConfigMap，Grafana 的告警 sidecar 收進去。 |
 | sidecar | Grafana chart 的兩個 k8s-sidecar container，一個收 dashboard、一個收告警。兩個都是原生 sidecar，只收 `monitoring` 裡帶指定 label 的 ConfigMap（見[Grafana 的 dashboard 與告警 sidecar](#grafana-的-dashboard-與告警-sidecar)）。 |
 
 ## 運作方式
@@ -133,7 +133,7 @@ dashboard JSON 的寫法：
 
 ### CI 的告警與 dashboard
 
-共用池的量測（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#量排隊時間與-runner-能不能接-job)）由 Grafana 評估告警。規則在 `roles/github_runner/files/ci-runner-alerts.yaml`，由 `deploy_runner.yml` 放進 Grafana：
+共用池的量測（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#量排隊時間與-runner-能不能接-job)）由 Grafana 評估告警。規則在 `roles/github_runner/templates/ci-runner-alerts.yaml.j2`，由 `deploy_runner.yml` render 後放進 Grafana：
 
 - 規則群組 `ci-runner` 放在 `CI` 資料夾，每 1 分鐘評估一次，`for: 0s`。
 - 不設 contact point，不寄信、不送 Slack；狀態只在 Grafana 的告警頁與 API（`/api/prometheus/grafana/api/v1/alerts`）看得到。**沒有人打開告警頁，就等於沒有告警。**
@@ -150,7 +150,7 @@ dashboard JSON 的寫法：
 | `ci-runner-pod-unschedulable` | Runner Pod cannot be scheduled | 啟用 | 15 分鐘內出現 `pod_unschedulable`：有 runner Pod 因為節點放不下，停在 Pending 超過 30 分鐘。沒有事件時查詢回 0 |
 | `ci-runner-queue-slo` | Queue time exceeds SLO | 暫停 | `job_queue_time` 的 1 小時 p95（依 repo、事件類型、優先級）超過門檻。門檻要等累積兩週的資料才訂，現在的 0 只是占位，取消暫停前必須（MUST）改掉 |
 
-> **加減被服務的 repo 時，`ci-runner-probe-failing` 補 0 的 repo 清單要一起改：清單寫死在規則裡，少了某個 repo 的話，那個 repo 沒有樣本時 series 直接消失，告警不會響，而且不會有任何錯誤。** `tests/test_ci_runner_alerts.py` 會比對規則與 `github_runner_repos`。
+> **`ci-runner-probe-failing` 補 0 的 repo 在部署時從 `github_runner_repos` 產生，加減被服務的 repo 不用改規則。** 補 0 的 series 少了某個 repo 的話，那個 repo 沒有樣本時 series 直接消失，告警不會響，而且不會有任何錯誤。`tests/test_ci_runner_alerts.py` 用幾份範例 repo 清單 render 範本，確認每個 repo 都有補 0 的 series。
 
 「Runner cannot pick up jobs」的 15 分鐘與「Probe is not running」的 20 分鐘是暫定值。
 
@@ -204,7 +204,7 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 | sidecar 的映像 | `group_vars/all/images.yml` 的 `lgtm_images`（`k8s-sidecar`） |
 | sidecar 的 label、資料夾 annotation、Role 名稱、資源 | `group_vars/all/lgtm.yml`（`lgtm_grafana_*`、`lgtm_resources.grafana_sidecar`） |
 | dashboard 的 JSON | `roles/github_runner/files/ci-runner-dashboard.json` |
-| 告警規則 | `roles/github_runner/files/ci-runner-alerts.yaml` |
+| 告警規則 | `roles/github_runner/templates/ci-runner-alerts.yaml.j2` |
 | ConfigMap 與 Grafana 容器的名稱、移除時的等待次數 | `group_vars/all/github_runner.yml`（`github_runner_grafana_*`） |
 
 > **改了 chart 版本或 values，`lgtm_images` 要跟著重查：映像清單是 chart 在這組 values 下 render 出來的 image，chart 換了映像而清單沒換，打包不會報錯，Pod 會停在 `ErrImageNeverPull`。** `tests/test_lgtm_charts.py` 會 render 並比對（需要 helm 與外網；本機沒有 helm 時跳過，CI 一定要有）。

@@ -8,7 +8,7 @@ globs: ["**/*"]
 
 # CLAUDE.md
 
-**GH-Self-Runner** is a shared pool of self-hosted GitHub Actions runners. From a Mac, Ansible installs k3s on one Linux host over SSH, deploys the listener, the runner Pods and the probe into the `ci-runners` namespace, and installs Alloy, Loki and Grafana to collect the pool's events and serve its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgapped. The served repositories are listed in `github_runner_repos` in `group_vars/all/github_runner.yml`. The Python in this repository is tests and tools only; there is no application. The project overview and development workflow are in [`README.md`](./README.md). **Before you start, read [`docs/concepts/glossary.md`](./docs/concepts/glossary.md)** for the domain terms, and check a term's _Avoid_ line before you use a word that is easy to misread.
+**GH-Self-Runner** is a shared pool of self-hosted GitHub Actions runners. From a Mac, Ansible installs k3s on one Linux host over SSH, deploys the listener, the runner Pods and the probe into the `ci-runners` namespace, and installs Alloy, Loki and Grafana to collect the pool's events and serve its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgapped. The served repositories are listed in `github_runner_repos` in each environment's untracked `inventories/<env>/host_vars/<host>.yml`. The Python in this repository is tests and tools only; there is no application. The project overview and development workflow are in [`README.md`](./README.md). **Before you start, read [`docs/concepts/glossary.md`](./docs/concepts/glossary.md)** for the domain terms, and check a term's _Avoid_ line before you use a word that is easy to misread.
 
 ## Which document wins
 

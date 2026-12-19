@@ -1,4 +1,5 @@
-# Grafana alert rules for the CI runner. roles/github_runner puts them into a labelled ConfigMap in the
+# Grafana alert rules for the CI runner. This is a Jinja template: the only variable it uses is github_runner_repos (see ci-runner-probe-failing).
+# roles/github_runner renders it and puts the result into a labelled ConfigMap in the
 # monitoring namespace (ci-grafana.yaml.j2); Grafana's alert sidecar loads it into the provisioning
 # directory, under the CI folder.
 # Edits made in the Grafana UI cannot be saved back. Change this file and rerun deploy_runner.yml.
@@ -11,15 +12,17 @@
 # - noDataState and execErrState are always Alerting. With No Data set to Normal, a stopped probe or
 #   logs that never reach Loki would show every alert as healthy with no error anywhere. A paused rule
 #   is not evaluated, so these two values have no effect on it for now.
-# - The content goes into the ConfigMap as-is, without Helm's tpl, so annotations may use Grafana Go templates.
+# - The file is rendered by Jinja before it goes into the ConfigMap (and then as-is, without Helm's tpl), so a Grafana Go template in an
+#   annotation (two opening braces) must be wrapped in a Jinja raw block.
 # - Event names and fields used by the queries are in tests/ci_events.py (the stdout event contract).
 # - Rules whose query "must return 0 when healthy" fill in the value with `or vector(0)` or `* 0`;
 #   otherwise the healthy state would be No Data and therefore Firing.
 # - ci-runner-probe-failing adds one 0 per repo with `or label_replace(vector(0), "repo", "<owner/name>", "", "")`:
 #   No Data only triggers when every series is empty, so when one repo has no samples while the others
 #   are healthy, that repo's series would simply disappear.
-#   The repo list follows github_runner_repos in group_vars/all/github_runner.yml (url without https://github.com/).
-#   Add a repo in both places; tests/test_ci_runner_alerts.py compares them.
+#   The zero series are generated from github_runner_repos (url without https://github.com/), so no repo name is written in this file;
+#   tests/test_ci_runner_alerts.py renders it for sample repo lists. The empty expression after the endfor keeps the line break
+#   that trim_blocks (on in Ansible's template and lookup) would otherwise remove after the block tag.
 apiVersion: 1
 groups:
   - orgId: 1
@@ -48,7 +51,7 @@ groups:
               queryType: instant
               editorMode: code
               expr: >-
-                sum by (repo) (count_over_time({namespace="ci-runners", container="probe"} | json | event="probe_sample" | result=~"success|covered" [15m])) or label_replace(vector(0), "repo", "libterty/floci-bedrock-cli-demo-ci", "", "")
+                sum by (repo) (count_over_time({namespace="ci-runners", container="probe"} | json | event="probe_sample" | result=~"success|covered" [15m])){% for repo in github_runner_repos %} or label_replace(vector(0), "repo", "{{ repo.url | regex_replace('^https://github[.]com/', '') }}", "", ""){% endfor %}{{ "" }}
           - refId: B
             datasourceUid: __expr__
             model:

@@ -42,7 +42,7 @@ _Avoid_: "runner cluster", "CI cluster" (the shared pool is only one namespace i
 
 ### Served repository
 
-A GitHub repository whose CI runs on the shared pool. The list is `github_runner_repos` in `group_vars/all/github_runner.yml`; today it holds only `libterty/floci-bedrock-cli-demo-ci`. Its workflows switch between the shared pool and GitHub-hosted runners with the repository variable `CI_SELF_HOSTED`.
+A GitHub repository whose CI runs on the shared pool. The list is `github_runner_repos`, set per environment in the untracked `inventories/<env>/host_vars/<host>.yml` so that the private repository names stay out of this repository; today it holds one validation repository. Its workflows switch between the shared pool and GitHub-hosted runners with the repository variable `CI_SELF_HOSTED`.
 
 zh-TW: 被服務的 repo
 
@@ -50,7 +50,7 @@ _Avoid_: "user repository", "customer repository" (unclear whose it is)
 
 ### Runner
 
-A GitHub Actions self-hosted runner. In this repository it means one JIT runner Pod in `ci-runners` (for example `floci-bedrock-cli-demo-ci-push-d5703`): the listener creates it after GitHub assigns a job, it takes exactly one job, and it is deleted when the job ends. It only runs CI: no deployments and no secrets.
+A GitHub Actions self-hosted runner. In this repository it means one JIT runner Pod in `ci-runners` (for example `example-repo-push-d5703`): the listener creates it after GitHub assigns a job, it takes exactly one job, and it is deleted when the job ends. It only runs CI: no deployments and no secrets.
 
 zh-TW: runner (kept in English)
 

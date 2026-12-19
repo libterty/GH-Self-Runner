@@ -11,7 +11,7 @@ from typing import Any
 
 import celpy
 import pytest
-from helpers import ROOT, group_vars, render_docs
+from helpers import ROOT, group_vars, pool_vars, render_docs
 
 Doc = dict[str, Any]
 RUNNER_IMAGE = "gh-self-runner-runner:2.338.2-0123456789ab"
@@ -22,7 +22,7 @@ POD_NAME = "runner-abc12"
 def _variables(**overrides: Any) -> dict[str, Any]:
     values = {
         **group_vars("main.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "github_runner_image": RUNNER_IMAGE,
     }
     values.update(overrides)
