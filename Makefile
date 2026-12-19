@@ -58,7 +58,7 @@ help:
 	@echo "  make shellcheck      檢查 scripts/、.githooks/ 與 images/ 的 shell"
 	@echo "  make go-check        ci-scheduler 的 gofmt、go vet、go test（有 cgo 時帶 -race）"
 	@echo "  make rulesync-check  重產 AI 設定並確認跟暫存區一致"
-	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查"
+	@echo "  make docs-check      PRD、spec、ADR 的格式與看板檢查，加上 Markdown 相對連結與 anchor 檢查"
 	@echo ""
 	@echo "部署（在 Mac 上跑，經 SSH 連主機；一律要 ENV=<環境>，不給就列出可用的環境；ANSIBLE_ARGS=-K 傳額外參數）"
 	@echo "  make deploy-bundle                   bundle.yml：在 Mac 打包 airgap 要用的東西（不需要 ENV；k3s 與 helm 的 amd64、arm64 都打包；要 skopeo、docker buildx、helm）"
@@ -135,6 +135,7 @@ docs-check:
 	bash scripts/docs-governance-prd.sh check $(DOCS_BASE)
 	bash scripts/docs-governance-spec.sh check
 	bash scripts/docs-governance-adr.sh check $(DOCS_BASE)
+	python3 scripts/docs_i18n.py links
 
 # 只做語法與 lint，不連任何主機。每個環境的範例 inventory 都要過：每個 playbook 對每份範例各跑一次。
 ansible-check:

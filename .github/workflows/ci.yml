@@ -67,7 +67,11 @@ jobs:
               - '.github/workflows/ci.yml'
             docs:
               - 'docs/**'
+              - 'README*.md'
+              - 'CONTRIBUTING*.md'
+              - 'examples/**/*.md'
               - 'scripts/docs-governance-*.sh'
+              - 'scripts/docs_i18n.py'
               - 'Makefile'
               - '.github/workflows/ci.yml'
             agent-config:
