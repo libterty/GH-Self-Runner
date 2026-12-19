@@ -26,7 +26,7 @@ make doctor
 
 ## 主機
 
-目前唯一的環境是 `local`：Mac 上 OrbStack 的 arm64 機器，跑 Ubuntu 24.04（`ubuntu:noble`），用 Rosetta 跑 amd64 的 runner、工具與觀測元件映像。正式主機還沒部署過；換成新主機要改什麼見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#9-換環境要換什麼)。
+目前唯一的環境是 `local`：Mac 上 OrbStack 的 arm64 機器，跑 Ubuntu 24.04（`ubuntu:noble`），用 Rosetta 跑 amd64 的 runner、工具與觀測元件映像。正式主機還沒部署過；換成新主機要改什麼見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#換環境要換什麼)。
 
 | 項目 | 為什麼要 | 少了會怎樣 |
 |---|---|---|
@@ -54,7 +54,7 @@ make doctor
 | listener | Administration：Read and write；Actions：Read-only | 只選被服務的 repo |
 | 探測 | Actions：Read and write；Metadata：Read-only | 只選被服務的 repo |
 
-兩把都在被服務 repo 的 admin 帳號建，路徑是 **Settings → Developer settings → Personal access tokens → Fine-grained tokens**。怎麼存、怎麼交給部署見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#3-準備-github-token)；背後的安全模型見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md#pat-從哪裡來)。
+兩把都在被服務 repo 的 admin 帳號建，路徑是 **Settings → Developer settings → Personal access tokens → Fine-grained tokens**。怎麼存、怎麼交給部署見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#把-pat-存進加密檔)；背後的安全模型見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md#pat-從哪裡來)。
 
 ## 下一步
 

@@ -85,7 +85,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 | `127.0.0.0/8` | 本機迴路 |
 | `100.64.0.0/10` | CGNAT（電信業者共用位址） |
 
-為什麼要擋：runner 跑的是 PR 裡的程式碼，被服務 repo 的任何 repo admin 都能讓自己改過的 workflow 在 runner 裡執行。擋掉這些網段之後，job 連不到同一台主機上的 Loki、Grafana 與其他服務，也連不到區網；DNS 用公網，job 也查不到叢集的 Service 名稱與區網的主機名稱。叢集只有 IPv4，Pod 沒有 IPv6 位址，所以不用擋 IPv6。實際擋不擋得住由 `runner-selftest.yml` 在 runner Pod 裡檢查，步驟見[跑隔離的自我檢查](../operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查)。
+為什麼要擋：runner 跑的是 PR 裡的程式碼，被服務 repo 的任何 repo admin 都能讓自己改過的 workflow 在 runner 裡執行。擋掉這些網段之後，job 連不到同一台主機上的 Loki、Grafana 與其他服務，也連不到區網；DNS 用公網，job 也查不到叢集的 Service 名稱與區網的主機名稱。叢集只有 IPv4，Pod 沒有 IPv6 位址，所以不用擋 IPv6。實際擋不擋得住由 `runner-selftest.yml` 在 runner Pod 裡檢查，步驟見[跑隔離的自我檢查](../operations/runner-pool.zh-TW.md#跑隔離的自我檢查)。
 
 細節見[權限分開](../spec/ci-runner.zh-TW.md#權限分開)、[runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)與 [runner Pod 的網路](../spec/ci-runner.zh-TW.md#runner-pod-的網路)。
 
@@ -103,10 +103,10 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 | 症狀 | 原因 | 去哪看 |
 |---|---|---|
 | job 一直 Queued，Runners 清單上有 runner 在跑 | 名額被佔滿、repo 用滿 `perRepoMax`、節點使用率把上限壓低，或 Terminating 的 Pod 還佔著名額 | Grafana 的 Explore 選 Loki、namespace `ci-runners`，看 listener 的 `capacity_limit`、`slot_granted`；dashboard `ci-runner` 的排隊時間 |
-| job 一直 Queued，Runners 清單是空的 | listener 起不來、session 開不了、runner Pod 建不起來；PAT 權限不夠；`runs-on` 的標籤寫錯 | listener 的 `session_open_giving_up`、`demand_read_failed`、`pod_create_failed`；告警頁的「Runner cannot pick up jobs」；[runner Pod 建不起來或卡住](../operations/runner-pool.zh-TW.md#runner-pod-建不起來或卡住) |
+| job 一直 Queued，Runners 清單是空的 | listener 起不來、session 開不了、runner Pod 建不起來；PAT 權限不夠；`runs-on` 的標籤寫錯 | listener 的 `session_open_giving_up`、`demand_read_failed`、`pod_create_failed`；告警頁的「Runner cannot pick up jobs」；[runner Pod 建不起來或卡住](../operations/troubleshooting.zh-TW.md#runner-pod-建不起來或卡住) |
 | listener 重啟後一分多鐘內新 job 都不動 | listener 沒關 session 就結束（OOM kill、主機重開）時，GitHub 約 75 秒內拒絕同一個 scale set 開新的 session（實測一次）；listener 退避重試，間隔最長 30 秒 | listener 的 `session_conflict_retry`；[共用一池與 listener](../spec/ci-runner.zh-TW.md#共用一池與-listener) |
 | job 在 `ubuntu-latest` 綠，在 runner 上找不到指令或 `sudo` 失敗 | runner 映像只裝了少數工具，而且沒有 sudo | [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) |
-| 共用池壞了，要先讓 CI 跑完 | 切換是手動改變數，不會自動溢出到 GitHub-hosted | 把 `CI_SELF_HOSTED` 改成 `false`，步驟見[回退到 GitHub-hosted](../operations/runner-pool.zh-TW.md#10-回退到-github-hosted) |
+| 共用池壞了，要先讓 CI 跑完 | 切換是手動改變數，不會自動溢出到 GitHub-hosted | 把 `CI_SELF_HOSTED` 改成 `false`，步驟見[回退到 GitHub-hosted](../operations/runner-pool.zh-TW.md#回退到-github-hosted) |
 
 ## 改這些圖
 

@@ -2,7 +2,7 @@
 
 # Onboard a repository
 
-Move another repository's CI onto the shared pool, or take a repository off it. This is for the pool's administrator; you need `make`, `kubectl` and `gh`, and changing the repository variable and the PATs' repository access needs an admin of that repository. Deploying, the PATs, routine checks and troubleshooting are in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md); the workflow templates for served repositories are in [`../../examples/consumer-workflows/`](../../examples/consumer-workflows/README.md).
+Move another repository's CI onto the shared pool, or take a repository off it. This is for the pool's administrator; you need `make`, `kubectl` and `gh`, and changing the repository variable and the PATs' repository access needs an admin of that repository. Deploying, the PATs, routine checks and troubleshooting are in [`../operations/runner-pool.md`](../operations/runner-pool.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md); the workflow templates for served repositories are in [`../../examples/consumer-workflows/`](../../examples/consumer-workflows/README.md).
 
 **Deploying needs approval first.** The only environment today is `local` (an OrbStack machine on the Mac); the rules for a production host will be set when it arrives.
 
@@ -98,7 +98,7 @@ Example: a job installs `xmllint` with `sudo apt-get install libxml2-utils`.
      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
    ```
 
-3. When deploying, bundle again as in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#4-部署或重新部署). Runner Pods created afterwards (for every repository) use the new image.
+3. When deploying, bundle again as in [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy). Runner Pods created afterwards (for every repository) use the new image.
 
 ### Tools preinstalled on ubuntu-latest but missing from the image
 
@@ -165,7 +165,7 @@ The listener creates scale sets and reads queued jobs in the new repository, and
 
 1. Ask whoever created the PATs to add the new repository to the Repository access of both, under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**. That account must be admin of the new repository (the listener creates scale sets).
 2. When the new repository belongs to an organization, the organization may require approval for PAT access; look for a pending request under the organization's **Settings → Personal access tokens**. A personal account has no such step.
-3. When only the repository access changed and the PAT value did not, `inventories/<env>/ci-runner.vault` stays as it is and the listener needs no restart. For a new PAT, store it again with `make ci-pat-store` as in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#8-換-token).
+3. When only the repository access changed and the PAT value did not, `inventories/<env>/ci-runner.vault` stays as it is and the listener needs no restart. For a new PAT, store it again with `make ci-pat-store` as in [`../operations/runner-pool.md`](../operations/runner-pool.md#rotate-the-pats).
 
 ## Step 5 — Add the repository to the list
 
@@ -189,7 +189,7 @@ The listener creates scale sets and reads queued jobs in the new repository, and
 - The pull request of [Step 5](#step-5--add-the-repository-to-the-list) is merged into `main`.
 - Both PATs cover the new repository.
 
-1. On the Mac, follow [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#4-部署或重新部署) (run `make deploy-bundle` first if the Dockerfile changed) and dry-run:
+1. On the Mac, follow [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy) (run `make deploy-bundle` first if the Dockerfile changed) and dry-run:
 
    ```bash
    make deploy-runner-check ENV=local
@@ -206,7 +206,7 @@ The listener creates scale sets and reads queued jobs in the new repository, and
    make deploy-runner ENV=local
    ```
 
-   When `inventories/local/ci-runner.vault` exists it asks for the vault password, and the file must hold both `listener` and `probe` (without the file, `CI_LISTENER_PAT` and `CI_PROBE_PAT` are read, or you are prompted). It ends with `failed=0`. How the PATs reach the playbook is in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#把-token-交給-playbook).
+   When `inventories/local/ci-runner.vault` exists it asks for the vault password, and the file must hold both `listener` and `probe` (without the file, `CI_LISTENER_PAT` and `CI_PROBE_PAT` are read, or you are prompted). It ends with `failed=0`. How the PATs reach the playbook is in [`../operations/runner-pool.md`](../operations/runner-pool.md#how-the-deploy-gets-the-pats).
 
    The alert rule is updated in this step too: `make deploy-runner` puts `roles/github_runner/files/ci-runner-alerts.yaml` (with the repository list from [Step 5](#step-5--add-the-repository-to-the-list)) into a ConfigMap in `monitoring`, and Grafana's sidecar loads it. No separate `make deploy-observability` is needed.
 3. Confirm that the listener connected the two new scale sets (on the Mac with a kubectl that reaches the cluster, or on the host with `sudo k3s kubectl` over SSH):
@@ -215,14 +215,14 @@ The listener creates scale sets and reads queued jobs in the new repository, and
    kubectl -n ci-runners logs deploy/ci-listener | grep '"event":"reconciled"'
    ```
 
-   There are two new lines, `<repo>-push` and `<repo>-pr`. If the listener does not come up, see the troubleshooting in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#12-常見故障); the most common cause is a PAT without Administration write on the new repository (`session_open_giving_up`, or a failure creating the scale set).
-4. Wait for the next probe round (the CronJob runs every 5 minutes, plus the time a round takes) and check as in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#5-確認健康): the new repository has a `probe_sample` with `result` `success`. `dispatch_failed` means going back to item 3 of [Step 3](#step-3--update-the-workflows).
+   There are two new lines, `<repo>-push` and `<repo>-pr`. If the listener does not come up, see [`../operations/troubleshooting.md`](../operations/troubleshooting.md#find-your-symptom); the most common cause is a PAT without Administration write on the new repository (`session_open_giving_up`, or a failure creating the scale set).
+4. Wait for the next probe round (the CronJob runs every 5 minutes, plus the time a round takes) and check as in [`../operations/runner-pool.md`](../operations/runner-pool.md#check-health): the new repository has a `probe_sample` with `result` `success`. `dispatch_failed` means going back to item 3 of [Step 3](#step-3--update-the-workflows).
 
    **This `success` only proves that `ci-probe.yml` can be dispatched:** `CI_SELF_HOSTED` is not set yet, so the probe ran on `ubuntu-latest`. Whether the pool can take the new repository's jobs is only known after [Step 7](#step-7--run-the-self-test).
 
 ## Step 7 — Run the self-test
 
-Follow [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查) with `-R` set to `$owner/$repo`. The last line must be `Checked <N> items, 0 failed`. **If any line says `[FAIL]`, do not switch;** give the whole output to the administrator.
+Follow [`../operations/runner-pool.md`](../operations/runner-pool.md#run-the-isolation-self-test) with `-R` set to `$owner/$repo`. The last line must be `Checked <N> items, 0 failed`. **If any line says `[FAIL]`, do not switch;** give the whole output to the administrator.
 
 **`workflow_dispatch` only finds workflow files on the default branch.** If the pull request of [Step 3](#step-3--update-the-workflows) is not merged yet, `gh workflow run` says the workflow cannot be found.
 
@@ -261,15 +261,7 @@ Prerequisite: [Step 7](#step-7--run-the-self-test) reported `0 failed`. Do the f
 
 ### If a moved job fails
 
-A job that is red on the pool and green on GitHub-hosted is usually missing a tool: look for `command not found` in the log, [roll back](#roll-back), then add the tool as in [Step 2](#step-2--tools-missing-from-the-runner-image). These problems came up before and are fixed; check the table when the new repository's CI fails after switching:
-
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| A test gets `PermissionError: [Errno 13]` when killing a child process, or a cancelled or timed-out test fails only after the full timeout | On Ubuntu 26.04 the container AppArmor label is stacked (`cri-containerd.apparmor.d//&unconfined`), and containerd's default profile forbids signals between processes in the container | Only on hosts whose kernel has AppArmor: the runner Pod sets no AppArmor profile, so containerd applies its default. The `local` OrbStack machine has no AppArmor and never hits this; on a new host, run the self-test's "can kill its child process" check first, and if it fails, revisit the Pod's AppArmor setting (see [runner Pod isolation](../spec/ci-runner.md#runner-pod-isolation)) |
-| shellcheck prints `commitBuffer: invalid argument (invalid character)` and fails | The Pod had no UTF-8 locale, and shellcheck crashed printing non-ASCII messages | The runner container sets `LANG` and `LC_ALL` to `C.UTF-8` |
-| shellcheck reports warnings on the pool that `ubuntu-latest` did not (for example SC2015) | Different versions | The image uses the official 0.11.0 release. When `ubuntu-latest` upgrades shellcheck, update `images/ci-runner/Dockerfile` to match |
-| A job is green on `ubuntu-latest` but a command is not found on the pool | `ubuntu-latest` preinstalls the tool and the runner image does not | Add a setup action to the job, or add the tool to the image as in [Step 2](#step-2--tools-missing-from-the-runner-image) |
-| `sudo apt-get install` fails in a job | The runner has no sudo | Add the tool to the image and give that step `if: vars.CI_SELF_HOSTED != 'true'` |
+A job that is red on the pool and green on GitHub-hosted is usually missing a tool: look for `command not found` in the log, [roll back](#roll-back), then add the tool as in [Step 2](#step-2--tools-missing-from-the-runner-image). Other failures that came up before, with their fixes, are in [Job fails on the runner](../operations/troubleshooting.md#job-fails-on-the-runner); check it when the new repository's CI fails after switching.
 
 ## Roll back
 
@@ -279,15 +271,15 @@ When the pool has a problem or CI turns red after switching, no pull request is 
 gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 ```
 
-**Set it to `false`; do not delete it:** if the organization has a variable with the same name, deleting the repository variable makes the organization's value apply. Cancel and rerun runs that are still queued as in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#10-回退到-github-hosted). New runs all go to `ubuntu-latest`.
+**Set it to `false`; do not delete it:** if the organization has a variable with the same name, deleting the repository variable makes the organization's value apply. Cancel and rerun runs that are still queued as in [`../operations/runner-pool.md`](../operations/runner-pool.md#fall-back-to-github-hosted). New runs all go to `ubuntu-latest`.
 
 ## Remove a repository
 
-To remove the last repository, follow [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#11-全部移除) instead.
+To remove the last repository, follow [`../operations/runner-pool.md`](../operations/runner-pool.md#remove-everything) instead.
 
 1. [Roll back](#roll-back) first: set `CI_SELF_HOSTED` to `false` and cancel queued runs.
 2. On the Mac, remove the entry from `github_runner_repos` (and from `github_runner_probe_refs` if it is there), remove that repository's `label_replace` part from the `ci-runner-probe-failing` alert, run `make check`, open a pull request and merge it into `main`. The new repository's `runs-on`, `ci-probe.yml` and `runner-selftest.yml` can stay: with `CI_SELF_HOSTED` at `false` they are unused, and the probe no longer dispatches there.
-3. Follow [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#4-部署或重新部署): run `make deploy-runner-check ENV=local` (the diff removes the repository from `repos` in `ci-listener-config` and from `PROBE_REPOS` of `ci-probe`), then `make deploy-runner ENV=local` with **both** PATs; it ends with `failed=0`. The alert rule (without the removed `label_replace` part) is updated in the same deployment. **Deploying without the change from item 2 merged leaves the removed repository without probe samples, and `ci-runner-probe-failing` keeps firing.**
+3. Follow [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy): run `make deploy-runner-check ENV=local` (the diff removes the repository from `repos` in `ci-listener-config` and from `PROBE_REPOS` of `ci-probe`), then `make deploy-runner ENV=local` with **both** PATs; it ends with `failed=0`. The alert rule (without the removed `label_replace` part) is updated in the same deployment. **Deploying without the change from item 2 merged leaves the removed repository without probe samples, and `ci-runner-probe-failing` keeps firing.**
 4. Confirm:
 
    ```bash
@@ -305,6 +297,6 @@ To remove the last repository, follow [`../operations/runner-pool.zh-TW.md`](../
 - The self-test has a `[FAIL]`, and someone wants to set `CI_SELF_HOSTED` to `true` anyway.
 - Someone asks to raise `github_runner_max_runners` or the quota to make room for a new repository without looking at the host's resources, or before the administrator agrees.
 - The new repository's scale set names collide with existing ones, or GitHub shows a scale set or runner you do not recognize.
-- A PAT was pasted into a chat, an issue or anywhere else that keeps it. Handle it as in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#8-換-token).
+- A PAT was pasted into a chat, an issue or anywhere else that keeps it. Handle it as in [`../operations/runner-pool.md`](../operations/runner-pool.md#rotate-the-pats).
 
 When you stop, give the administrator the command, its full output and `git log --oneline -1`.

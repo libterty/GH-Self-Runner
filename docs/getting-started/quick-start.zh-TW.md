@@ -90,7 +90,7 @@ git check-ignore inventories/local/ci-runner.vault
 
 第一行是 `$ANSIBLE_VAULT;1.1;AES256`，第二個指令印出路徑。**把這個檔案備份到 repo 以外的地方；vault 密碼也只有你知道，兩者少一樣就只能重建 PAT。**
 
-也可以不存加密檔：部署前設好 `CI_LISTENER_PAT` 與 `CI_PROBE_PAT`，或等部署到共用池那一段再照提示輸入。細節見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#把-token-交給-playbook)。
+也可以不存加密檔：部署前設好 `CI_LISTENER_PAT` 與 `CI_PROBE_PAT`，或等部署到共用池那一段再照提示輸入。細節見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#部署怎麼拿到-pat)。
 
 ## 步驟 4 — dry-run
 
@@ -118,7 +118,7 @@ make deploy-site ENV=local
 make deploy-site ENV=local
 ```
 
-**第二次除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外要是 `changed=0`。** 有其他東西變了，代表某個 task 不是冪等的：停下來找出是哪一個，見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#10-常見故障)。
+**第二次除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外要是 `changed=0`。** 有其他東西變了，代表某個 task 不是冪等的：停下來找出是哪一個，見 [`../operations/troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md#從症狀找章節)。
 
 ## 步驟 6 — 確認
 
@@ -162,7 +162,7 @@ make deploy-site ENV=local
    | **Alerting → Alert rules** 的 `CI` 資料夾 | 「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」是 Normal；「Job may be stuck (not implemented)」「Queue time exceeds SLO」是 Paused |
    | **Explore** 選 Loki，查 `{namespace="ci-runners"}` | 列得出 listener 與探測的 JSON 事件 |
 
-共用池完整的健康檢查（事件、名額、探測結果、quota）見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#5-確認健康)。
+共用池完整的健康檢查（事件、名額、探測結果、quota）見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#確認健康)。
 
 ## 下一步
 

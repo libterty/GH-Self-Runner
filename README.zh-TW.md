@@ -22,7 +22,7 @@ listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的
 
 原始檔是 [`docs/images/architecture.excalidraw`](docs/images/architecture.excalidraw)。
 
-叢集裡的連線都是往外發起，GitHub 不會連進叢集。共用池怎麼運作見 [`docs/concepts/architecture.zh-TW.md`](docs/concepts/architecture.zh-TW.md)（英文版撰寫中），現況規格見 [`docs/spec/ci-runner.zh-TW.md`](docs/spec/ci-runner.zh-TW.md)。
+叢集裡的連線都是往外發起，GitHub 不會連進叢集。共用池怎麼運作見 [`docs/concepts/architecture.zh-TW.md`](docs/concepts/architecture.zh-TW.md)，現況規格見 [`docs/spec/ci-runner.zh-TW.md`](docs/spec/ci-runner.zh-TW.md)。
 
 ## 需要什麼
 
@@ -39,11 +39,11 @@ listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的
 | 開發與 `make check` | git、uv、helm、shellcheck、Go、Node.js（rulesync 用 npx 跑）、docker 與 buildx |
 | 打包與部署 | skopeo、python3、OrbStack（`local` 環境用） |
 
-Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。
+Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單（含 PAT 的權限與怎麼建）見 [`docs/getting-started/requirements.zh-TW.md`](docs/getting-started/requirements.zh-TW.md)。
 
 ## 快速開始
 
-下面部署的是 `local` 環境。前提是 OrbStack 的 arm64 機器已經建好，`ssh <機器>@orb` 連得進去。
+下面部署的是 `local` 環境。前提是 OrbStack 的 arm64 機器已經建好，`ssh <機器>@orb` 連得進去。含建機器與每一步預期輸出的完整步驟見 [`docs/getting-started/quick-start.zh-TW.md`](docs/getting-started/quick-start.zh-TW.md)。
 
 ```bash
 cp inventories/local/hosts.example.yml inventories/local/hosts.yml
@@ -54,7 +54,7 @@ make deploy-site-check ENV=local   # dry-run
 make deploy-site ENV=local         # preflight → k3s → 觀測元件 → 共用池，會問 vault 密碼
 ```
 
-每一步的預期輸出、只重跑其中一段、全部移除見 [`docs/operations/deploy.zh-TW.md`](docs/operations/deploy.zh-TW.md)。共用池的日常操作（調並行數、升版、換 PAT、回退）見 [`docs/operations/runner-pool.zh-TW.md`](docs/operations/runner-pool.zh-TW.md)。這兩頁目前只有中文。
+只重跑其中一段、全部移除見 [`docs/operations/deploy.zh-TW.md`](docs/operations/deploy.zh-TW.md)。共用池的日常操作（調並行數、升版、換 PAT、回退）見 [`docs/operations/runner-pool.zh-TW.md`](docs/operations/runner-pool.zh-TW.md)，症狀與修法見 [`docs/operations/troubleshooting.zh-TW.md`](docs/operations/troubleshooting.zh-TW.md)。
 
 ## 讓一個 repo 用共用池
 
@@ -76,15 +76,18 @@ make help      # 所有指令
 
 ## 文件
 
-從 [`docs/README.zh-TW.md`](docs/README.zh-TW.md) 開始，那裡依要做的事找頁面。英文是正本，每一頁旁邊都有繁體中文翻譯（`*.zh-TW.md`）；還在翻譯的頁面列在 [`docs/.i18n-pending`](docs/.i18n-pending)。
+從 [`docs/README.zh-TW.md`](docs/README.zh-TW.md) 開始，那裡依要做的事找頁面。英文是正本，每一頁旁邊都有繁體中文翻譯（`*.zh-TW.md`）。
 
 | 需要什麼 | 去哪找 |
 |---|---|
+| 需要準備什麼、第一次部署 | [`docs/getting-started/`](docs/getting-started/quick-start.zh-TW.md) |
 | 網域詞彙，以及每個詞的中英文名稱 | [`docs/concepts/glossary.zh-TW.md`](docs/concepts/glossary.zh-TW.md) |
 | 系統現在怎麼運作 | [`docs/spec/`](docs/spec/README.zh-TW.md) |
 | 當時為什麼這樣做 | [`docs/adr/`](docs/adr/README.zh-TW.md) |
 | 進行中的需求 | [`docs/prd/`](docs/prd/README.zh-TW.md) |
+| 變數與預設值、機密 | [`docs/configuration/`](docs/configuration/inventory.zh-TW.md) |
 | 部署、維運與故障排除 | [`docs/operations/`](docs/operations/README.zh-TW.md) |
+| 開發、寫文件、發版與 issue | [`docs/contributing/`](docs/contributing/development.zh-TW.md) |
 | 被服務 repo 的 workflow 範本 | [`examples/consumer-workflows/`](examples/consumer-workflows/) |
 | 給 coding agent 的專案規則 | [`CLAUDE.md`](CLAUDE.md) 與 [`AGENTS.md`](AGENTS.md)，由 `.rulesync/` 產生 |
 

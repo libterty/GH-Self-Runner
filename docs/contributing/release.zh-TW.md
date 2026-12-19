@@ -94,7 +94,7 @@
 
 版號格式是 `v<major>.<minor>.<patch>`，可以加 `-rc.1` 這類 prerelease 後綴；帶後綴的會標成 prerelease，不會蓋掉 Latest。版號由人決定，workflow 不會從 commit 推算。
 
-要部署這一版，照 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md)；部署是另一個動作，要另外取得同意。
+要部署這一版，照 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#合併後重新部署)；部署是另一個動作，要另外取得同意。
 
 ---
 

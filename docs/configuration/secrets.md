@@ -2,7 +2,7 @@
 
 # Secrets
 
-What credentials a deployment needs, where each one is kept, and what must never go into the repository. A deployment needs two GitHub PATs, one for the listener and one for the probe; the Grafana admin password is generated in the cluster. How the PATs flow from the Mac to the cluster is in [Credentials](../spec/ci-runner.md#credentials); the steps to store and rotate them are in the [runner pool operations](../operations/runner-pool.zh-TW.md#3-準備-github-token).
+What credentials a deployment needs, where each one is kept, and what must never go into the repository. A deployment needs two GitHub PATs, one for the listener and one for the probe; the Grafana admin password is generated in the cluster. How the PATs flow from the Mac to the cluster is in [Credentials](../spec/ci-runner.md#credentials); the steps to store and rotate them are in the [runner pool operations](../operations/runner-pool.md#store-a-pat-in-the-encrypted-file).
 
 ## The two PATs
 

@@ -22,7 +22,7 @@ The listener is written in this repository (`ci-scheduler/`). It uses GitHub's o
 
 The source is [`docs/images/architecture.excalidraw`](docs/images/architecture.excalidraw).
 
-Every connection from the cluster is outbound; GitHub never connects into it. How the pool works is explained in [`docs/concepts/architecture.zh-TW.md`](docs/concepts/architecture.zh-TW.md) (English version in progress), and the current behavior is specified in [`docs/spec/ci-runner.md`](docs/spec/ci-runner.md).
+Every connection from the cluster is outbound; GitHub never connects into it. How the pool works is explained in [`docs/concepts/architecture.md`](docs/concepts/architecture.md), and the current behavior is specified in [`docs/spec/ci-runner.md`](docs/spec/ci-runner.md).
 
 ## Requirements
 
@@ -39,11 +39,11 @@ Every connection from the cluster is outbound; GitHub never connects into it. Ho
 | Development and `make check` | git, uv, helm, shellcheck, Go, Node.js (rulesync runs through npx), docker with buildx |
 | Bundling and deploying | skopeo, python3, OrbStack (for the `local` environment) |
 
-Ansible runs at the version pinned in the Makefile through `uvx`; do not install it yourself.
+Ansible runs at the version pinned in the Makefile through `uvx`; do not install it yourself. The full checklist, including the PAT permissions and how to create the PATs, is in [`docs/getting-started/requirements.md`](docs/getting-started/requirements.md).
 
 ## Quick start
 
-This deploys the `local` environment. It assumes the arm64 OrbStack machine already exists and `ssh <machine>@orb` works.
+This deploys the `local` environment. It assumes the arm64 OrbStack machine already exists and `ssh <machine>@orb` works. The step-by-step version, with creating the machine and the expected output of each step, is [`docs/getting-started/quick-start.md`](docs/getting-started/quick-start.md).
 
 ```bash
 cp inventories/local/hosts.example.yml inventories/local/hosts.yml
@@ -54,11 +54,11 @@ make deploy-site-check ENV=local   # dry-run
 make deploy-site ENV=local         # preflight, k3s, observability stack, shared pool; asks for the vault password
 ```
 
-The expected output of each step, rerunning one part and removing everything are in [`docs/operations/deploy.zh-TW.md`](docs/operations/deploy.zh-TW.md). Day-to-day operation of the pool (concurrency, upgrades, rotating PATs, falling back) is in [`docs/operations/runner-pool.zh-TW.md`](docs/operations/runner-pool.zh-TW.md). Both pages are still in Traditional Chinese.
+Rerunning one part and removing everything are in [`docs/operations/deploy.md`](docs/operations/deploy.md). Day-to-day operation of the pool (concurrency, upgrades, rotating PATs, falling back) is in [`docs/operations/runner-pool.md`](docs/operations/runner-pool.md), and symptoms and fixes are in [`docs/operations/troubleshooting.md`](docs/operations/troubleshooting.md).
 
 ## Use the pool from a repository
 
-The workflow templates for a served repository (`ci-probe.yml` for the probe, `runner-selftest.yml` for the isolation self-test) and how to use the `CI_SELF_HOSTED` switch are in [`examples/consumer-workflows/`](examples/consumer-workflows/). The full steps are in [`docs/getting-started/onboard-a-repository.zh-TW.md`](docs/getting-started/onboard-a-repository.zh-TW.md).
+The workflow templates for a served repository (`ci-probe.yml` for the probe, `runner-selftest.yml` for the isolation self-test) and how to use the `CI_SELF_HOSTED` switch are in [`examples/consumer-workflows/`](examples/consumer-workflows/). The full steps are in [`docs/getting-started/onboard-a-repository.md`](docs/getting-started/onboard-a-repository.md).
 
 ## Development
 
@@ -70,21 +70,24 @@ make help      # all targets
 
 - `make check` runs ruff, pytest, hygiene-check, shellcheck, gofmt, go vet and go test, rulesync-check, docs-check and ansible-check.
 - CI (`.github/workflows/ci.yml`) runs the same checks, always on GitHub-hosted `ubuntu-latest` and never on the pool: this repository is public, and pull requests from forks must not reach the pool.
-- There is one branch, `main`. Feature branches start from `main` and come back as squash-merged pull requests; releases are tags on `main` ([`docs/contributing/release.zh-TW.md`](docs/contributing/release.zh-TW.md)).
+- There is one branch, `main`. Feature branches start from `main` and come back as squash-merged pull requests; releases are tags on `main` ([`docs/contributing/release.md`](docs/contributing/release.md)).
 - Commit messages follow Conventional Commits, in English and the imperative mood.
 - Secrets never enter version control, not even encrypted.
 
 ## Documentation
 
-Start at [`docs/README.md`](docs/README.md), which finds pages by task. English is the source; every page has a Traditional Chinese translation next to it (`*.zh-TW.md`), and pages still being translated are listed in [`docs/.i18n-pending`](docs/.i18n-pending).
+Start at [`docs/README.md`](docs/README.md), which finds pages by task. English is the source; every page has a Traditional Chinese translation next to it (`*.zh-TW.md`).
 
 | What you need | Where |
 |---|---|
+| Requirements and the first deployment | [`docs/getting-started/`](docs/getting-started/quick-start.md) |
 | Domain terms, and the English and Chinese name of each | [`docs/concepts/glossary.md`](docs/concepts/glossary.md) |
 | How the system behaves today | [`docs/spec/`](docs/spec/README.md) |
 | Why it was built this way | [`docs/adr/`](docs/adr/README.md) |
 | Requirements in progress | [`docs/prd/`](docs/prd/README.md) |
-| Deploy, operate and troubleshoot | [`docs/operations/`](docs/operations/) |
+| Variables, defaults and secrets | [`docs/configuration/`](docs/configuration/inventory.md) |
+| Deploy, operate and troubleshoot | [`docs/operations/`](docs/operations/README.md) |
+| Development, docs, releases and issues | [`docs/contributing/`](docs/contributing/development.md) |
 | Workflow templates for served repositories | [`examples/consumer-workflows/`](examples/consumer-workflows/) |
 | Project rules for coding agents | [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md), generated from `.rulesync/` |
 

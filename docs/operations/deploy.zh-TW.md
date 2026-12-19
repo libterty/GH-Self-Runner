@@ -4,7 +4,7 @@
 
 適用對象：要從 Mac 部署、更新或移除 GH-Self-Runner 的管理者。會用終端機、SSH、sudo 與 kubectl，Mac 上有這個 repo 的 clone。
 
-這份文件涵蓋合併後重新部署、只重跑其中一段、確認部署已生效、kubelet 的 Memory QoS、移除，以及換環境。第一次部署新主機（工具、OrbStack 的機器、inventory、存 PAT）見[快速上手](../getting-started/)。共用池的日常操作（PAT、並行數、回退）見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)，症狀與修法見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md)。系統怎麼運作見 [`../spec/k3s-host.zh-TW.md`](../spec/k3s-host.zh-TW.md)、[`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)、[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+這份文件涵蓋合併後重新部署、只重跑其中一段、確認部署已生效、kubelet 的 Memory QoS、移除，以及換環境。第一次部署新主機（工具、OrbStack 的機器、inventory、存 PAT）見[快速上手](../getting-started/quick-start.zh-TW.md)。共用池的日常操作（PAT、並行數、回退）見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)，症狀與修法見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md)。系統怎麼運作見 [`../spec/k3s-host.zh-TW.md`](../spec/k3s-host.zh-TW.md)、[`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)、[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 **目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器）。** 2026-12-18 在乾淨的機器上跑 `make deploy-site ENV=local` 到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（見[主機與 k3s 的驗證狀態](../spec/k3s-host.zh-TW.md#驗證到哪裡)）。還沒驗證的：Memory QoS 讓 runner Pod 的 cgroup 有 `memory.high`，以及在原生 amd64 主機上的任何部署。正式主機還沒到，到了再補它的環境。
 

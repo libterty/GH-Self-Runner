@@ -85,7 +85,7 @@ The runner (`ci-runner-public-egress-only`) can reach only the public internet, 
 | `127.0.0.0/8` | Loopback |
 | `100.64.0.0/10` | CGNAT (carrier-grade shared addresses) |
 
-Why block them: runners run the code in PRs, and any repository admin of a served repository can get a workflow they changed to run on a runner. With these ranges blocked, jobs cannot reach Loki, Grafana or other services on the same host, nor the LAN; and since DNS is public, jobs cannot resolve cluster Service names or LAN host names either. The cluster is IPv4 only and Pods have no IPv6 address, so IPv6 needs no blocking. Whether the blocks actually hold is checked inside a runner Pod by `runner-selftest.yml`; the steps are in [running the isolation self-test](../operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查).
+Why block them: runners run the code in PRs, and any repository admin of a served repository can get a workflow they changed to run on a runner. With these ranges blocked, jobs cannot reach Loki, Grafana or other services on the same host, nor the LAN; and since DNS is public, jobs cannot resolve cluster Service names or LAN host names either. The cluster is IPv4 only and Pods have no IPv6 address, so IPv6 needs no blocking. Whether the blocks actually hold is checked inside a runner Pod by `runner-selftest.yml`; the steps are in [running the isolation self-test](../operations/runner-pool.md#run-the-isolation-self-test).
 
 Details: [Separated permissions](../spec/ci-runner.md#separated-permissions), [Runner Pod isolation](../spec/ci-runner.md#runner-pod-isolation) and [Runner Pod network](../spec/ci-runner.md#runner-pod-network).
 
@@ -103,10 +103,10 @@ Details: [Fall back to GitHub-hosted](../spec/ci-runner.md#fall-back-to-github-h
 | Symptom | Cause | Where to look |
 |---|---|---|
 | A job stays Queued while the Runners list shows runners running | All slots are taken, the repository has used up `perRepoMax`, node usage has pushed the limit down, or a Terminating Pod still holds a slot | In Grafana Explore, choose Loki and namespace `ci-runners`, and look at the listener's `capacity_limit` and `slot_granted`; queue time on the `ci-runner` dashboard |
-| A job stays Queued and the Runners list is empty | The listener does not start, cannot open a session, or cannot create runner Pods; the PAT lacks permissions; the `runs-on` label is wrong | The listener's `session_open_giving_up`, `demand_read_failed` and `pod_create_failed`; "Runner cannot pick up jobs" on the alerting page; [runner Pod does not start or is stuck](../operations/runner-pool.zh-TW.md#runner-pod-建不起來或卡住) |
+| A job stays Queued and the Runners list is empty | The listener does not start, cannot open a session, or cannot create runner Pods; the PAT lacks permissions; the `runs-on` label is wrong | The listener's `session_open_giving_up`, `demand_read_failed` and `pod_create_failed`; "Runner cannot pick up jobs" on the alerting page; [runner Pod does not start or is stuck](../operations/troubleshooting.md#runner-pod-stuck) |
 | After the listener restarts, new jobs do not move for over a minute | When the listener exits without closing its session (OOM kill, host reboot), GitHub refuses a new session for the same scale set for about 75 seconds (measured once); the listener retries with backoff, at most 30 seconds apart | The listener's `session_conflict_retry`; [Shared pool and listener](../spec/ci-runner.md#shared-pool-and-listener) |
-| A job is green on `ubuntu-latest` but on the runner a command is missing or `sudo` fails | The runner image has only a few tools and no sudo | [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) |
-| The pool is broken and CI has to get through first | Switching is a manual variable change; jobs do not overflow to GitHub-hosted runners on their own | Set `CI_SELF_HOSTED` to `false`; steps in [falling back to GitHub-hosted](../operations/runner-pool.zh-TW.md#10-回退到-github-hosted) |
+| A job is green on `ubuntu-latest` but on the runner a command is missing or `sudo` fails | The runner image has only a few tools and no sudo | [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md) |
+| The pool is broken and CI has to get through first | Switching is a manual variable change; jobs do not overflow to GitHub-hosted runners on their own | Set `CI_SELF_HOSTED` to `false`; steps in [falling back to GitHub-hosted](../operations/runner-pool.md#fall-back-to-github-hosted) |
 
 ## Editing the diagrams
 
@@ -117,6 +117,6 @@ The diagram sources are the `.excalidraw` files under [`ci-runner-architecture/`
 - [`../spec/ci-runner.md`](../spec/ci-runner.md): the current spec of the shared pool
 - [`../spec/observability.md`](../spec/observability.md#ci-alerts-and-dashboard): alert rules and dashboard
 - [`../configuration/runner-pool.md`](../configuration/runner-pool.md): every variable of the shared pool and its default
-- [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md): deployment, routine checks, fallback, common failures
-- [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md): adding a repository to the pool or removing it
+- [`../operations/runner-pool.md`](../operations/runner-pool.md): deployment, routine checks, fallback, common failures
+- [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md): adding a repository to the pool or removing it
 - [`../adr/`](../adr/): why the listener is custom, why each repository has two scale sets, why runners are Pods in k3s

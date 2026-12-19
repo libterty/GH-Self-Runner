@@ -114,7 +114,11 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
-| 某個 job 在 runner 上失敗、在 GitHub-hosted 成功 | runner 映像缺了 `ubuntu-latest` 預裝的工具，或工具版本不同；runner Pod 裡也沒有 docker | 看 log 找 `command not found`。照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 補上；要 `docker run` 的 job 留在 `ubuntu-latest` |
+| 某個 job 在 runner 上失敗、在 GitHub-hosted 成功 | runner 映像缺了 `ubuntu-latest` 預裝的工具，或工具版本不同；runner Pod 裡也沒有 docker | 看 log 找 `command not found`。在 job 加 setup action，或照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-2--runner-映像沒有的工具) 加進映像；要 `docker run` 的 job 留在 `ubuntu-latest` |
+| job 裡的 `sudo apt-get install` 失敗 | runner 沒有 sudo | 工具加進映像，那一步加 `if: vars.CI_SELF_HOSTED != 'true'` |
+| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試要等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 的預設設定檔不准容器內的程序互送信號 | 只發生在核心有 AppArmor 的主機：runner Pod 不設 AppArmor，containerd 就套它的預設設定檔。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到；新主機要先跑自我檢查的「kill 得了自己的子程序」，不過就回頭處理 Pod 的 AppArmor 設定（見 [runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)） |
+| shellcheck 印出 `commitBuffer: invalid argument (invalid character)` 後失敗 | Pod 沒有 UTF-8 語系，shellcheck 印非 ASCII 的訊息時當掉 | 已修：runner 容器設 `LANG`、`LC_ALL` 為 `C.UTF-8`。再出現就查 Pod 範本裡這兩個變數 |
+| shellcheck 在共用池上回報 `ubuntu-latest` 沒報的警告（例如 SC2015） | 版本不同 | 映像用官方 release 的 0.11.0。`ubuntu-latest` 升 shellcheck 時要跟著改 `images/ci-runner/Dockerfile` |
 | job 被 OOM kill 而失敗 | 那個 job 用超過 2Gi。Memory QoS 會先在約 1.9Gi 拖慢它，但超過 `memory.max` 仍會被殺 | 重跑。常發生就評估調高每個 Pod 的上限，要一起改 `pod.go` 與 `github_runner_pod_resources`，同樣受 quota 總額限制 |
 | job 在 runner 上查不到 DNS | runner Pod 只用 `1.1.1.1`、`8.8.8.8`，主機連不到這兩個的 53 | 在主機上跑 `dig @1.1.1.1 github.com` 與 `dig @8.8.8.8 github.com`。都查不到是網路擋了對外的 DNS |
 | job 查不到內網的主機名稱或叢集的 Service | runner 用公網 DNS、NetworkPolicy 擋掉所有私有網段，這是設計 | 不用修。CI 的 job 不該連內網或叢集裡的服務 |

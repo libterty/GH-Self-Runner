@@ -8,7 +8,7 @@
 
 | What you need to do | Page and section |
 | --- | --- |
-| Deploy a host for the first time | The [quick start](../getting-started/) |
+| Deploy a host for the first time | The [quick start](../getting-started/quick-start.md) |
 | Deploy the new version after a merge | [`deploy.md`](deploy.md#redeploy-after-a-merge) |
 | Rerun only k3s, the observability stack or the shared pool | [`deploy.md`](deploy.md#rerun-one-part) |
 | Remove what this repository installed from a host | [`deploy.md`](deploy.md#remove) |
@@ -17,9 +17,9 @@
 | CI queues longer than usual, or a pool alert fires | [`troubleshooting.md`](troubleshooting.md#find-your-symptom) |
 | Routine check of the pool | [`runner-pool.md`](runner-pool.md#check-health) |
 | Replace the pool's GitHub PATs | [`runner-pool.md`](runner-pool.md#rotate-the-pats) |
-| Run another repository's CI on the pool, or take it off | [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) |
-| Tag a release on main | [`../contributing/release.zh-TW.md`](../contributing/release.zh-TW.md) |
-| Split one feature into several stacked PRs | [`../contributing/stacked-prs.zh-TW.md`](../contributing/stacked-prs.zh-TW.md) |
+| Run another repository's CI on the pool, or take it off | [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md) |
+| Tag a release on main | [`../contributing/release.md`](../contributing/release.md) |
+| Split one feature into several stacked PRs | [`../contributing/stacked-prs.md`](../contributing/stacked-prs.md) |
 
 ## Pages
 

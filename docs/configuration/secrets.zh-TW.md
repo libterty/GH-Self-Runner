@@ -2,7 +2,7 @@
 
 # 機密
 
-部署需要哪些憑證、各放在哪裡，以及哪些東西絕對不能進 repo。部署需要兩把 GitHub PAT，listener 與探測各一把；Grafana 的管理者密碼在叢集裡產生。PAT 怎麼從 Mac 送進叢集，見[憑證](../spec/ci-runner.zh-TW.md#憑證)；存與換 PAT 的步驟見[共用池維運手冊](../operations/runner-pool.zh-TW.md#3-準備-github-token)。
+部署需要哪些憑證、各放在哪裡，以及哪些東西絕對不能進 repo。部署需要兩把 GitHub PAT，listener 與探測各一把；Grafana 的管理者密碼在叢集裡產生。PAT 怎麼從 Mac 送進叢集，見[憑證](../spec/ci-runner.zh-TW.md#憑證)；存與換 PAT 的步驟見[共用池維運手冊](../operations/runner-pool.zh-TW.md#把-pat-存進加密檔)。
 
 ## 兩把 PAT
 

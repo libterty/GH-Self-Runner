@@ -4,7 +4,7 @@
 
 適用對象：維護 CI runner 共用池的管理者。會用 SSH、sudo、kubectl 與 `gh`；改 repo variable 與建 fine-grained PAT 要被服務 repo 的 admin。
 
-部署或升版共用池、存或換 GitHub PAT、確認健康、調整並行數、跑隔離的自我檢查、把 CI 退回 GitHub-hosted，或把整個共用池拿掉時看這份。出問題時看 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md)。加一個 repo 與拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；k3s、觀測元件與打包見 [`deploy.zh-TW.md`](deploy.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+部署或升版共用池、存或換 GitHub PAT、確認健康、調整並行數、跑隔離的自我檢查、把 CI 退回 GitHub-hosted，或把整個共用池拿掉時看這份。出問題時看 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節)。加一個 repo 與拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；k3s、觀測元件與打包見 [`deploy.zh-TW.md`](deploy.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 共用池在 2026-12-18 於 `local`（Mac 上 OrbStack 的 arm64 機器）從頭部署過一次，驗到哪些見 [CI runner 的驗證狀態](../spec/ci-runner.zh-TW.md#驗證到哪裡)。目前還沒有正式主機。
 

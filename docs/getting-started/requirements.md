@@ -26,7 +26,7 @@ The last line is `All required tools are installed.`; the command exits with 1 w
 
 ## The host
 
-The only environment today is `local`: an arm64 OrbStack machine on the Mac running Ubuntu 24.04 (`ubuntu:noble`). It runs the amd64 runner, tools and observability images through Rosetta. No production host has been deployed yet; what changes for a new host is in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#9-換環境要換什麼).
+The only environment today is `local`: an arm64 OrbStack machine on the Mac running Ubuntu 24.04 (`ubuntu:noble`). It runs the amd64 runner, tools and observability images through Rosetta. No production host has been deployed yet; what changes for a new host is in [`../operations/deploy.md`](../operations/deploy.md#move-to-another-environment).
 
 | Item | Why | When it is missing |
 |---|---|---|
@@ -54,7 +54,7 @@ The `local` numbers in `inventories/local/group_vars/local.yml` assume the machi
 | Listener | Administration: Read and write; Actions: Read-only | Only the served repositories |
 | Probe | Actions: Read and write; Metadata: Read-only | Only the served repositories |
 
-Create both under **Settings → Developer settings → Personal access tokens → Fine-grained tokens** on an account that is admin of the served repositories. How they are stored and handed to a deployment is in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#3-準備-github-token); the security model behind them is in [`../spec/ci-runner.md`](../spec/ci-runner.md#where-the-pats-come-from).
+Create both under **Settings → Developer settings → Personal access tokens → Fine-grained tokens** on an account that is admin of the served repositories. How they are stored and handed to a deployment is in [`../operations/runner-pool.md`](../operations/runner-pool.md#store-a-pat-in-the-encrypted-file); the security model behind them is in [`../spec/ci-runner.md`](../spec/ci-runner.md#where-the-pats-come-from).
 
 ## Next steps
 

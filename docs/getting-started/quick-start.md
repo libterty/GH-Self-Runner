@@ -2,7 +2,7 @@
 
 # Quick start
 
-Deploy k3s, the observability stack (Loki, Grafana, Alloy) and the shared runner pool from the Mac to the `local` environment, an arm64 OrbStack machine on the Mac. Every command runs on the Mac from the root of this repository unless a step says otherwise. This flow ran end to end on a clean `local` machine on 2026-12-18 ([what was verified](../spec/ci-runner.md#verified-on-local)). Rerunning one part, kubelet Memory QoS, removal and moving to another host are in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md).
+Deploy k3s, the observability stack (Loki, Grafana, Alloy) and the shared runner pool from the Mac to the `local` environment, an arm64 OrbStack machine on the Mac. Every command runs on the Mac from the root of this repository unless a step says otherwise. This flow ran end to end on a clean `local` machine on 2026-12-18 ([what was verified](../spec/ci-runner.md#verified-on-local)). Rerunning one part, kubelet Memory QoS, removal and moving to another host are in [`../operations/deploy.md`](../operations/deploy.md).
 
 ```text
 Mac (clone of this repository)                         Host (local: the OrbStack machine)
@@ -90,7 +90,7 @@ git check-ignore inventories/local/ci-runner.vault
 
 The first line is `$ANSIBLE_VAULT;1.1;AES256` and the second command prints the path. **Back the file up outside the repository; the vault password exists only on your side, and without either you have to create new PATs.**
 
-You can skip the encrypted file: set `CI_LISTENER_PAT` and `CI_PROBE_PAT` before deploying, or wait for the prompt when the deployment reaches the shared pool. Details are in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#把-token-交給-playbook).
+You can skip the encrypted file: set `CI_LISTENER_PAT` and `CI_PROBE_PAT` before deploying, or wait for the prompt when the deployment reaches the shared pool. Details are in [`../operations/runner-pool.md`](../operations/runner-pool.md#how-the-deploy-gets-the-pats).
 
 ## Step 4 — Dry run
 
@@ -118,7 +118,7 @@ It ends with `failed=0`. Run it a second time right away:
 make deploy-site ENV=local
 ```
 
-**The second run must show `changed=0` apart from the two PAT Secrets (server-side apply always reports them as changed).** Anything else changing means a task is not idempotent: stop and check which one, using [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#10-常見故障).
+**The second run must show `changed=0` apart from the two PAT Secrets (server-side apply always reports them as changed).** Anything else changing means a task is not idempotent: stop and check which one, using [`../operations/troubleshooting.md`](../operations/troubleshooting.md#find-your-symptom).
 
 ## Step 6 — Verify
 
@@ -162,11 +162,11 @@ make deploy-site ENV=local
    | **Alerting → Alert rules**, folder `CI` | "Runner cannot pick up jobs", "Probe is not running" and "Runner Pod cannot be scheduled" are Normal; "Job may be stuck (not implemented)" and "Queue time exceeds SLO" are Paused |
    | **Explore**, Loki, `{namespace="ci-runners"}` | JSON events from the listener and the probe |
 
-The full health check of the pool (events, slots, probe results, quota) is in [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#5-確認健康).
+The full health check of the pool (events, slots, probe results, quota) is in [`../operations/runner-pool.md`](../operations/runner-pool.md#check-health).
 
 ## Next steps
 
 - [`onboard-a-repository.md`](onboard-a-repository.md): move a repository's CI onto the pool. Until a repository sets `CI_SELF_HOSTED` to `true`, its jobs keep running on `ubuntu-latest`.
-- [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md): rerun one part, kubelet Memory QoS, removal, moving to another host, and fixing a failed deployment.
-- [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md): day-to-day operation of the pool: concurrency, upgrades, rotating PATs, falling back to GitHub-hosted.
-- [`../concepts/architecture.zh-TW.md`](../concepts/architecture.zh-TW.md): how the pool works.
+- [`../operations/deploy.md`](../operations/deploy.md): rerun one part, kubelet Memory QoS, removal, moving to another host, and fixing a failed deployment.
+- [`../operations/runner-pool.md`](../operations/runner-pool.md): day-to-day operation of the pool: concurrency, upgrades, rotating PATs, falling back to GitHub-hosted.
+- [`../concepts/architecture.md`](../concepts/architecture.md): how the pool works.

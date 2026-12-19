@@ -4,7 +4,7 @@
 
 For administrators of the shared CI runner pool. You use SSH, sudo, kubectl and `gh`; changing repository variables and creating fine-grained PATs needs an admin of the served repository.
 
-Use this page to deploy or upgrade the pool, store or replace the GitHub PATs, check its health, change concurrency, run the isolation self-test, send CI back to GitHub-hosted runners, or remove the whole pool. When something is broken, go to [`troubleshooting.md`](troubleshooting.md). Adding or removing one repository is in [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md); k3s, the observability stack and bundling are in [`deploy.md`](deploy.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md).
+Use this page to deploy or upgrade the pool, store or replace the GitHub PATs, check its health, change concurrency, run the isolation self-test, send CI back to GitHub-hosted runners, or remove the whole pool. When something is broken, go to [`troubleshooting.md`](troubleshooting.md#find-your-symptom). Adding or removing one repository is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); k3s, the observability stack and bundling are in [`deploy.md`](deploy.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md).
 
 The pool was deployed from scratch on `local` (an arm64 OrbStack machine on a Mac) on 2026-12-18; what that run verified is in [the CI runner verification status](../spec/ci-runner.md#verification-status). There is no production host yet.
 
@@ -387,7 +387,7 @@ To make the listener stop granting slots at once (for example when it keeps crea
 
 ## Remove everything
 
-Do this to remove the whole pool. Removing one repository is in [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md).
+Do this to remove the whole pool. Removing one repository is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md).
 
 1. First set `CI_SELF_HOSTED` to `false` in every served repository as in [Fall back to GitHub-hosted](#fall-back-to-github-hosted); otherwise jobs keep queueing after removal.
 2. On the Mac:

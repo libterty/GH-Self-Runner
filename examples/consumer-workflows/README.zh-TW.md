@@ -9,7 +9,7 @@
 | `ci-probe.yml` | 讓共用池的探測量排隊時間：job 什麼都不做，只印出 `probe_id` | 探測的 CronJob 用 `workflow_dispatch` 觸發，不要手動跑 |
 | `runner-selftest.yml` | 在 runner Pod 裡檢查隔離：非 root、不能提權、沒有 ServiceAccount token、沒有 docker socket、kill 得了自己的子程序、連不到叢集、主機與區網、DNS 只用公網 nameserver、連得到 GitHub | 每次部署或升版之後手動跑一次 |
 
-把一個 repo 加進共用池的完整步驟見 [`../../docs/getting-started/onboard-a-repository.zh-TW.md`](../../docs/getting-started/onboard-a-repository.zh-TW.md)，自我檢查的輸入怎麼填見 [`../../docs/operations/runner-pool.zh-TW.md`](../../docs/operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查)。
+把一個 repo 加進共用池的完整步驟見 [`../../docs/getting-started/onboard-a-repository.zh-TW.md`](../../docs/getting-started/onboard-a-repository.zh-TW.md)，自我檢查的輸入怎麼填見 [`../../docs/operations/runner-pool.zh-TW.md`](../../docs/operations/runner-pool.zh-TW.md#跑隔離的自我檢查)。
 
 ## 複製之後要改的地方
 

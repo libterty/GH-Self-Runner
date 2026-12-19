@@ -98,7 +98,7 @@ runner 映像裡只有 `images/ci-runner/Dockerfile` 裝的工具（`git`、`mak
      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
    ```
 
-3. 部署時照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#4-部署或重新部署) 重新打包。之後新建的 runner Pod（所有 repo 都是）用新映像。
+3. 部署時照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#部署或重新部署) 重新打包。之後新建的 runner Pod（所有 repo 都是）用新映像。
 
 ### ubuntu-latest 預裝、runner 映像沒有的工具
 
@@ -165,7 +165,7 @@ listener 要在新 repo 建 scale set、讀排隊的 job，探測要在新 repo 
 
 1. 請建 PAT 的人到 **Settings → Developer settings → Personal access tokens → Fine-grained tokens**，兩把的 Repository access 都加上新 repo。那個帳號要是新 repo 的 admin（listener 要建 scale set）。
 2. 新 repo 屬於 organization 時，那個 organization 可能要求核准 PAT 的存取；到 organization 的 **Settings → Personal access tokens** 看有沒有待核准的請求。個人帳號沒有這一步。
-3. 只改了範圍、PAT 的值沒變時，`inventories/<環境>/ci-runner.vault` 不用動，listener 也不用重啟。換了新的 PAT 就照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#8-換-token) 用 `make ci-pat-store` 重新存。
+3. 只改了範圍、PAT 的值沒變時，`inventories/<環境>/ci-runner.vault` 不用動，listener 也不用重啟。換了新的 PAT 就照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#換-pat) 用 `make ci-pat-store` 重新存。
 
 ## 步驟 5 — 把 repo 加進清單
 
@@ -189,7 +189,7 @@ listener 要在新 repo 建 scale set、讀排隊的 job，探測要在新 repo 
 - [步驟 5](#步驟-5--把-repo-加進清單) 的 PR 已經合併進 `main`。
 - 兩把 PAT 都已經涵蓋新 repo。
 
-1. 在 Mac 上照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#4-部署或重新部署)（改過 Dockerfile 時先 `make deploy-bundle`）跑 dry-run：
+1. 在 Mac 上照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#部署或重新部署)（改過 Dockerfile 時先 `make deploy-bundle`）跑 dry-run：
 
    ```bash
    make deploy-runner-check ENV=local
@@ -206,7 +206,7 @@ listener 要在新 repo 建 scale set、讀排隊的 job，探測要在新 repo 
    make deploy-runner ENV=local
    ```
 
-   `inventories/local/ci-runner.vault` 存在時會問 vault 密碼，裡面要同時有 `listener` 與 `probe` 兩把（沒有加密檔時讀 `CI_LISTENER_PAT`、`CI_PROBE_PAT` 或提示輸入）。結尾 `failed=0`。PAT 怎麼交給 playbook 見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#把-token-交給-playbook)。
+   `inventories/local/ci-runner.vault` 存在時會問 vault 密碼，裡面要同時有 `listener` 與 `probe` 兩把（沒有加密檔時讀 `CI_LISTENER_PAT`、`CI_PROBE_PAT` 或提示輸入）。結尾 `failed=0`。PAT 怎麼交給 playbook 見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#部署怎麼拿到-pat)。
 
    告警規則也在這一步更新：`make deploy-runner` 把 `roles/github_runner/files/ci-runner-alerts.yaml`（含[步驟 5](#步驟-5--把-repo-加進清單) 改的 repo 清單）放進 `monitoring` 的 ConfigMap，Grafana 的 sidecar 會收進去。不用另外跑 `make deploy-observability`。
 3. 確認 listener 連上新 repo 的兩個 scale set（在 Mac 上用連得到叢集的 kubectl，或經 SSH 在主機上跑 `sudo k3s kubectl`）：
@@ -215,14 +215,14 @@ listener 要在新 repo 建 scale set、讀排隊的 job，探測要在新 repo 
    kubectl -n ci-runners logs deploy/ci-listener | grep '"event":"reconciled"'
    ```
 
-   多了 `<repo>-push` 與 `<repo>-pr` 兩行。listener 起不來就看 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#12-常見故障) 的常見故障，最常見的是 PAT 在新 repo 沒有 Administration 寫入（`session_open_giving_up` 或建 scale set 失敗）。
-4. 等下一輪探測（CronJob 每 5 分鐘跑一次，再加一輪本身的時間），照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#5-確認健康) 看：新 repo 有一筆 `probe_sample`，`result` 是 `success`。`dispatch_failed` 就回頭看[步驟 3](#步驟-3--改-workflow) 第 3 項。
+   多了 `<repo>-push` 與 `<repo>-pr` 兩行。listener 起不來就看 [`../operations/troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md#從症狀找章節)，最常見的是 PAT 在新 repo 沒有 Administration 寫入（`session_open_giving_up` 或建 scale set 失敗）。
+4. 等下一輪探測（CronJob 每 5 分鐘跑一次，再加一輪本身的時間），照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#確認健康) 看：新 repo 有一筆 `probe_sample`，`result` 是 `success`。`dispatch_failed` 就回頭看[步驟 3](#步驟-3--改-workflow) 第 3 項。
 
    **這筆 `success` 只證明 `ci-probe.yml` dispatch 得到：** 這時 `CI_SELF_HOSTED` 還沒設，探測跑在 `ubuntu-latest`。共用池能不能替新 repo 接 job，要到[步驟 7](#步驟-7--跑自我檢查)才知道。
 
 ## 步驟 7 — 跑自我檢查
 
-照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#9-跑隔離的自我檢查)，`-R` 換成 `$owner/$repo`。最後一行要是 `Checked <N> items, 0 failed`。**有任何一行是 `[FAIL]` 就不要切換，** 把整段輸出給管理者。
+照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#跑隔離的自我檢查)，`-R` 換成 `$owner/$repo`。最後一行要是 `Checked <N> items, 0 failed`。**有任何一行是 `[FAIL]` 就不要切換，** 把整段輸出給管理者。
 
 **`workflow_dispatch` 只認預設分支上有的 workflow 檔。** [步驟 3](#步驟-3--改-workflow) 的 PR 還沒合併時，`gh workflow run` 會說找不到這個 workflow。
 
@@ -261,15 +261,7 @@ listener 要在新 repo 建 scale set、讀排隊的 job，探測要在新 repo 
 
 ### 搬過去的 job 失敗時
 
-某個 job 在共用池上紅、在 GitHub-hosted 綠，多半是缺工具：看 log 找 `command not found`，先[回退](#回退)，再照[步驟 2](#步驟-2--runner-映像沒有的工具)補上。下面是之前踩過、已經修好的坑，新 repo 切過去後 CI 失敗時先對照這張表：
-
-| 症狀 | 原因 | 怎麼修 |
-| --- | --- | --- |
-| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試要等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 的預設設定檔不准容器內的程序互送信號 | 只發生在核心有 AppArmor 的主機：runner Pod 不設 AppArmor，containerd 就套它的預設設定檔。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到；新主機要先跑自我檢查的「kill 得了自己的子程序」，不過就回頭處理 Pod 的 AppArmor 設定（見 [runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)） |
-| shellcheck 印出 `commitBuffer: invalid argument (invalid character)` 後失敗 | Pod 沒有 UTF-8 語系，shellcheck 印非 ASCII 的訊息時當掉 | runner 容器設 `LANG`、`LC_ALL` 為 `C.UTF-8` |
-| shellcheck 在共用池上回報 `ubuntu-latest` 沒報的警告（例如 SC2015） | 版本不同 | 映像用官方 release 的 0.11.0。`ubuntu-latest` 升 shellcheck 時要跟著改 `images/ci-runner/Dockerfile` |
-| 某個 job 在 `ubuntu-latest` 綠、在共用池上找不到指令 | `ubuntu-latest` 預裝了那個工具，runner 映像沒有 | 在 job 加 setup action，或照[步驟 2](#步驟-2--runner-映像沒有的工具)加進映像 |
-| job 裡的 `sudo apt-get install` 失敗 | runner 沒有 sudo | 工具加進映像，那一步加 `if: vars.CI_SELF_HOSTED != 'true'` |
+某個 job 在共用池上紅、在 GitHub-hosted 綠，多半是缺工具：看 log 找 `command not found`，先[回退](#回退)，再照[步驟 2](#步驟-2--runner-映像沒有的工具)補上。之前踩過的其他坑與修法整理在 [job 在 runner 上失敗](../operations/troubleshooting.zh-TW.md#job-在-runner-上失敗)，新 repo 切過去後 CI 失敗時先對照那張表。
 
 ## 回退
 
@@ -279,15 +271,15 @@ listener 要在新 repo 建 scale set、讀排隊的 job，探測要在新 repo 
 gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 ```
 
-**改成 `false`，不要刪掉：** organization 層級若有同名的 variable，刪掉之後會改讀 organization 的值。還在排隊的 run 照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#10-回退到-github-hosted) 取消後重跑。新的 run 全部跑在 `ubuntu-latest`。
+**改成 `false`，不要刪掉：** organization 層級若有同名的 variable，刪掉之後會改讀 organization 的值。還在排隊的 run 照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#回退到-github-hosted) 取消後重跑。新的 run 全部跑在 `ubuntu-latest`。
 
 ## 拿掉一個 repo
 
-要拿掉最後一個 repo 時，改照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#11-全部移除)。
+要拿掉最後一個 repo 時，改照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#全部移除)。
 
 1. 先[回退](#回退)：`CI_SELF_HOSTED` 改成 `false`，取消還在排隊的 run。
 2. 在 Mac 上從 `github_runner_repos` 拿掉那一筆（`github_runner_probe_refs` 有它的話一起拿掉），`ci-runner-probe-failing` 告警裡那個 repo 的 `label_replace` 那一段也拿掉，跑 `make check`，開 PR、合併進 `main`。新 repo 的 `runs-on`、`ci-probe.yml` 與 `runner-selftest.yml` 可以留著：`CI_SELF_HOSTED` 是 `false` 就用不到，探測也不再 dispatch 它。
-3. 照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#4-部署或重新部署) 跑 `make deploy-runner-check ENV=local`（diff 是 `ci-listener-config` 的 `repos` 與 `ci-probe` 的 `PROBE_REPOS` 少了那個 repo），再帶著**兩把** PAT 跑 `make deploy-runner ENV=local`，結尾 `failed=0`。告警規則（拿掉 `label_replace` 那段之後的）跟著這次部署一起更新。**第 2 項的改動還沒合併就部署的話，拿掉的 repo 沒有探測樣本，`ci-runner-probe-failing` 會一直觸發。**
+3. 照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#部署或重新部署) 跑 `make deploy-runner-check ENV=local`（diff 是 `ci-listener-config` 的 `repos` 與 `ci-probe` 的 `PROBE_REPOS` 少了那個 repo），再帶著**兩把** PAT 跑 `make deploy-runner ENV=local`，結尾 `failed=0`。告警規則（拿掉 `label_replace` 那段之後的）跟著這次部署一起更新。**第 2 項的改動還沒合併就部署的話，拿掉的 repo 沒有探測樣本，`ci-runner-probe-failing` 會一直觸發。**
 4. 確認：
 
    ```bash
@@ -305,6 +297,6 @@ gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 - 自我檢查有任何一項 `[FAIL]`，卻有人要把 `CI_SELF_HOSTED` 設成 `true`。
 - 有人為了加 repo 要求調高 `github_runner_max_runners` 或 quota，卻沒看過主機的資源，或管理者還沒同意。
 - 新 repo 的 scale set 名稱跟既有的撞名，或 GitHub 上出現不認得的 scale set 或 runner。
-- PAT 被貼到聊天室、issue 或其他會留存的地方。照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#8-換-token) 處理。
+- PAT 被貼到聊天室、issue 或其他會留存的地方。照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#換-pat) 處理。
 
 停下來後把指令、完整輸出與 `git log --oneline -1` 給管理者。

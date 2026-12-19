@@ -8,7 +8,7 @@
 
 | 你要做什麼 | 看哪份、哪一節 |
 | --- | --- |
-| 第一次部署一台主機 | [快速上手](../getting-started/) |
+| 第一次部署一台主機 | [快速上手](../getting-started/quick-start.zh-TW.md) |
 | 合併之後把新版部署上去 | [`deploy.zh-TW.md`](deploy.zh-TW.md#合併後重新部署) |
 | 只重跑 k3s、觀測元件或共用池 | [`deploy.zh-TW.md`](deploy.zh-TW.md#只重跑其中一段) |
 | 把這個 repo 在主機上裝的東西拿掉 | [`deploy.zh-TW.md`](deploy.zh-TW.md#移除) |

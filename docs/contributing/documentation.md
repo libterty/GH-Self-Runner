@@ -54,7 +54,6 @@ Refer to a section by path and anchor, for example `docs/spec/ci-runner.md#resou
 - In code, comments, tests and English pages, use the English page and its anchor. zh-TW pages link the `.zh-TW.md` page and its own anchor.
 - Do not put a planned tag or anything else that changes later in a heading: the anchor would change with it.
 - Renaming a heading changes its anchor. Update every reference in the same change; `make docs-check` and `tests/test_doc_references.py` report the ones that break.
-- Pages that are still on the transition list are referred to the old way: the path of the `.zh-TW.md` page followed by its heading in corner brackets (〈〉). These references are replaced by anchors as each page gets its English version.
 
 ## Check your changes
 

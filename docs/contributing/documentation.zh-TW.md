@@ -54,7 +54,6 @@ PRD、spec、ADR 怎麼新增，以及腳本會檢查的格式，寫在各目錄
 - 程式碼、註解、測試與英文頁，用英文頁與它的 anchor。zh-TW 頁連 `.zh-TW.md` 與它自己的 anchor。
 - 不要把施工標籤或其他之後會變的東西放進標題：anchor 會跟著變。
 - 改標題就會改 anchor。同一個變更裡把所有引用一起改；`make docs-check` 與 `tests/test_doc_references.py` 會列出斷掉的。
-- 還在過渡清單上的頁面用舊寫法引用：`.zh-TW.md` 頁的路徑後面接用〈〉括起來的標題。每一頁有了英文版之後，這些引用會換成 anchor。
 
 ## 檢查你的修改
 

@@ -9,7 +9,7 @@ The two workflows here do not run in this repository. Copy them into `.github/wo
 | `ci-probe.yml` | Lets the pool's probe measure queue time: the job does nothing except print `probe_id` | The probe CronJob triggers it with `workflow_dispatch`; never run it by hand |
 | `runner-selftest.yml` | Checks isolation from inside a runner Pod: not root, no privilege escalation, no ServiceAccount token, no docker socket, can kill its own child process, cannot reach the cluster, the host or the LAN, DNS only through public nameservers, GitHub reachable | Run it by hand once after each deployment or upgrade |
 
-The full onboarding steps are in [`../../docs/getting-started/onboard-a-repository.md`](../../docs/getting-started/onboard-a-repository.md). What to enter as the self-test's inputs is in [`../../docs/operations/runner-pool.zh-TW.md`](../../docs/operations/runner-pool.md#run-the-isolation-self-test).
+The full onboarding steps are in [`../../docs/getting-started/onboard-a-repository.md`](../../docs/getting-started/onboard-a-repository.md). What to enter as the self-test's inputs is in [`../../docs/operations/runner-pool.md`](../../docs/operations/runner-pool.md#run-the-isolation-self-test).
 
 ## What to change after copying
 

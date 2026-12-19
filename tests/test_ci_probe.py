@@ -2,7 +2,7 @@
 
 只做靜態檢查：render 後解析、jinja 求值 when 與運算式。探測 Pod 能不能真的連上 GitHub、
 PAT 的權限夠不夠、ci-probe-egress 擋不擋得住，只有部署後打真實請求才看得到
-（CLAUDE.md〈驗證信心的層級〉）。
+（CLAUDE.md#驗證信心的層級）。
 """
 
 from __future__ import annotations

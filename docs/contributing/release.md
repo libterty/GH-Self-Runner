@@ -6,7 +6,7 @@ For: the maintainer who cuts a release, using `git` and `gh`.
 
 When to read this: `main` has a set of changes ready to ship and needs a tag; or a release got the wrong version; or you need to find the first release that contains a change.
 
-**A release does not touch any host.** A tag only records which commit is which version and triggers no deployment. Deploying a host is in [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md).
+**A release does not touch any host.** A tag only records which commit is which version and triggers no deployment. Deploying a host is in [`../operations/deploy.md`](../operations/deploy.md).
 
 The whole flow:
 
@@ -94,7 +94,7 @@ When it finishes, `gh release view vX.Y.Z` shows the tag, the commit it points a
 
 The version format is `v<major>.<minor>.<patch>`, optionally with a prerelease suffix such as `-rc.1`. A version with a suffix is marked as a prerelease and does not replace Latest. A person decides the version; the workflow does not derive it from the commits.
 
-To deploy this release, follow [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md). Deploying is a separate action and needs its own approval.
+To deploy this release, follow [`../operations/deploy.md`](../operations/deploy.md#redeploy-after-a-merge). Deploying is a separate action and needs its own approval.
 
 ---
 
