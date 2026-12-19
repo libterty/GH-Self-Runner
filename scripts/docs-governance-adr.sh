@@ -1,32 +1,46 @@
 #!/usr/bin/env bash
-# docs/adr/ 的治理：歷史不可改、檔名格式、流水號連續、frontmatter 必填欄位，然後重產索引看板。
+# Governance for docs/adr/: history is immutable, file names, contiguous numbering, required
+# frontmatter fields, then regenerate the index dashboards in README.md and README.zh-TW.md.
 #
-# 用法：
-#   bash scripts/docs-governance-adr.sh                  pre-commit 管線：檢查＋重產看板
-#   bash scripts/docs-governance-adr.sh validate [<base>] 只檢查，不改檔
-#   bash scripts/docs-governance-adr.sh dashboard         只重產 docs/adr/README.md 的看板
-#   bash scripts/docs-governance-adr.sh check [<base>]    CI 用：檢查＋看板是否最新，不改檔
+# Every ADR is `NNNN-slug.md` (English) plus an optional `NNNN-slug.zh-TW.md` translation. The
+# translation does not count as a separate ADR number; its status and date must equal the English file's.
 #
-# <base> 是拿來比對「有沒有刪改既有 ADR」的起點（CI 傳 PR 的 base）。沒給時自動找
-# 本機 dev／main／origin/dev／origin/main 裡離 HEAD 最近的 merge-base。
+# Usage:
+#   bash scripts/docs-governance-adr.sh                  pre-commit pipeline: check + regenerate dashboards
+#   bash scripts/docs-governance-adr.sh validate [<base>] check only, never write
+#   bash scripts/docs-governance-adr.sh dashboard         only regenerate the dashboards
+#   bash scripts/docs-governance-adr.sh check [<base>]    CI: check + dashboards are fresh, never write
+#
+# <base> is the starting point for "was an existing ADR deleted or renamed" (CI passes the PR
+# base). When omitted, the closest merge-base with local dev/main/origin/dev/origin/main is used.
 set -euo pipefail
 
 ADR_DIR="docs/adr"
 README_PATH="$ADR_DIR/README.md"
+README_ZH_PATH="$ADR_DIR/README.zh-TW.md"
 BEGIN_MARK="<!-- BEGIN_ADR_DASHBOARD -->"
 END_MARK="<!-- END_ADR_DASHBOARD -->"
 
-# 暫存檔都放在同一個目錄，EXIT 時整個刪掉（mktmp 常在子 shell 裡呼叫，陣列記不到）。
+# All temp files live in one directory that is removed on EXIT (mktmp is often called inside
+# a subshell, where an array of paths would not be visible to the parent).
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 mktmp() { mktemp "$TMPD/tmp.XXXXXX"; }
 
+# English ADRs only: translations are looked up through zh_of.
 adr_files() {
-    find "$ADR_DIR" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]-*.md' | LC_ALL=C sort
+    find "$ADR_DIR" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]-*.md' ! -name '*.zh-TW.md' | LC_ALL=C sort
 }
 
-# 讀 frontmatter 的單一欄位。只認檔案第一行開始的 `---` 區塊；去掉首尾空白與外層引號，
-# 還原 \" 跳脫。不用 xargs：xargs 會把值裡的引號當成語法，值帶雙引號時整列變空白而不報錯。
+zh_adr_files() {
+    find "$ADR_DIR" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]-*.zh-TW.md' | LC_ALL=C sort
+}
+
+zh_of() { echo "${1%.md}.zh-TW.md"; }
+
+# Read one frontmatter field. Only a `---` block starting on the first line counts; trims
+# whitespace and outer quotes and restores \" escapes. No xargs: it would treat quotes in the
+# value as syntax and silently blank the field when the value contains a double quote.
 fm_field() {
     awk -v key="$2" '
         NR == 1 { if ($0 != "---") exit; next }
@@ -42,16 +56,16 @@ fm_field() {
     ' "$1"
 }
 
-# 這次暫存的變更裡，既有 ADR 有沒有被刪除或改名（pre-commit 用）。
-# validate_adr 比對的是已經 commit 的歷史，看不到還在暫存區的這一筆。
+# Were existing ADRs (either language) deleted or renamed in the staged changes (pre-commit)?
+# validate_adr compares committed history and cannot see what is still in the index.
 lock_staged() {
     local altered
     altered=$(git diff --cached --name-status -M -- "$ADR_DIR" \
-        | grep -E '^[DR]' | grep -E '[0-9]{4}-[a-z0-9-]+\.md' || true)
+        | grep -E '^[DR]' | grep -E '[0-9]{4}-[a-z0-9-]+(\.zh-TW)?\.md' || true)
     if [ -n "$altered" ]; then
-        echo "[錯誤] 這次 commit 刪除或改名了既有的 ADR："
+        echo "[error] This commit deletes or renames an existing ADR:"
         echo "$altered"
-        echo "  決策改了就寫一份新的 ADR，舊的把 status 改成 superseded by ADR-NNNN。"
+        echo "  If the decision changed, write a new ADR and set the old status to superseded by ADR-NNNN."
         return 1
     fi
 }
@@ -69,103 +83,147 @@ fork_point() {
 }
 
 validate_adr() {
-    local base="${1:-}" bad=0 f name ids id val expected st
+    local base="${1:-}" bad=0 f name ids id val expected st en
 
-    [ -d "$ADR_DIR" ] || { echo "[錯誤] 目錄不存在：$ADR_DIR"; return 1; }
-    [ -f "$README_PATH" ] || { echo "[錯誤] 索引檔不存在：$README_PATH"; return 1; }
+    [ -d "$ADR_DIR" ] || { echo "[error] Directory does not exist: $ADR_DIR"; return 1; }
+    [ -f "$README_PATH" ] || { echo "[error] Index file does not exist: $README_PATH"; return 1; }
 
-    # 1. 已存在的 ADR 不能刪除或改名。決策改了就寫一份新的，舊的把 status 改成 superseded。
+    # 1. Existing ADRs cannot be deleted or renamed. If the decision changed, write a new ADR
+    #    and set the old status to superseded.
     [ -n "$base" ] || base=$(fork_point)
     if [ -n "$base" ]; then
         local altered
         altered=$(git diff --name-status -M "$base"...HEAD -- "$ADR_DIR" \
-            | grep -E '^[DR]' | grep -E '[0-9]{4}-[a-z0-9-]+\.md' || true)
+            | grep -E '^[DR]' | grep -E '[0-9]{4}-[a-z0-9-]+(\.zh-TW)?\.md' || true)
         if [ -n "$altered" ]; then
-            echo "[錯誤] 既有的 ADR 被刪除或改名："
+            echo "[error] An existing ADR was deleted or renamed:"
             echo "$altered"
             bad=1
         fi
     fi
 
-    # 2. 檔名格式
+    # 2. File names
     for f in "$ADR_DIR"/*.md; do
         [ -e "$f" ] || continue
         name=$(basename "$f")
-        case "$name" in README.md|_template.md) continue ;; esac
-        if [[ ! "$name" =~ ^[0-9]{4}-[a-z0-9][a-z0-9-]*\.md$ ]]; then
-            echo "[錯誤] 檔名不符合 NNNN-kebab-case.md：$name"
+        case "$name" in README.md|README.zh-TW.md|_template.md) continue ;; esac
+        if [[ ! "$name" =~ ^[0-9]{4}-[a-z0-9][a-z0-9-]*(\.zh-TW)?\.md$ ]]; then
+            echo "[error] File name does not match NNNN-kebab-case.md or NNNN-kebab-case.zh-TW.md: $name"
             bad=1
         fi
     done
 
-    # 3. 流水號從 0001 起連續、不重複
+    # 3. Numbers start at 0001, are contiguous and unique (English files only)
     ids=$(adr_files | sed 's|.*/\([0-9]\{4\}\)-.*|\1|')
     expected=1
     for id in $ids; do
         val=$((10#$id))
         if [ "$val" -ne "$expected" ]; then
-            echo "[錯誤] ADR 流水號不連續或重複：預期 $(printf '%04d' "$expected")，實際 $id"
+            echo "[error] ADR numbers are not contiguous or are duplicated: expected $(printf '%04d' "$expected"), found $id"
             bad=1
             expected=$val
         fi
         expected=$((expected + 1))
     done
 
-    # 4. frontmatter：第一行就要是 ---，status 合法，date 是 YYYY-MM-DD，outcome 與 notes 不能空
+    # 4. frontmatter: line 1 is ---, status is valid, date is YYYY-MM-DD, outcome and notes are not empty
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         if [ "$(head -n1 "$f")" != "---" ]; then
-            echo "[錯誤] $f 的第一行不是 ---（frontmatter 前面不能有任何東西，包含 HTML 註解）"
+            echo "[error] The first line of $f is not --- (nothing may precede the frontmatter, not even an HTML comment)"
             bad=1
             continue
         fi
         st=$(fm_field "$f" status)
         if [[ ! "$st" =~ ^(proposed|accepted|rejected|deprecated|superseded\ by\ ADR-[0-9]{4})$ ]]; then
-            echo "[錯誤] $f 的 status 不合法：'${st}'"
+            echo "[error] The status of $f is invalid: '${st}'"
             bad=1
         elif [[ "$st" == superseded* ]]; then
             local target="${st##*ADR-}"
             if [ -z "$(find "$ADR_DIR" -maxdepth 1 -name "${target}-*.md")" ]; then
-                echo "[錯誤] $f 指向不存在的 ADR-${target}"
+                echo "[error] $f points to ADR-${target}, which does not exist"
                 bad=1
             fi
         fi
         if [[ ! "$(fm_field "$f" date)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-            echo "[錯誤] $f 的 date 不是 YYYY-MM-DD"
+            echo "[error] The date of $f is not YYYY-MM-DD"
             bad=1
         fi
-        [ -n "$(fm_field "$f" outcome)" ] || { echo "[錯誤] $f 的 outcome 是空的"; bad=1; }
-        [ -n "$(fm_field "$f" notes)" ] || { echo "[錯誤] $f 的 notes 是空的"; bad=1; }
+        [ -n "$(fm_field "$f" outcome)" ] || { echo "[error] outcome is empty in $f"; bad=1; }
+        [ -n "$(fm_field "$f" notes)" ] || { echo "[error] notes is empty in $f"; bad=1; }
     done < <(adr_files)
+
+    # 5. Translations: an English file must exist; status and date equal the English file's;
+    #    outcome and notes are translated, so they only need to be non-empty.
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        en="${f%.zh-TW.md}.md"
+        if [ ! -f "$en" ]; then
+            echo "[error] $f has no English counterpart $en"
+            bad=1
+            continue
+        fi
+        if [ "$(head -n1 "$f")" != "---" ]; then
+            echo "[error] The first line of $f is not --- (nothing may precede the frontmatter, not even an HTML comment)"
+            bad=1
+            continue
+        fi
+        if [ "$(fm_field "$f" status)" != "$(fm_field "$en" status)" ]; then
+            echo "[error] The status differs from the English file: $f"
+            bad=1
+        fi
+        if [ "$(fm_field "$f" date)" != "$(fm_field "$en" date)" ]; then
+            echo "[error] The date differs from the English file: $f"
+            bad=1
+        fi
+        [ -n "$(fm_field "$f" outcome)" ] || { echo "[error] outcome is empty in $f"; bad=1; }
+        [ -n "$(fm_field "$f" notes)" ] || { echo "[error] notes is empty in $f"; bad=1; }
+    done < <(zh_adr_files)
 
     return "$bad"
 }
 
-render_readme() {
-    local table f name id title st outcome notes
-    table=$(mktmp)
+# make_table <lang> <outfile>: the index table for one language. A missing translation falls
+# back to the English file so that the row never links to a dead page.
+make_table() {
+    local lang="$1" table="$2" f src name id title st outcome notes
     if [ -n "$(adr_files)" ]; then
         {
-            echo "| ADR | 標題 | 狀態 | 結論 | 影響與備註 |"
+            if [ "$lang" = zh ]; then
+                echo "| ADR | 標題 | 狀態 | 結論 | 影響與備註 |"
+            else
+                echo "| ADR | Title | Status | Outcome | Consequences |"
+            fi
             echo "|---|---|---|---|---|"
         } >> "$table"
         while IFS= read -r f; do
-            name=$(basename "$f")
+            src="$f"
+            if [ "$lang" = zh ] && [ -f "$(zh_of "$f")" ]; then src=$(zh_of "$f"); fi
+            name=$(basename "$src")
             id="${name%%-*}"
-            title=$(grep -m1 '^# ' "$f" | sed 's/^#[[:space:]]*//' || true)
-            [ -n "$title" ] || title="無標題"
+            title=$(grep -m1 '^# ' "$src" | sed 's/^#[[:space:]]*//' || true)
+            [ -n "$title" ] || title="Untitled"
             st=$(fm_field "$f" status); [ -n "$st" ] || st="proposed"
             [[ "$st" =~ ^(proposed|accepted|rejected|deprecated)$ ]] && st="\`$st\`"
-            outcome=$(fm_field "$f" outcome | sed 's/|/\\|/g')
-            notes=$(fm_field "$f" notes | sed 's/|/\\|/g')
+            outcome=$(fm_field "$src" outcome | sed 's/|/\\|/g')
+            notes=$(fm_field "$src" notes | sed 's/|/\\|/g')
             echo "| [$id](./$name) | $title | $st | $outcome | $notes |" >> "$table"
         done < <(adr_files | LC_ALL=C sort -r)
-    else
+    elif [ "$lang" = zh ]; then
         echo "目前還沒有 ADR。" >> "$table"
+    else
+        echo "No ADRs yet." >> "$table"
     fi
+}
 
-    if ! grep -qF "$BEGIN_MARK" "$README_PATH" || ! grep -qF "$END_MARK" "$README_PATH"; then
-        echo "[錯誤] $README_PATH 缺少 ${BEGIN_MARK}／$END_MARK 錨點" >&2
+# render_readme <readme> <lang>: print the README with a fresh dashboard.
+render_readme() {
+    local readme="$1" table
+    table=$(mktmp)
+    make_table "$2" "$table"
+
+    if ! grep -qF "$BEGIN_MARK" "$readme" || ! grep -qF "$END_MARK" "$readme"; then
+        echo "[error] $readme is missing the ${BEGIN_MARK} / $END_MARK anchors" >&2
         return 1
     fi
 
@@ -178,38 +236,52 @@ render_readme() {
         elif [ "$in_dash" -eq 0 ]; then
             echo "$line"
         fi
-    done < "$README_PATH"
+    done < "$readme"
+}
+
+# "path:lang" for every README that carries a dashboard. The zh-TW README is optional.
+readmes() {
+    echo "$README_PATH:en"
+    if [ -f "$README_ZH_PATH" ]; then echo "$README_ZH_PATH:zh"; fi
 }
 
 write_dashboard() {
-    local out
-    out=$(mktmp)
-    render_readme > "$out"
-    if cmp -s "$out" "$README_PATH"; then
-        echo "ADR 看板沒有變動。"
-    else
-        cat "$out" > "$README_PATH"
-        echo "已更新 $README_PATH 的看板。"
-    fi
+    local out entry readme
+    for entry in $(readmes); do
+        readme="${entry%:*}"
+        out=$(mktmp)
+        render_readme "$readme" "${entry##*:}" > "$out"
+        if cmp -s "$out" "$readme"; then
+            echo "ADR dashboard in $readme is unchanged."
+        else
+            cat "$out" > "$readme"
+            echo "Updated the dashboard in $readme."
+        fi
+    done
 }
 
 check_dashboard_fresh() {
-    local out
-    out=$(mktmp)
-    render_readme > "$out"
-    if ! cmp -s "$out" "$README_PATH"; then
-        echo "[錯誤] $README_PATH 的看板不是最新的。跑 bash scripts/docs-governance-adr.sh dashboard 後一起 commit。"
-        diff -u "$README_PATH" "$out" | head -40 || true
-        return 1
-    fi
-    echo "[通過] ADR 看板是最新的。"
+    local out entry readme bad=0
+    for entry in $(readmes); do
+        readme="${entry%:*}"
+        out=$(mktmp)
+        render_readme "$readme" "${entry##*:}" > "$out"
+        if ! cmp -s "$out" "$readme"; then
+            echo "[error] The dashboard in $readme is stale. Run bash scripts/docs-governance-adr.sh dashboard and commit the result."
+            diff -u "$readme" "$out" | head -40 || true
+            bad=1
+        else
+            echo "[pass] ADR dashboard in $readme is up to date."
+        fi
+    done
+    return "$bad"
 }
 
 main() {
     case "${1:-all}" in
         validate)
-            validate_adr "${2:-}" || { echo "[未通過] ADR 檢查"; exit 1; }
-            echo "[通過] ADR 檢查"
+            validate_adr "${2:-}" || { echo "[failed] ADR check"; exit 1; }
+            echo "[pass] ADR check"
             ;;
         dashboard)
             write_dashboard
@@ -218,19 +290,19 @@ main() {
             local bad=0
             validate_adr "${2:-}" || bad=1
             check_dashboard_fresh || bad=1
-            [ "$bad" = 0 ] && echo "[通過] ADR 檢查"
+            [ "$bad" = 0 ] && echo "[pass] ADR check"
             exit "$bad"
             ;;
         all)
             lock_staged || exit 1
-            validate_adr || { echo "[未通過] ADR 檢查，看板沒有重產。"; exit 1; }
+            validate_adr || { echo "[failed] ADR check, dashboards not regenerated."; exit 1; }
             write_dashboard
             ;;
         -h|--help)
-            sed -n '2,11p' "$0"
+            sed -n '2,14p' "$0"
             ;;
         *)
-            echo "未知的子命令：$1（可用：validate／dashboard／check）" >&2
+            echo "Unknown subcommand: $1 (available: validate / dashboard / check)" >&2
             exit 2
             ;;
     esac

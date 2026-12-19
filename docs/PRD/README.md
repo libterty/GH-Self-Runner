@@ -47,7 +47,7 @@ status 寫在 frontmatter，只有五種值：
 由 `scripts/docs-governance-prd.sh` 依每份 PRD 的 status 產生，不要手改。只掃根目錄。
 
 <!-- BEGIN_PRD_DASHBOARD -->
-目前沒有進行中的 PRD。
+No PRDs in progress.
 <!-- END_PRD_DASHBOARD -->
 
 ## 自動化治理

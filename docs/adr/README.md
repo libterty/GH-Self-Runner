@@ -25,7 +25,7 @@ ADR 記的是**當時為什麼這樣選**。系統現在怎麼運作寫在 [`../
 ## 索引（新到舊）
 
 <!-- BEGIN_ADR_DASHBOARD -->
-| ADR | 標題 | 狀態 | 結論 | 影響與備註 |
+| ADR | Title | Status | Outcome | Consequences |
 |---|---|---|---|---|
 | [0005](./0005-grafana-sidecars-owned-by-the-runner-role.md) | CI 的 dashboard 與告警規則由 github_runner role 放成 ConfigMap，Grafana 的 sidecar 收進去，移除時先刪規則、確認、才刪 ConfigMap | `accepted` | CI 的 Grafana dashboard 與五條告警規則改成 github_runner role 擁有的帶 label ConfigMap（monitoring namespace），由 Grafana chart 的 dashboard 與告警 sidecar 收進去，observability 不再帶任何 CI 內容；sidecar 是原生 sidecar，RBAC 用自己建的只讀 configmaps 的 Role（rbac.useExistingRole），不用 chart 帶 secrets 的 ClusterRole；移除時先換成只有 deleteRules 的 ConfigMap、確認 Grafana 已經沒有規則才刪 ConfigMap，再刪 dashboard 與空的 CI 資料夾；CI 資料夾由 dashboard ConfigMap 的 annotation 決定，provider 不寫死資料夾。 | Grafana 的 Pod 多兩個 container（各 128Mi），本機要多約 256Mi；chart 14.7.1 的 init 版告警 sidecar 沒有 reload 的 URL 與帳密，要用 env 與 envValueFrom 補，之後換 chart 版本要重新對照；移除時要 kubectl exec 進 sidecar 呼叫 Grafana 的 API，Grafana 還是沒有 sidecar 的舊版時移除會停在最後一步；deleteRules、原生 sidecar 的啟動順序已在 local 驗過，資料夾改由 annotation 決定之後還沒驗。 |
 | [0004](./0004-encrypted-secrets-in-repo-with-ansible-vault.md) | 機密目錄的值與 CI runner 的 PAT 用 ansible-vault 格式加密放進 repo，只在 Mac 上用 VaultLib 加解密 | `accepted` | 機密目錄的值與 CI runner 的 GitHub PAT 用 ansible-vault 格式整檔加密後放進 repo（每個環境一份 secrets.vault，PAT 另存 inventories/<正式環境>/ci-runner.vault），推翻「機密不進版控」；加解密只在管理者的 Mac 上用 Python 在行程內呼叫 ansible 的 VaultLib，不用 ansible-vault CLI、不用 sops＋age；vault 密碼一組共用、放密碼管理工具、至少 20 字元，主機、CI、make check 都沒有它。 | git 歷史裡的舊密文用舊密碼永遠解得開，vault 密碼外洩時這些值要當成已外洩，但換值的流程還沒有；ENV 給錯且機密目錄與 Secret 都不見時會用別的環境的值建 Secret；PAT 在主機上仍以環境變數存在於那次部署的行程；整檔加密，diff 看不出改了哪個值。 |
