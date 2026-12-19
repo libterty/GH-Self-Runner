@@ -262,5 +262,5 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 
 - **測試鎖住的**：每次 `make check` 都跑 syntax-check、ansible-lint（production profile）與 pytest。pytest 用 jinja2 實際 render 模板、求值條件式，不連主機；`tests/test_check_mode.py` 在沒有叢集的情況下用真的 ansible-core 跑 `--check`。CI 跑同一套。
 - **在 `local` 驗過的**（arm64 的 OrbStack 機器；正式主機還沒有）：2026-12-18 `make deploy-site ENV=local` 從乾淨的機器跑到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)）。在那之前手動確認過：arm64 的 k3s v1.37.3+k3s1 的系統 Pod 起得來；arm64 節點能匯入並執行 amd64 映像（Rosetta）；kubelet 的 `/stats/summary` 有節點的記憶體與 CPU 用量；核心沒有 AppArmor 與 PSI，有 cgroup v2。
-- **待確認**：對還是 client-side apply 狀態的物件跑 `make deploy-observability ENV=local`，是否經 Ansible 這條路完成遷移（手動 apply 已在 2026-12-19 驗證，Ansible 這條路目前只有測試鎖住），以及之後的 run 是否回報無變更。
+- **已在 `local` 經 Ansible 驗證（2026-12-19）**：把 `monitoring` 的三個物件改回 client-side 狀態（不帶 `--server-side` 的 `kubectl apply`）後，下一次 `make deploy-observability ENV=local` 完成遷移（`changed=3`，每份 manifest 一次；annotation 移除，managedFields 只剩 `gh-self-runner/Apply`），再下一次回報 `changed=0`。從模板拿掉一個 label 後，下一次 run 也從線上物件刪掉了它，遷移後沒有欄位被共同持有。
 - **還沒驗的**：Memory QoS 在主機上讓 runner Pod 的 cgroup 有 `memory.high`；觀測元件 Pod 的 `.status.qosClass` 是 `Guaranteed`；在原生 amd64 主機上的任何部署。
