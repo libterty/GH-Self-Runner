@@ -4,6 +4,7 @@ date: 2026-12-17
 outcome: "機密目錄的值與 CI runner 的 GitHub PAT 用 ansible-vault 格式整檔加密後放進 repo（每個環境一份 secrets.vault，PAT 另存 inventories/<正式環境>/ci-runner.vault），推翻「機密不進版控」；加解密只在管理者的 Mac 上用 Python 在行程內呼叫 ansible 的 VaultLib，不用 ansible-vault CLI、不用 sops＋age；vault 密碼一組共用、放密碼管理工具、至少 20 字元，主機、CI、make check 都沒有它。"
 notes: "git 歷史裡的舊密文用舊密碼永遠解得開，vault 密碼外洩時這些值要當成已外洩，但換值的流程還沒有；ENV 給錯且機密目錄與 Secret 都不見時會用別的環境的值建 Secret；PAT 在主機上仍以環境變數存在於那次部署的行程；整檔加密，diff 看不出改了哪個值。"
 ---
+**English** | [繁體中文](./0004-encrypted-secrets-in-repo-with-ansible-vault.zh-TW.md)
 
 # 機密目錄的值與 CI runner 的 PAT 用 ansible-vault 格式加密放進 repo，只在 Mac 上用 VaultLib 加解密
 

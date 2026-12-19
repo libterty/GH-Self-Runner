@@ -4,6 +4,7 @@ date: 2026-12-18
 outcome: "CI 的 Grafana dashboard 與五條告警規則改成 github_runner role 擁有的帶 label ConfigMap（monitoring namespace），由 Grafana chart 的 dashboard 與告警 sidecar 收進去，observability 不再帶任何 CI 內容；sidecar 是原生 sidecar，RBAC 用自己建的只讀 configmaps 的 Role（rbac.useExistingRole），不用 chart 帶 secrets 的 ClusterRole；移除時先換成只有 deleteRules 的 ConfigMap、確認 Grafana 已經沒有規則才刪 ConfigMap，再刪 dashboard 與空的 CI 資料夾；CI 資料夾由 dashboard ConfigMap 的 annotation 決定，provider 不寫死資料夾。"
 notes: "Grafana 的 Pod 多兩個 container（各 128Mi），本機要多約 256Mi；chart 14.7.1 的 init 版告警 sidecar 沒有 reload 的 URL 與帳密，要用 env 與 envValueFrom 補，之後換 chart 版本要重新對照；移除時要 kubectl exec 進 sidecar 呼叫 Grafana 的 API，Grafana 還是沒有 sidecar 的舊版時移除會停在最後一步；deleteRules、原生 sidecar 的啟動順序已在 local 驗過，資料夾改由 annotation 決定之後還沒驗。"
 ---
+[English](./0005-grafana-sidecars-owned-by-the-runner-role.md) | **繁體中文**
 
 # CI 的 dashboard 與告警規則由 github_runner role 放成 ConfigMap，Grafana 的 sidecar 收進去，移除時先刪規則、確認、才刪 ConfigMap
 

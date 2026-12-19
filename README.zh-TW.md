@@ -1,3 +1,5 @@
+[English](./README.md) | **繁體中文**
+
 # GH-Self-Runner
 
 GitHub Actions 的 self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在一台 Linux 主機上裝好 k3s，把 listener、runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s，主機不從 registry 拉映像。

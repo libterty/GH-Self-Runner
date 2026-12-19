@@ -39,6 +39,7 @@ def repo(tmp_path: Path) -> Path:
         "scripts/docs-governance-prd.sh",
         "scripts/docs-governance-spec.sh",
         "scripts/docs-governance-adr.sh",
+        "scripts/docs_i18n.py",
         PRD_README,
         "docs/spec/README.md",
         "docs/adr/README.md",
@@ -141,6 +142,21 @@ TAG = "`[planned: 2026-01-01-sample]`"
 
 def _readme(marker: str, title: str = "README") -> str:
     return f"# {title}\n\n<!-- BEGIN_{marker}_DASHBOARD -->\n<!-- END_{marker}_DASHBOARD -->\n"
+
+
+def _switched(rel: str, text: str) -> str:
+    """Add the language switch line (first line, after any frontmatter) that docs_i18n checks."""
+    zh = rel.endswith(".zh-TW.md")
+    stem = rel.rsplit("/", 1)[-1].removesuffix(".zh-TW.md").removesuffix(".md")
+    line = (
+        f"[English](./{stem}.md) | **繁體中文**"
+        if zh
+        else f"**English** | [繁體中文](./{stem}.zh-TW.md)"
+    )
+    if text.startswith("---\n"):
+        head, sep, rest = text[4:].partition("\n---\n")
+        return f"---\n{head}{sep}{line}\n{rest}"
+    return f"{line}\n\n{text}"
 
 
 def _run(repo: Path, script: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -632,15 +648,15 @@ def test_pre_commit_refuses_untracked_zh_tw_readme(repo: Path):
 def test_pre_commit_stages_regenerated_zh_tw_readmes(repo: Path):
     for rel in (f"{D}/prd/README", f"{D}/spec/README", f"{D}/adr/README"):
         marker = rel.split("/")[1].upper()
-        _write(repo, f"{rel}.md", _readme(marker))
-        _write(repo, f"{rel}.zh-TW.md", _readme(marker, "說明"))
-    _write(repo, f"{D}/adr/0001-first.md", _adr_text(title="First"))
-    _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text(title="第一份"))
+        _write(repo, f"{rel}.md", _switched(f"{rel}.md", _readme(marker)))
+        _write(repo, f"{rel}.zh-TW.md", _switched(f"{rel}.zh-TW.md", _readme(marker, "說明")))
+    for rel, title in (("0001-first", "First"), ("0001-first.zh-TW", "第一份")):
+        _write(repo, f"{D}/adr/{rel}.md", _switched(f"{rel}.md", _adr_text(title=title)))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "readmes", "--no-verify")
     _write(repo, f"{D}/prd/2026-02-02-other.md", _prd_text())
-    _write(repo, f"{D}/adr/0002-second.md", _adr_text(title="Second"))
-    _write(repo, f"{D}/adr/0002-second.zh-TW.md", _adr_text(title="第二份"))
+    for rel, title in (("0002-second", "Second"), ("0002-second.zh-TW", "第二份")):
+        _write(repo, f"{D}/adr/{rel}.md", _switched(f"{rel}.md", _adr_text(title=title)))
     _git(repo, "add", f"{D}/prd/2026-02-02-other.md", f"{D}/adr")
 
     result = subprocess.run(

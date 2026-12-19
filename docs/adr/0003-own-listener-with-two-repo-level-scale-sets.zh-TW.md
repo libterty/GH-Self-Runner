@@ -4,6 +4,7 @@ date: 2026-12-14
 outcome: "CI runner 改成自己寫的 listener（用 actions/scaleset，不裝 ARC）管理每個 repo 兩個 repo 層級的 scale set（<repo>-push、<repo>-pr），以每個 scale set 的 capacity 控制先後（push 優先於 PR），排隊需求用 REST 查，runner 是一個 job 一個 Pod 的 ephemeral JIT runner；listener 用 repo admin 建的 fine-grained PAT，放在叢集裡，推翻 ADR-0002 的「叢集不放 PAT」。"
 notes: "PAT 要 Administration 寫入與 Actions 讀取，綁在建立者的個人帳號上，人離開或 PAT 到期 CI 就停；listener 沒關 session 就重啟時約 75 秒開不了 session；REST 查排隊會吃 PAT 的 rate limit；同一個 scale set 裡哪個 job 先跑由 GitHub 決定，listener 管不到。"
 ---
+[English](./0003-own-listener-with-two-repo-level-scale-sets.md) | **繁體中文**
 
 # CI runner 改由自己寫的 listener 管理每個 repo 兩個 repo 層級的 scale set，靠 capacity 決定先後，PAT 放進叢集
 
