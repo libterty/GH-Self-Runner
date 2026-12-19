@@ -5,6 +5,7 @@ version = "0.0.0"
 description = "用 Ansible 在 k3s 上部署 GitHub Actions self-hosted runner 共用池；這裡的 Python 只有測試與工具。"
 # Python 版本寫在三個地方，換版本要一起改：.python-version、這裡、[tool.ruff] target-version。
 requires-python = ">=3.12"
+license = "MIT"
 dependencies = []
 
 [dependency-groups]
