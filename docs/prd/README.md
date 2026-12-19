@@ -6,7 +6,7 @@ A PRD records **what one change will do, what it will not do, and what counts as
 
 PRDs are written in English only; there is no `.zh-TW.md` translation of a PRD. Only this README and the [playbook](./playbook.md) have a Traditional Chinese page.
 
-Once a PRD is confirmed, its requirements are not edited again. If the requirements change, open a new PRD. Only two things may change after confirmation: the frontmatter status, and the note `align-spec` adds at the end saying what is done and what is not.
+Once a PRD is `confirmed`, its requirements are not edited again. If the requirements change, open a new PRD. Only two things may change after confirmation: the frontmatter status, and the note `align-spec` adds at the end saying what is done and what is not.
 
 ## Adding a PRD
 

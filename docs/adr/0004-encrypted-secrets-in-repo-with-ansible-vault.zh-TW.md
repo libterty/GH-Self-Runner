@@ -10,13 +10,13 @@ notes: "git 歷史裡的舊密文用舊密碼永遠解得開，vault 密碼外�
 
 > 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
-**這個 repo 的現況跟這份決策不同：加密檔不進版控。** repo 會公開，公開的加密檔可以被離線暴力破解，所以 `inventories/<環境>/ci-runner.vault` 由 `.gitignore` 擋住，只放在管理者的 Mac、另外備份；機密目錄與它的值在這個 repo 不存在。加解密的做法（Mac 上用 VaultLib、vault 密碼只在 Mac）沿用。現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+**這個 repo 的現況跟這份決策不同：** repo 是公開的，所以加密檔不放進這個 repo，現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 ## Context and Problem Statement
 
-資料庫密碼與 S3 access key 這幾個值，只存在主機的機密目錄 `主機上的機密目錄 `/etc/<repo>/secrets/`` 與叢集的 Secret。正式主機的部署機就是主機本身（`ansible_connection: local`），主機磁碟壞掉、或重灌前沒先搬走，這些值就救不回來；想查某個帳號的密碼也只能上主機 `sudo cat`。CI runner 共用池的 GitHub PAT 只在叢集的 Secret 與部署者 Mac 上的一個明文檔，每次 `make deploy-runner` 都要從那個檔用管線送一次。
+資料庫密碼與 S3 access key 這幾個值，只存在主機的機密目錄 `/etc/<repo>/secrets/` 與叢集的 Secret。正式主機的部署機就是主機本身（`ansible_connection: local`），主機磁碟壞掉、或重灌前沒先搬走，這些值就救不回來；想查某個帳號的密碼也只能上主機 `sudo cat`。CI runner 共用池的 GitHub PAT 只在叢集的 Secret 與部署者 Mac 上的一個明文檔，每次 `make deploy-runner` 都要從那個檔用管線送一次。
 
-到這份決策之前，repo 的規則是「機密不進版控，只放在部署機上」（README、`.rulesync/rules/overview.md`）。要決定的是：這些值的第二份放在哪、用什麼加密、誰能解、vault 密碼怎麼保管，以及外洩時能做到什麼。需求與驗收條件在 原 repo 的 PRD `2026-12-09-encrypted-secrets-backup`，決策編號 D1 到 D12 照 PRD〈決策紀錄〉。
+到這份決策之前，repo 的規則是「機密不進版控，只放在部署機上」（README、`.rulesync/rules/overview.md`）。要決定的是：這些值的第二份放在哪、用什麼加密、誰能解、vault 密碼怎麼保管，以及外洩時能做到什麼。需求與驗收條件在原 repo 的 PRD `2026-12-09-encrypted-secrets-backup`，決策編號 D1 到 D12 照 PRD 的「決策紀錄」。
 
 ## Decision Drivers
 
@@ -100,6 +100,6 @@ notes: "git 歷史裡的舊密文用舊密碼永遠解得開，vault 密碼外�
 ## More Information
 
 * 需求與驗收條件：原 repo 的 PRD `2026-12-09-encrypted-secrets-backup`。
-* 現況規格：原 repo 的 `shared-components.md`〈機密目錄的加密備份〉（沒有搬過來）；PAT 的現況見 [GitHub 憑證放在哪裡](../spec/ci-runner.zh-TW.md#github-憑證放在哪裡)。
-* 操作步驟：原 repo 的部署 runbook〈搬走或排查機密目錄〉（沒有搬過來）；PAT 見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)〈換 token〉。
-* 這份推翻的「機密不進版控」原本寫在 README 與 `.rulesync/rules/overview.md`，沒有對應的 ADR。#61 的 Alloy 決策改用之後的編號。
+* 現況規格：原 repo 的 `shared-components.md`「機密目錄的加密備份」一節（沒有搬過來）；PAT 的現況見 [GitHub 憑證放在哪裡](../spec/ci-runner.zh-TW.md#github-憑證放在哪裡)。
+* 操作步驟：原 repo 的部署 runbook「搬走或排查機密目錄」一節（沒有搬過來）；PAT 見 [換 token](../operations/runner-pool.zh-TW.md#8-換-token)。
+* 這份推翻的「機密不進版控」原本寫在 README 與 `.rulesync/rules/overview.md`，沒有對應的 ADR。原 repo #61 的 Alloy 決策改用之後的編號。

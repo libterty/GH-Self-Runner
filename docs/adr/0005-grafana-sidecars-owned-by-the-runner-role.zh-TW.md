@@ -49,11 +49,11 @@ notes: "Grafana 的 Pod 多兩個 container（各 128Mi），本機要多約 256
 * 代價：Grafana 的 Pod 多兩個 container（`lgtm_resources.grafana_sidecar`，各 cpu 100m、memory 128Mi，推測值），要多一個映像進 bundle；`local` 的記憶體預算多約 256Mi。
 * 代價：init 版告警 sidecar 的 reload 設定是我們補的，換 chart 版本時要重新對照 `_pod.tpl`。
 * 代價：`github_runner` 的部署依賴 observability 已經升級：Grafana 沒有 sidecar 時部署停在最前面。既有的安裝要先跑 `make deploy-observability`，再跑 `make deploy-runner`。
-* 代價：移除多了一段要進容器打 API 的步驟。原生 sidecar 先同步再啟動、`kubectl exec` 進原生 sidecar、`deleteRules` 刪掉規則、dashboard 跟著 ConfigMap 消失都在 `local` 驗過；資料夾改由 annotation 決定之後的行為還沒驗（spec 的〈驗證到哪裡〉）。
+* 代價：移除多了一段要進容器打 API 的步驟。原生 sidecar 先同步再啟動、`kubectl exec` 進原生 sidecar、`deleteRules` 刪掉規則、dashboard 跟著 ConfigMap 消失都在 `local` 驗過；資料夾改由 annotation 決定之後的行為還沒驗（見 spec 的「驗證到哪裡」）。
 
 ### Confirmation
 
-`tests/test_lgtm_charts.py` render 真的 chart：兩個原生 sidecar、沒有重複的 container、startupProbe 的埠、只收帶 label 的 ConfigMap、startupProbe 至少 5 分鐘、整份 RBAC 沒有 `secrets`。`tests/test_ci_grafana.py` 驗 ConfigMap 的模板與資料夾 annotation、present 的前置檢查、absent 的順序與條件（含規則已經沒了時跳過 `deleteRules`），並把 `grafana_api.py` 對本機的假 Grafana 實際跑一遍（含清單查詢失敗時不刪資料夾）。2026-12-18 在 `local` 部署與移除過一次，結果見 `docs/spec/observability.zh-TW.md`〈驗證到哪裡〉。
+`tests/test_lgtm_charts.py` render 真的 chart：兩個原生 sidecar、沒有重複的 container、startupProbe 的埠、只收帶 label 的 ConfigMap、startupProbe 至少 5 分鐘、整份 RBAC 沒有 `secrets`。`tests/test_ci_grafana.py` 驗 ConfigMap 的模板與資料夾 annotation、present 的前置檢查、absent 的順序與條件（含規則已經沒了時跳過 `deleteRules`），並把 `grafana_api.py` 對本機的假 Grafana 實際跑一遍（含清單查詢失敗時不刪資料夾）。2026-12-18 在 `local` 部署與移除過一次，結果見 [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)「驗證到哪裡」一節。
 
 ## Pros and Cons of the Options
 
