@@ -37,7 +37,7 @@ FILTERED_JOBS = {"docs", "shell", "agent-config", "ansible", "go"}
 FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run"}
 
 # 範本以驗證 repo 為例；被服務的 repo 複製過去後換成自己的名稱
-EXAMPLE_REPO = "floci-bedrock-cli-demo-ci"
+EXAMPLE_REPO = "example-repo"
 SWITCHED_RUNS_ON = (
     "${{ vars.CI_SELF_HOSTED != 'true' && 'ubuntu-latest' || "
     '(contains(fromJSON(\'["push","workflow_dispatch"]\'), github.event_name) && '
@@ -501,12 +501,16 @@ def test_ci_probe_follows_the_probe_contract() -> None:
     assert "$PROBE_ID" in step["run"]
 
 
-def test_the_example_scale_sets_match_a_repo_of_the_pool() -> None:
-    """範本裡的 scale set 是驗證 repo 的：它真的在共用池的 repo 清單裡。"""
-    names = [repo["name"] for repo in group_vars("github_runner.yml")["github_runner_repos"]]
-    assert EXAMPLE_REPO in names
+def test_the_example_scale_sets_match_the_repo_of_the_example_inventory() -> None:
+    """範本裡的 scale set 用佔位 repo：它跟範例 host_vars 的 repo 清單同名，照著抄兩邊會對得上。"""
+    example = yaml.safe_load(
+        (ROOT / "inventories/local/host_vars/gh-self-runner-local.example.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert [repo["name"] for repo in example["github_runner_repos"]] == [EXAMPLE_REPO]
     readme = (EXAMPLES / "README.md").read_text(encoding="utf-8")
-    assert f"{EXAMPLE_REPO}-push" in readme and "<你的 repo 名稱>-push" in readme
+    assert "<你的 repo 名稱>-push" in readme
 
 
 def test_the_switch_expression_parses_to_the_spec_text() -> None:

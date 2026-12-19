@@ -6,7 +6,7 @@
 # The file name, run-name and the probe_id input are a contract the probe program relies on; do not change them.
 # runs-on uses the same switch as the repo's CI: when the repo variable CI_SELF_HOSTED is 'true' it goes to the shared pool
 # (workflow_dispatch goes to <repo>-push); with any other value or when unset it runs on ubuntu-latest.
-# The scale set names below use the validation repo floci-bedrock-cli-demo-ci as an example; replace them with your repo name (<repo>-push,
+# The scale set names below use the placeholder repo example-repo; replace them with your repo name (<repo>-push,
 # <repo>-pr).
 # probe_id is passed to the shell through env and not written into run: directly, to avoid script injection.
 # "on" is quoted: GitHub recognizes it either way; unquoted, YAML 1.1 reads it as a boolean, which ansible-lint's yaml[truthy] rejects
@@ -26,7 +26,7 @@ jobs:
   probe:
     runs-on: >-
       ${{ vars.CI_SELF_HOSTED != 'true' && 'ubuntu-latest' ||
-      (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && 'floci-bedrock-cli-demo-ci-push' || 'floci-bedrock-cli-demo-ci-pr') }}
+      (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && 'example-repo-push' || 'example-repo-pr') }}
     timeout-minutes: 2
     steps:
       - name: Echo the probe id

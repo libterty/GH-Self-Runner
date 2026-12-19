@@ -17,10 +17,10 @@ github_runner_namespace: ci-runners
 #   url: the repo URL https://github.com/<owner>/<repo> (repo level, not organization level)
 # There is no Pod count: how many runners may run at once is decided by github_runner_max_runners and the listener's throttling.
 # A repo must be private: before deployment the GitHub API is queried without credentials, and only a 404 lets the deployment proceed.
-# When adding or removing a repo, also change ci-runner-probe-failing in roles/github_runner/files/ci-runner-alerts.yaml (a test enforces this).
-github_runner_repos:
-  - name: floci-bedrock-cli-demo-ci
-    url: https://github.com/libterty/floci-bedrock-cli-demo-ci
+# The list is deliberately empty here: the served repos are private and are set per environment in the untracked host vars
+# (inventories/<env>/host_vars/<host>.yml; see inventories/local/host_vars/gh-self-runner-local.example.yml). Deployment stops while it is empty.
+# The probe-failing alert (templates/ci-runner-alerts.yaml.j2) is rendered from this list, so adding or removing a repo needs no other edit.
+github_runner_repos: []
 
 # ResourceQuota of ci-runners: the sum of the limits of all Pods in the namespace (runner, listener, probe) and the Pod count limit.
 # The playbook calculates the sum before applying and stops if it does not fit. The values are exactly the sum for 20 runners plus the

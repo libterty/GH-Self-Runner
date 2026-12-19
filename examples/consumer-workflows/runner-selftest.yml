@@ -7,7 +7,7 @@ name: Runner self-test
 # then print the number of items checked; any mismatch fails the whole job. Manual trigger only.
 # For the spec see docs/spec/ci-runner.md#isolation-self-test in GH-Self-Runner;
 # for how to run it and what to enter as inputs see docs/operations/runner-pool.zh-TW.md〈跑隔離的自我檢查〉.
-# runs-on is fixed to this repo's <repo>-push (the validation repo floci-bedrock-cli-demo-ci is used as the example below; replace it with
+# runs-on is fixed to this repo's <repo>-push (the placeholder repo example-repo is used below; replace it with
 # your repo name):
 # this must run on the shared pool; running on GitHub-hosted is meaningless.
 #
@@ -48,7 +48,7 @@ permissions: {}
 
 jobs:
   selftest:
-    runs-on: floci-bedrock-cli-demo-ci-push
+    runs-on: example-repo-push
     timeout-minutes: 5
     steps:
       - name: Isolation checks

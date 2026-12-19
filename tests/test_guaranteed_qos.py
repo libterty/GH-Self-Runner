@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from helpers import ROOT, group_vars, render_docs
+from helpers import ROOT, group_vars, pool_vars, render_docs
 from test_lgtm_charts import RELEASES as LGTM_RELEASES
 
 # charts 與 rendered 是 pytest 的 fixture：import 進來才找得到
@@ -157,7 +157,7 @@ def _runner_vars() -> dict[str, Any]:
     return {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "playbook_dir": "/repo",
         "github_runner_image": "gh-self-runner-runner:2.338.2-0123456789ab",
         "github_runner_tools_image": "gh-self-runner-tools:0123456789ab",

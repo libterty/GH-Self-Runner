@@ -1,7 +1,8 @@
 """CI runner 的 Grafana 告警規則：檔案格式、provision 進 Grafana 的方式、查詢引用的事件。
 
 規格見 docs/spec/observability.md#ci-alerts-and-dashboard。
-規則在 roles/github_runner/files/ci-runner-alerts.yaml，由 github_runner role 放進帶 label 的
+規則在 roles/github_runner/templates/ci-runner-alerts.yaml.j2
+（Jinja 模板，repo 清單來自 github_runner_repos），由 github_runner role 放進帶 label 的
 ConfigMap，Grafana 的 alerts sidecar 收進 provisioning 目錄（ConfigMap 的模板、移除流程見
 test_ci_grafana.py）。UI 上改了存不回去。
 不設 contact point、不改 notification policy。
@@ -16,10 +17,22 @@ from typing import Any
 import pytest
 import yaml
 from ci_events import EVENT_FIELDS, PROBE_RESULTS, contract_violations, events_in, fields_in
-from helpers import ROLES, group_vars, render_template
+from helpers import ROLES, group_vars, pool_vars, render_template
 
 ROLE = ROLES / "github_runner"
-RULES_FILE = ROLE / "files" / "ci-runner-alerts.yaml"
+TEMPLATE = "ci-runner-alerts.yaml.j2"
+RULES_FILE = ROLE / "templates" / TEMPLATE
+SAMPLE_REPOS = [
+    {"name": "example-repo", "url": "https://github.com/example-org/example-repo"},
+    {"name": "other-repo", "url": "https://github.com/example-org/other-repo"},
+]
+
+
+def _render(repos: list[dict[str, str]] | None = None) -> str:
+    repos = pool_vars()["github_runner_repos"] if repos is None else repos
+    return render_template("github_runner", TEMPLATE, github_runner_repos=repos)
+
+
 FOLDER = "CI"
 LOKI_UID = "loki"
 EXPECTED_UIDS = {
@@ -35,7 +48,7 @@ PAUSED_UID = "ci-runner-queue-slo"
 
 
 def _load() -> dict[str, Any]:
-    loaded = yaml.safe_load(RULES_FILE.read_text(encoding="utf-8"))
+    loaded = yaml.safe_load(_render())
     assert isinstance(loaded, dict)
     return loaded
 
@@ -84,14 +97,14 @@ def test_the_rules_are_the_four_expected_ones_with_unique_uids() -> None:
 
 
 def test_no_rule_routes_to_a_contact_point() -> None:
-    text = RULES_FILE.read_text(encoding="utf-8")
+    text = _render()
     for word in ("notification_settings", "receiver", "contactPoints", "contact_point", "policies"):
         assert word not in text, word
 
 
 def test_the_rule_file_is_the_only_one_for_provisioning() -> None:
-    files = sorted((ROLE / "files").glob("*alerts*.yaml"))
-    assert [f.name for f in files] == ["ci-runner-alerts.yaml"]
+    files = sorted(ROLE.glob("*/*alerts*"))
+    assert [f.name for f in files] == [TEMPLATE]
 
 
 @pytest.mark.parametrize("uid", sorted(EXPECTED_UIDS))
@@ -239,17 +252,20 @@ _ZERO_SERIES = re.compile(
 )
 
 
-def _probe_failing_expr() -> str:
-    (expr,) = _exprs(_by_uid("ci-runner-probe-failing"))
+def _probe_failing_expr(repos: list[dict[str, str]] | None = None) -> str:
+    rendered = yaml.safe_load(_render(repos))
+    (rule,) = [
+        r for g in rendered["groups"] for r in g["rules"] if r["uid"] == "ci-runner-probe-failing"
+    ]
+    (expr,) = _exprs(rule)
     return expr
 
 
-def _expected_probe_repos() -> set[str]:
+def _owner_name(repos: list[dict[str, str]]) -> set[str]:
     """探測樣本的 repo 欄位是 owner/name。
 
     跟 ci-probe.yaml.j2 組 PROBE_REPOS 的算法一樣，從 url 取。
     """
-    repos = group_vars("github_runner.yml")["github_runner_repos"]
     return {re.sub(r"^https://github[.]com/", "", repo["url"]) for repo in repos}
 
 
@@ -262,21 +278,31 @@ def _evaluate_probe_failing(expr: str, successes: dict[str, int]) -> dict[str, b
     return {repo: value < 1 for repo, value in series.items()}
 
 
-def test_the_probe_failing_rule_has_a_zero_series_for_every_configured_repo() -> None:
+@pytest.mark.parametrize("count", [1, 2])
+def test_the_probe_failing_rule_has_a_zero_series_for_every_configured_repo(count: int) -> None:
     """Grafana 的 No Data 要所有 series 都空才觸發。只靠 `sum by (repo)` 的話，一個 repo 不再產生
     probe_sample（ci-probe.yml 不見、PROBE_REPOS 少了它）而其他 repo 正常時，那個 repo 的 series
-    直接消失，什麼都不會響。所以每個 repo 各補一條 0，清單要跟 github_runner_repos 一致。"""
-    found = _ZERO_SERIES.findall(_probe_failing_expr())
-    expected = _expected_probe_repos()
-    print(f"規則裡的 repo {len(found)} 個：{sorted(found)}；github_runner_repos {len(expected)} 個")
-    assert expected
-    assert len(found) == len(set(found))
-    assert set(found) == expected
+    直接消失，什麼都不會響。所以每個 repo 各補一條 0，清單由 github_runner_repos 渲染出來。"""
+    repos = SAMPLE_REPOS[:count]
+    expr = _probe_failing_expr(repos)
+    found = _ZERO_SERIES.findall(expr)
+    print(f"規則裡的 repo {len(found)} 個：{sorted(found)}；github_runner_repos {count} 個")
+    print(f"渲染出的 expr：{expr}")
+    assert len(found) == count
+    assert set(found) == _owner_name(repos)
+
+
+def test_the_rendered_alerts_do_not_depend_on_a_hardcoded_repo() -> None:
+    """換一份清單，規則裡的 repo 就跟著換；清單是空的時候一條零 series 都沒有。"""
+    other = [{"name": "zzz", "url": "https://github.com/acme/zzz"}]
+    assert _ZERO_SERIES.findall(_probe_failing_expr(other)) == ["acme/zzz"]
+    assert _ZERO_SERIES.findall(_probe_failing_expr([])) == []
+    assert "example-repo" not in _render(other)
 
 
 def test_a_repo_without_any_probe_sample_fires_while_the_others_are_healthy() -> None:
-    expr = _probe_failing_expr()
-    repos = sorted(_expected_probe_repos())
+    expr = _probe_failing_expr(SAMPLE_REPOS)
+    repos = sorted(_owner_name(SAMPLE_REPOS))
     missing, *healthy = repos
     state = _evaluate_probe_failing(expr, {repo: 3 for repo in healthy})
     print(f"評估 {len(state)} 個 repo，Firing：{sorted(r for r, f in state.items() if f)}")
@@ -287,8 +313,8 @@ def test_a_repo_without_any_probe_sample_fires_while_the_others_are_healthy() ->
 
 def test_every_repo_fires_when_there_are_no_probe_samples_at_all() -> None:
     """探測全停時查詢不是空的（每個 repo 都有 0），由門檻而不是 No Data 進入 Firing。"""
-    state = _evaluate_probe_failing(_probe_failing_expr(), {})
-    assert set(state) == _expected_probe_repos()
+    state = _evaluate_probe_failing(_probe_failing_expr(SAMPLE_REPOS), {})
+    assert set(state) == _owner_name(SAMPLE_REPOS)
     assert all(state.values())
 
 

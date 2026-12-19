@@ -65,6 +65,20 @@ def group_vars(name: str) -> dict[str, Any]:
     return loaded
 
 
+def pool_vars() -> dict[str, Any]:
+    """github_runner.yml plus the repo list of the tracked example host_vars.
+
+    The group_vars default is empty on purpose: the served repos are private
+    and live in the untracked host vars.
+    """
+    example = load_yaml(INVENTORIES / "local" / "host_vars" / "gh-self-runner-local.example.yml")
+    assert isinstance(example, dict)
+    return {
+        **group_vars("github_runner.yml"),
+        "github_runner_repos": example["github_runner_repos"],
+    }
+
+
 def environments() -> list[str]:
     """inventories/ 底下有哪些環境。"""
     return sorted(p.name for p in INVENTORIES.iterdir() if p.is_dir())

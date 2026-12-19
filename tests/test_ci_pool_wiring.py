@@ -23,6 +23,7 @@ from helpers import (
     jinja_env,
     module_of,
     playbook_plays,
+    pool_vars,
     render_docs,
     render_string,
     tasks_in,
@@ -66,7 +67,7 @@ def _vars(**overrides: Any) -> dict[str, Any]:
     values: dict[str, Any] = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "github_runner_image": RUNNER_IMAGE,
         "github_runner_tools_image": TOOLS_IMAGE,
         "github_runner_node_ip": NODE_IP,
@@ -474,7 +475,7 @@ def test_the_config_only_uses_keys_the_listener_knows() -> None:
 
 def test_the_config_values() -> None:
     config = _config()
-    assert config["repos"] == ["libterty/floci-bedrock-cli-demo-ci"]
+    assert config["repos"] == ["example-org/example-repo"]
     assert all(re.fullmatch(r"[^/]+/[^/]+", r) for r in config["repos"])
     assert config["runnerImage"] == RUNNER_IMAGE
     assert config["kubeletUrl"] == f"https://{NODE_IP}:10250"

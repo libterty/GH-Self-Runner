@@ -10,8 +10,9 @@
         github_runner_repos | rejectattr('url', 'match', '^https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
         | list | length == 0
     fail_msg: >-
-      group_vars/all/github_runner.yml has an invalid github_runner_repos: every entry needs a name (lowercase letters, digits and hyphens, unique,
-      the same as the repo name) and a url (https://github.com/<owner>/<repo>).
+      github_runner_repos is empty or invalid (set it in inventories/<env>/host_vars/<host>.yml, see
+      inventories/local/host_vars/gh-self-runner-local.example.yml): every entry needs a name (lowercase letters, digits and hyphens,
+      unique, the same as the repo name) and a url (https://github.com/<owner>/<repo>).
     quiet: true
 
 - name: Check that each runner name matches its repo

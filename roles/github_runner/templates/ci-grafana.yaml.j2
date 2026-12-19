@@ -28,4 +28,4 @@ metadata:
     {{ lgtm_grafana_alert_label }}: "true"
     gh-self-runner/managed-by: {{ infra_managed_by }}
 data:
-  {{ github_runner_grafana_alerts_key }}: {{ lookup('ansible.builtin.file', role_path ~ '/files/ci-runner-alerts.yaml') | to_json }}
+  {{ github_runner_grafana_alerts_key }}: {{ lookup('ansible.builtin.template', 'ci-runner-alerts.yaml.j2') | to_json }}

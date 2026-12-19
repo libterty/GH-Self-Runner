@@ -8,7 +8,7 @@ import ipaddress
 import re
 from typing import Any
 
-from helpers import group_vars, render_docs
+from helpers import group_vars, pool_vars, render_docs
 
 Doc = dict[str, Any]
 TOOLS_IMAGE = "gh-self-runner-tools:0123456789ab"
@@ -23,7 +23,7 @@ def _vars(**overrides: Any) -> dict[str, Any]:
     values: dict[str, Any] = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
-        **group_vars("github_runner.yml"),
+        **pool_vars(),
         "github_runner_tools_image": TOOLS_IMAGE,
         "github_runner_image": "gh-self-runner-runner:2.338.2-0123456789ab",
         "github_runner_node_ip": NODE_IP,
