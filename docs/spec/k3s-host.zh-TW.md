@@ -12,7 +12,7 @@ Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；
 
 ## 名詞
 
-其他文件也用到的詞見 [`../concepts/glossary.zh-TW.md`](../concepts/glossary.zh-TW.md)。
+其他文件也用到的詞，以及每個詞的英文名稱，見 [`../concepts/glossary.zh-TW.md`](../concepts/glossary.zh-TW.md)。
 
 | 名詞 | 意思 |
 |---|---|

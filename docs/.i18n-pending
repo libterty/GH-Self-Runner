@@ -1,14 +1,11 @@
-# Transition list for the bilingual docs (see docs/README.zh-TW.md).
+# Transition list for the bilingual docs (see docs/README.md#languages).
 #
 # Each line names a page pair by the path of its English page. A pair listed here may lack one
 # of its two files, and a page may still be written in Chinese. Delete the line as soon as both
 # languages exist. Part B of the docs migration empties this file and then deletes it.
 #
 # Chinese content lives in the .zh-TW.md file unless noted below.
-docs/README.md
 docs/concepts/architecture.md
-docs/concepts/glossary.md
 docs/contributing/issues-and-labels.md
 docs/contributing/release.md
 docs/contributing/stacked-prs.md
-README.md

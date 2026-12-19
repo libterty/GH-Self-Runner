@@ -12,7 +12,7 @@ The deploy machine (the administrator's Mac) builds a bundle of everything the h
 
 ## Key terms
 
-Terms shared with other pages are in [`../concepts/glossary.zh-TW.md`](../concepts/glossary.zh-TW.md).
+Terms shared with other pages, and the Chinese name of each, are in [`../concepts/glossary.md`](../concepts/glossary.md).
 
 | Term | Meaning |
 |---|---|
