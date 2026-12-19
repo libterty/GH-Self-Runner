@@ -62,6 +62,8 @@ The workflow templates for a served repository (`ci-probe.yml` for the probe, `r
 
 ## Development
 
+How to ask questions, report issues and open pull requests is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ```bash
 make install   # uv sync, and enable the pre-commit hook in .githooks/ (docs governance)
 make check     # every check to run before committing
