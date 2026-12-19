@@ -322,6 +322,17 @@ def test_spec_fails_when_tag_sets_differ_between_languages(repo: Path):
     assert "tag sets differ" in result.stdout
 
 
+def test_spec_rejects_zh_tw_page_without_english_page(repo: Path):
+    _spec_repo(repo)
+    (repo / f"{D}/spec/ci.md").unlink()
+
+    result = _run(repo, "spec", "check")
+
+    assert result.returncode != 0
+    assert f"{D}/spec/ci.zh-TW.md" in result.stdout
+    assert "no English page" in result.stdout
+
+
 def test_spec_rejects_tag_in_heading(repo: Path):
     _spec_repo(repo)
     en = repo / f"{D}/spec/ci.md"
@@ -549,6 +560,22 @@ def test_pre_commit_refuses_when_zh_tw_readme_has_unstaged_changes(repo: Path):
 
     assert result.returncode != 0
     assert f"{zh} has unstaged changes" in result.stdout
+
+
+def test_pre_commit_refuses_untracked_zh_tw_readme(repo: Path):
+    zh = f"{D}/PRD/README.zh-TW.md"
+    _write(repo, zh, _readme("PRD", "需求") + "\ndraft\n")
+    _write(repo, f"{D}/PRD/2026-02-02-other.md", _prd_text())
+    _git(repo, "add", f"{D}/PRD/2026-02-02-other.md")
+
+    result = subprocess.run(
+        ["bash", ".githooks/pre-commit"], cwd=repo, capture_output=True, text=True
+    )
+
+    assert result.returncode != 0
+    assert f"{zh} is not tracked" in result.stdout
+    assert zh not in _git(repo, "diff", "--cached", "--name-only").split()
+    assert "draft" in (repo / zh).read_text()
 
 
 def test_pre_commit_stages_regenerated_zh_tw_readmes(repo: Path):

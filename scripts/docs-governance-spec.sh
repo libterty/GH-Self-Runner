@@ -116,7 +116,17 @@ check_tags() {
 while IFS= read -r file; do
     rel="${file#"$SPEC_DIR"/}"
     case "$rel" in README.md|README.zh-TW.md|_template.md|_template.zh-TW.md) continue ;; esac
-    case "$rel" in *.zh-TW.md) continue ;; esac
+    case "$rel" in
+        *.zh-TW.md)
+            # A translation is checked together with its English page below. Without one, its
+            # tags would never be checked and it would not appear on the dashboards.
+            if [ ! -f "${file%.zh-TW.md}.md" ]; then
+                echo "[error] $file has no English page ${file%.zh-TW.md}.md. Rename or delete it together with the English page."
+                BAD=1
+            fi
+            continue
+            ;;
+    esac
 
     en_slugs=$(slugs_of "$file")
     check_tags "$file"

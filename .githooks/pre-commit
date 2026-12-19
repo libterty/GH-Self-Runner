@@ -12,12 +12,16 @@ touches() { printf '%s\n' "$changed" | grep -qE "$1"; }
 # changes, those changes would be committed along with it (a user who staged only part of it with
 # `git add -p` would get the whole file committed). So check everything first; if any README is
 # not clean, stop before any dashboard is regenerated or added. Each README comes in two
-# languages (README.md and README.zh-TW.md); the zh-TW one may not exist yet.
+# languages (README.md and README.zh-TW.md); the zh-TW one may not exist yet. An untracked
+# README is a local draft: git diff does not see it, and add_readmes would commit all of it.
 dirty=0
 require_clean() {
     local f
     for f in "$1" "${1%.md}.zh-TW.md"; do
-        if ! git diff --quiet -- "$f"; then
+        if [ -f "$f" ] && ! git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+            echo "[error] $f is not tracked. git add it (or move it away) before committing so the hook does not commit a draft."
+            dirty=1
+        elif ! git diff --quiet -- "$f"; then
             echo "[error] $f has unstaged changes. git add (or stash) it before committing so the hook can regenerate the dashboard safely."
             dirty=1
         fi
