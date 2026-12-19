@@ -1,6 +1,7 @@
-# 現有的 k3s 比目標版本新就停，不降版（升版與同版都放行）。在 install.sh 與 binary 複製之前跑。
-# 讀版本的兩個 task 都是 check_mode: false：dry-run 也要真的讀，不然 --check 會放行一個會降版的部署。
-# 版本字串從 `k3s --version` 的第一行取，例如「k3s version v1.37.3+k3s1 (a1b2c3d4)」。
+# Stop when the installed k3s is newer than the target version; this never downgrades (an upgrade or the same version passes). It runs before
+# install.sh and the binary copy.
+# Both tasks that read the version are check_mode: false: a dry-run must really read it, or --check would let a downgrading deploy through.
+# The version string is taken from the first line of `k3s --version`, for example "k3s version v1.37.3+k3s1 (a1b2c3d4)".
 - name: Look for the k3s binary
   ansible.builtin.stat:
     path: /usr/local/bin/k3s
@@ -16,7 +17,7 @@
   check_mode: false
   when: k3s_binary.stat.exists
 
-# 沒裝時 installed 是空字串
+# When k3s is not installed, installed is an empty string
 - name: Record the installed and the target k3s version
   ansible.builtin.set_fact:
     k3s_installed_version: >-
@@ -25,22 +26,22 @@
     k3s_target_version: "{{ k3s_version | regex_search('[0-9]+[.][0-9]+[.][0-9]+') }}"
   changed_when: false
 
-# 裝了卻讀不到版本，不能當成沒裝：下面的降版檢查會悄悄放行
+# A binary that exists but whose version cannot be read must not count as not installed: the downgrade check below would silently pass
 - name: Stop when the installed k3s version cannot be read
   ansible.builtin.assert:
     that:
       - not k3s_binary.stat.exists or k3s_installed_version | length > 0
     fail_msg: >-
-      /usr/local/bin/k3s 存在，但讀不到版本（k3s --version 的輸出不含 x.y.z）。
-      先確認這個檔案是 k3s，再重跑。
+      /usr/local/bin/k3s exists, but its version cannot be read (the output of k3s --version has no x.y.z).
+      Check that this file is really k3s, then rerun.
     quiet: true
 
 - name: Stop when the installed k3s is newer than the target
   ansible.builtin.assert:
     that:
-      # 沒裝時是空字串，不能丟給 version test
+      # An empty string when not installed; it cannot go to the version test
       - k3s_installed_version | length == 0 or k3s_installed_version is version(k3s_target_version, '<=')
     fail_msg: >-
-      現有 k3s 是 {{ k3s_installed_version }}，比目標 {{ k3s_target_version }} 新，不降版。
-      要先調整 group_vars/all/versions.yml 的 k3s_version。
+      The installed k3s is {{ k3s_installed_version }}, newer than the target {{ k3s_target_version }}, and this playbook will not downgrade.
+      Adjust k3s_version in group_vars/all/versions.yml first.
     quiet: true

@@ -1,28 +1,34 @@
-# site.yml 的 preflight：動主機之前檢查 inventory 與主機的架構。只有 assert，不改任何東西，也不需要 root；
-# 架構那一條要 facts，site.yml 的 preflight play 只收集最基本的那一組（min，含 architecture）。
-# 資料磁碟的剩餘空間由 site.yml 接著 include observability_fs 的 disk.yml 量，不在這個 role。
+# The preflight of site.yml: check the inventory and the host architecture before touching the host. It only
+# runs asserts, changes nothing and needs no root; the architecture check needs facts, and the preflight
+# play of site.yml gathers only the most basic set (min, including architecture).
+# The free space of the data disk is measured by site.yml right after, by including disk.yml of
+# observability_fs, not in this role.
 
-# inventories/<環境>/ 的目錄名稱要在 github_runner_environments 裡。deploy_runner.yml 自己也擋，
-# 這裡先擋是為了讓 site.yml 在裝 k3s 之前就停，不會把 k3s 與觀測元件裝到錯的主機上
+# The directory name under inventories/<env>/ must be in github_runner_environments. deploy_runner.yml
+# also blocks this itself; blocking here makes site.yml stop before installing k3s, so k3s and the
+# observability stack are not installed on the wrong host
 - name: Check that this inventory is an environment GH-Self-Runner deploys to
   ansible.builtin.assert:
     that:
       - inventory_dir | basename in github_runner_environments
     fail_msg: >-
-      GH-Self-Runner 只部署在 {{ github_runner_environments | join('、') }}（group_vars/all/github_runner.yml
-      的 github_runner_environments），這次的 inventory 是 {{ inventory_dir | basename }}。
+      GH-Self-Runner is only deployed to {{ github_runner_environments | join(', ') }}
+      (github_runner_environments in group_vars/all/github_runner.yml), but this inventory is
+      {{ inventory_dir | basename }}.
     quiet: true
 
-# 環境共用的覆寫寫在 inventories/<環境>/group_vars/<環境>.yml，只對 <環境> 這個 group 裡的主機生效。
-# hosts.yml 不進版控、由範例複製：主機沒放進那個 group 時，覆寫整份不會載入，而且不會有任何警告
+# Per-environment overrides live in inventories/<env>/group_vars/<env>.yml and only apply to hosts in the <env> group.
+# hosts.yml is not version-controlled and is copied from the example: when a host is not in that group, the whole override file is not loaded, with
+# no warning at all
 - name: Check that the host is in the group named after its environment
   ansible.builtin.assert:
     that:
       - inventory_dir | basename in group_names
     fail_msg: >-
-      主機 {{ inventory_hostname }} 不在 {{ inventory_dir | basename }} 這個 group 裡（目前在
-      {{ group_names | join('、') or '沒有任何 group' }}），inventories/{{ inventory_dir | basename }}/group_vars/
-      的設定不會載入。照 hosts.example.yml 把主機放在 all.children.{{ inventory_dir | basename }}.hosts 底下。
+      Host {{ inventory_hostname }} is not in the group {{ inventory_dir | basename }} (it is in
+      {{ group_names | join(', ') or 'no group' }}), so the settings in
+      inventories/{{ inventory_dir | basename }}/group_vars/ are not loaded. Put the host under
+      all.children.{{ inventory_dir | basename }}.hosts, as in hosts.example.yml.
     quiet: true
 
 - name: Check the values every host must set
@@ -30,23 +36,24 @@
     that:
       - host_arch in bundle_host_archs
       - image_arch in ['amd64', 'arm64']
-      # -e 從指令列傳進來的是字串，所以比對寫法而不是型別
+      # A value passed with -e on the command line is a string, so match its format rather than its type
       - (lgtm_min_free_gb | string) is match('^[0-9]+([.][0-9]+)?$')
     fail_msg: >-
-      inventory 的值不對：host_arch 要是 {{ bundle_host_archs | join(' 或 ') }}（目前是 {{ host_arch }}），
-      image_arch 要是 amd64 或 arm64（目前是 {{ image_arch }}），
-      lgtm_min_free_gb 要是不小於 0 的數字（目前是 {{ lgtm_min_free_gb }}）。
-      預設值在 group_vars/all/，覆寫寫在 inventories/<環境>/group_vars/<環境>.yml。
+      Invalid inventory values: host_arch must be {{ bundle_host_archs | join(' or ') }} (now {{ host_arch }}),
+      image_arch must be amd64 or arm64 (now {{ image_arch }}),
+      and lgtm_min_free_gb must be a number not less than 0 (now {{ lgtm_min_free_gb }}).
+      Defaults are in group_vars/all/; overrides go in inventories/<env>/group_vars/<env>.yml.
     quiet: true
 
-# 主機實際的架構（uname -m 的寫法）換成 k3s 與 helm 的寫法再比。不符時裝上去的 k3s 會被轉譯執行
-# （例如 arm64 的 Mac 上用 Rosetta 跑 amd64 的 k3s，containerd 回 seccomp is not supported），所以動主機前就停
+# Convert the host's real architecture (uname -m spelling) to the k3s and helm spelling, then compare. On a mismatch the installed k3s would run
+# under translation
+# (for example amd64 k3s under Rosetta on an arm64 Mac, where containerd answers seccomp is not supported), so stop before touching the host
 - name: Check that the host has the CPU architecture host_arch says
   ansible.builtin.assert:
     that:
       - "{'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_facts['architecture'], ansible_facts['architecture']) == host_arch"
     fail_msg: >-
-      主機 {{ inventory_hostname }} 的架構是 {{ ansible_facts['architecture'] }}，設定的 host_arch 是 {{ host_arch }}。
-      改 inventories/{{ inventory_dir | basename }}/group_vars/{{ inventory_dir | basename }}.yml 的 host_arch，
-      或確認連到的是對的主機。
+      Host {{ inventory_hostname }} has architecture {{ ansible_facts['architecture'] }}, but host_arch is {{ host_arch }}.
+      Change host_arch in inventories/{{ inventory_dir | basename }}/group_vars/{{ inventory_dir | basename }}.yml,
+      or check that you connected to the right host.
     quiet: true

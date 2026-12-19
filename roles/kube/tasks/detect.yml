@@ -1,7 +1,9 @@
-# 叢集讀不讀得到：結果放 kube_cluster_reachable，讀叢集的 task 靠它決定 --check 時要不要跳過。
-# 乾淨主機上跑 --check 時 k3s 不會真的裝，讀叢集的指令一定失敗；這時跳過那些步驟、印警告，讓 dry-run 跑完。
-# 只在 --check 時探測 API。正式跑一律當成叢集在：讀不到就讓原本的 task 照常失敗，行為跟以前一樣。
-# 一次執行只探測一次：fact 會留到同一次執行的後面幾個 play，而 --check 不會改變叢集在不在。
+# Whether the cluster can be read: the result goes to kube_cluster_reachable, and tasks that read the cluster use it to decide whether to skip under
+# --check.
+# On a clean host, --check does not really install k3s, so commands that read the cluster always fail; those steps are skipped with a warning so the
+# dry-run can finish.
+# The API is probed only under --check. A real run always assumes the cluster is there: if it cannot be read, the original task fails as usual.
+# Probe once per run: the fact stays for the later plays of the same run, and --check does not change whether the cluster exists.
 - name: Probe the cluster API
   ansible.builtin.command:
     argv: [k3s, kubectl, get, --raw, /readyz]

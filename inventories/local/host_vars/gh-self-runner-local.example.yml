@@ -1,9 +1,11 @@
-# 複製成 gh-self-runner-local.yml（不進 git）再填。下面的值都是範例。
+# Copy to gh-self-runner-local.yml (not tracked by git) and fill it in. All values below are examples.
 #
-# 這台主機目前沒有必填的值。local 共用的設定（主機架構、資源）在 ../group_vars/local.yml，會進版控；
-# 只屬於這台主機、不想進版控的覆寫才寫在這裡，例如 k3s 的 Memory QoS：
+# This host currently has no required values. The settings shared by local (host architecture, resources) are in ../group_vars/local.yml and are
+# version-controlled;
+# only overrides that belong to this host alone and should not be version-controlled go here, for example the k3s Memory QoS:
 # k3s_memory_throttling_factor: 0.9
 #
-# 觀測元件安裝前的磁碟檢查：local-path 目錄所在檔案系統至少要剩這麼多 GB（預設見 group_vars/all/lgtm.yml）。
-# 這台的磁碟跟預設不同時才寫在這裡
+# Disk check before the observability stack is installed: the filesystem holding the local-path directory must have at least this many GB free (see
+# group_vars/all/lgtm.yml for the default).
+# Only set it here when this host's disk differs from the default
 # lgtm_min_free_gb: 25

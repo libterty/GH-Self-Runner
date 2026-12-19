@@ -1,21 +1,21 @@
-# airgap：映像的 tarball 從 bundle 複製到主機，驗 sha256 後匯入 k3s 的 containerd（namespace k8s.io）。
-# 已經匯入的不重複匯入；主機不從任何 registry 拉映像。
+# airgap: copy the image tarballs from the bundle to the host, verify the sha256, and import them into the containerd of k3s (namespace k8s.io).
+# Images already imported are not imported again; the host never pulls an image from any registry.
 - name: Stop when the caller did not give the image list
   ansible.builtin.assert:
     that:
       - airgap_images_list is defined
       - airgap_images_list | length > 0 or airgap_images_built_records | default([]) | length > 0
     fail_msg: >-
-      airgap_images_list 是必填：要匯入哪一份映像清單由呼叫的 playbook 決定（例如 lgtm_images）。
-      只匯入 bundle.yml 建的映像時給空清單，並在 airgap_images_built_records 列出紀錄檔。
+      airgap_images_list is required: the calling playbook decides which image list to import (for example lgtm_images).
+      When importing only the images that bundle.yml built, give an empty list and list the record files in airgap_images_built_records.
     quiet: true
 
 - name: Read the checksums of the bundle
   ansible.builtin.set_fact:
     airgap_images_sums: "{{ lookup('ansible.builtin.file', bundle_dir ~ '/SHA256SUMS') }}"
 
-# 本機 build 的映像（例如 CI runner）：紀錄檔是 bundle.yml 寫的「名稱:tag」。
-# 先清空：fact 會留到同一次執行的後面幾個 play
+# Images built locally (for example the CI runner): the record file holds the "name:tag" that bundle.yml wrote.
+# Clear first: the fact stays for the later plays of the same run
 - name: Start the list of images that bundle.yml built
   ansible.builtin.set_fact:
     airgap_images_built_refs: []
@@ -27,8 +27,9 @@
          + [{'ref': 'docker.io/library/' ~ (lookup('ansible.builtin.file', bundle_dir ~ '/' ~ item) | trim)}] }}
   loop: "{{ airgap_images_built_records }}"
 
-# 信任邊界：sha256 只防複製途中損壞，不防有人改過 bundle（SHA256SUMS 是同一份 bundle 產的）。
-# 所以 bundle 目錄與 SHA256SUMS 不准 group 或 other 可寫；第三方映像另有 images.yml 的 digest 當錨。
+# Trust boundary: sha256 only guards against corruption during the copy, not against someone who changed the bundle (SHA256SUMS comes from the same
+# bundle).
+# So the bundle directory and SHA256SUMS must not be writable by group or other; third-party images are also anchored by the digest in images.yml.
 - name: Look at the bundle directory
   ansible.builtin.stat:
     path: "{{ bundle_dir }}"
@@ -57,11 +58,12 @@
       - not airgap_images_sums_stat.stat.wgrp
       - not airgap_images_sums_stat.stat.woth
     fail_msg: >-
-      {{ bundle_dir }} 或其中的 SHA256SUMS 不存在，或 group／other 可以寫入。
-      先確認沒有別人動過，再 chmod go-w 後重跑。
+      {{ bundle_dir }} or the SHA256SUMS in it does not exist, or is writable by group or other.
+      Check that nobody else touched it, then chmod go-w and rerun.
     quiet: true
 
-# --check 而且叢集讀不到（乾淨主機）時，containerd 的清單與 digest 都讀不到：跳過，清單上的映像都當成要匯入
+# Under --check with a cluster that cannot be read (a clean host), the containerd list and digests cannot be read: skip, and treat every image on
+# the list as one to import
 - name: Find out whether the cluster can be read
   ansible.builtin.include_role:
     name: kube
@@ -70,8 +72,8 @@
 - name: Warn that containerd cannot be read in this dry-run
   ansible.builtin.debug:
     msg: >-
-      [WARNING] --check：叢集還不存在（k3s 沒裝或 API 沒回應），沒有讀 containerd 裡的映像、也沒有核對 digest；
-      清單上的映像都當成要匯入。
+      [WARNING] --check: the cluster does not exist yet (k3s is not installed or the API does not respond),
+      so the images in containerd were not read and the digests were not checked; every image on the list is treated as one to import.
   when: not (kube_cluster_reachable | bool)
 
 - name: List the images already in containerd
@@ -82,8 +84,8 @@
   check_mode: false
   when: kube_cluster_reachable | bool
 
-# 本機 build 的映像沒有 digest；第三方映像都有。
-# 清單沒讀（叢集讀不到）時 airgap_images_present 是跳過的結果，沒有 stdout_lines：當成一個都沒有
+# Images built locally have no digest; third-party images all do.
+# When the list was not read (the cluster cannot be read), airgap_images_present is a skipped result without stdout_lines: treat it as having none
 - name: Copy, check and import each missing image
   ansible.builtin.include_tasks: import.yml
   loop: "{{ airgap_images_list + airgap_images_built_refs }}"
@@ -92,7 +94,8 @@
     label: "{{ airgap_image.ref }}"
   when: airgap_image.ref not in (airgap_images_present.stdout_lines | default([]))
 
-# digest 每次都查，不論這次有沒有匯入：ref 可能是上一輪（或別人）匯入的，內容不一定是我們要的
+# Check the digest every time, whether or not this run imported: the ref may have been imported by an earlier run (or by someone else), and its
+# content is not necessarily what we want
 - name: List the images in containerd after the import
   ansible.builtin.command:
     argv: [k3s, ctr, --namespace, k8s.io, images, ls]
@@ -101,7 +104,8 @@
   check_mode: false
   when: kube_cluster_reachable | bool
 
-# --check 時匯入沒有真的跑：這次才要匯入的映像不在 containerd 裡，查它的 digest 一定不符，只查本來就在的
+# Under --check the import does not really run: an image that this run would import is not in containerd, so its digest check would always fail;
+# check only the ones that are already there
 - name: Check the pinned digest of each third-party image
   ansible.builtin.include_tasks: check_digest.yml
   loop: "{{ airgap_images_list }}"

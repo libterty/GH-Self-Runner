@@ -1,42 +1,45 @@
-# local 環境（Mac 上 OrbStack 的 arm64 機器）共用的設定，會進版控，不放主機位址與使用者名稱這類實際值。
+# Settings shared by the local environment (an arm64 OrbStack machine on a Mac). They are version-controlled, so no real values such as host
+# addresses or user names go here.
 #
-# 為什麼放在這裡：Ansible 的變數優先序裡，inventory 的 group_vars/<group>（這個檔案）高於 playbook 旁的
-# group_vars/all/（預設值）；inventory 的 group_vars/all.yml 反而比預設值低，寫在那裡會被蓋掉。
-# tests/test_inventories.py 用真的 ansible-core 確認這裡的值真的蓋過預設。
-# 只對 hosts.yml 裡放在 local 這個 group 的主機生效，site.yml 的 preflight 會檢查。
+# Why they live here: in Ansible's variable precedence, the inventory's group_vars/<group> (this file) beats
+# group_vars/all/ next to the playbook (the defaults); the inventory's group_vars/all.yml is actually lower than the defaults, so a value there
+# would be overridden.
+# tests/test_inventories.py uses a real ansible-core to confirm that the values here really override the defaults.
+# They only apply to hosts placed in the local group in hosts.yml, which the preflight of site.yml checks.
 #
-# 每台主機自己的值（例如之後真的要依主機調的東西）寫在 host_vars/<主機>.yml（不進版控）。
+# Values for a single host (for example anything that really has to be tuned per host later) go in host_vars/<host>.yml (not version-controlled).
 #
-# 機器的大小（Phase 0 實測）：8 核、約 8 GiB 記憶體、磁碟剩約 17 GiB。下面的數字都照這台算，
-# 換了機器大小要重算。記憶體的分配（limits，MiB）：
-#   系統與 k3s（server、containerd、CoreDNS、Traefik、local-path、metrics-server，加 Rosetta）預留約 1536
-#   觀測元件 2944（Loki 512、Grafana 1536、Alloy 512、config reloader 128、Grafana 的兩個 sidecar 各 128）
-#   2 個 runner 4096、listener 256、探測 256
-#   合計約 9088，比 8 GiB 多約 0.9 GiB：只有兩個 runner 同時用滿 limits 時才會超過，runner 平常用不到
-#   limits（實測尖峰 886Mi）。真的不夠時把 OrbStack 的記憶體上限拉高（orb config set memory_mib）
+# Machine size (measured in Phase 0): 8 cores, about 8 GiB of memory, about 17 GiB of free disk. All the numbers below are calculated for this machine
+# and must be recalculated if the machine size changes. Memory allocation (limits, MiB):
+#   System and k3s (server, containerd, CoreDNS, Traefik, local-path, metrics-server, plus Rosetta): about 1536 reserved
+#   Observability 2944 (Loki 512, Grafana 1536, Alloy 512, config reloader 128, two Grafana sidecars 128 each)
+#   2 runners 4096, listener 256, probe 256
+#   Total about 9088, about 0.9 GiB more than 8 GiB: it is only exceeded when both runners use their full limits at the same time, and runners usually
+#   stay below their limits (measured peak 886Mi). If it is really not enough, raise OrbStack's memory limit (orb config set memory_mib)
 
-# 主機是 arm64：k3s、k3s 自帶的映像與 helm 用 arm64。runner、工具與觀測元件的映像維持 amd64（image_arch），
-# 靠 Rosetta 執行
+# The host is arm64: k3s, the images bundled with k3s and helm use arm64. The runner, tools and observability images stay amd64 (image_arch)
+# and run through Rosetta
 host_arch: arm64
 
-# --- 共用池 ---
-# 2 個 runner：每個 limits 2 核、2048Mi，兩個就佔掉 4 GiB，再多記憶體就放不下
+# --- Shared pool ---
+# 2 runners: each has limits of 2 cores and 2048Mi, so two take 4 GiB, and there is no room for more memory
 github_runner_max_runners: 2
-# quota 依 2 個 runner 加 listener 與探測重算（validate.yml 用同一個算法，tests/test_inventories.py 確認放得下）：
-#   cpu 2 x 2000 + 200 + 300 = 4500m；記憶體 2 x 2048 + 256 + 256 = 4608Mi；Pod 2 + 2 = 4
-#   ephemeral-storage requests 2 x 2048 + 64 + 16 = 4176Mi；limits 2 x 25600 + 128 + 64 = 51392Mi
-# ephemeral-storage 的 limits 合計比磁碟大：每個 runner 的 25Gi 上限寫在 pod.go，不能只改 local。
-# quota 不擋這個超賣，一個 job 寫滿磁碟時由 kubelet 的驅逐處理
+# The quota is recalculated for 2 runners plus the listener and the probe (validate.yml uses the same formula, and tests/test_inventories.py
+# confirms it fits):
+#   cpu 2 x 2000 + 200 + 300 = 4500m; memory 2 x 2048 + 256 + 256 = 4608Mi; Pods 2 + 2 = 4
+#   ephemeral-storage requests 2 x 2048 + 64 + 16 = 4176Mi; limits 2 x 25600 + 128 + 64 = 51392Mi
+# The ephemeral-storage limits total is larger than the disk: the 25Gi cap of each runner is written in pod.go and cannot be changed for local alone.
+# The quota does not block this oversubscription; when a job fills the disk, the kubelet's eviction handles it
 github_runner_quota_cpu_millicores: 4500
 github_runner_quota_memory_mib: 4608
 github_runner_quota_pods: 4
 github_runner_quota_ephemeral_storage_requests_mib: 4176
 github_runner_quota_ephemeral_storage_limits_mib: 51392
-# Ansible 不會合併 dict，所以整份照抄 group_vars/all/github_runner.yml，只改兩個值
-# （tests/test_inventories.py 確認其他鍵與預設一樣）：
-#   capacityMin 1：硬上限只有 2，最小值也是 2 的話名額永遠是 2，看不到節點使用率在動。
-#     改成 1，listener 啟動時是 1、沒有壓力時加到 2，本機驗得到 capacity_limit 往上加
-#   perRepoMax 2：只有 2 個名額，一個 repo 最多就是 2（預設 3 會超過硬上限，validate.yml 會停）
+# Ansible does not merge dicts, so copy the whole thing from group_vars/all/github_runner.yml and change only two values
+# (tests/test_inventories.py confirms the other keys equal the defaults):
+#   capacityMin 1: the hard max is only 2, so if the minimum were also 2 the number of slots would always be 2 and you could not see node usage move.
+#     With 1, the listener starts at 1 and raises it to 2 when there is no pressure, so capacity_limit going up can be verified locally
+#   perRepoMax 2: there are only 2 slots, so one repo gets at most 2 (the default 3 would exceed the hard max, and validate.yml would stop)
 github_runner_listener_settings:
   scaleSetPrefix: ""
   capacityMin: 1
@@ -48,25 +51,31 @@ github_runner_listener_settings:
   maxWait: 15m
   perRepoMax: 2
   repoMax: {}
-# 探測的逾時維持預設的 15 分鐘：Rosetta 讓 runner 啟動與跑 job 變慢，但慢的是幾十秒到幾分鐘，
-# 15 分鐘已經夠寬。拉長反而會讓一輪探測超過 20 分鐘，「探測程式沒有出現」的告警（20 分鐘沒有 probe_cycle）會誤報
+# The probe timeout stays at the default 15 minutes: Rosetta slows runner startup and job runs, but only by tens of seconds to a few minutes,
+# so 15 minutes is wide enough. Making it longer would let one probe cycle exceed 20 minutes and cause false alarms from the "probe is missing"
+# alert (no probe_cycle for 20 minutes)
 
-# --- 觀測元件 ---
-# Guaranteed（requests 等於 limits）。預設值（Loki 640Mi、Alloy 640Mi）是 Alloy 還收 metric 與 trace 時量的，
-# 現在只收共用池的 log。各減到 512Mi，觀測元件合計從 2176Mi 降到 1920Mi，才放得進 8 GiB（見上面的分配）。
-# Grafana 1536Mi、1 核：2026-12-18 第一次部署時 768Mi 被 OOMKilled，amd64 映像經 Rosetta 轉譯，
-# 啟動時載入內建 plugin（每個約 1 秒）的記憶體比原生高；CPU 拉到 1 核讓啟動快一點。都是推測值，部署後看實際用量再調
+# --- Observability ---
+# Guaranteed (requests equal limits). The defaults (Loki 640Mi, Alloy 640Mi) were measured when Alloy still collected metrics and traces,
+# and now it only collects the shared pool's logs. Both are cut to 512Mi, which brings the observability total from 2176Mi down to 1920Mi so it fits
+# in 8 GiB (see the allocation above).
+# Grafana 1536Mi and 1 core: on the first deploy on 2026-12-18, 768Mi was OOMKilled; the amd64 image is translated by Rosetta,
+# and loading the built-in plugins at startup (about 1 second each) takes more memory than natively; 1 core makes startup a bit faster. Both are
+# guesses, so adjust them from the real usage after deployment
 lgtm_resources:
   loki: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: 500m, memory: 512Mi}}
   grafana: {requests: {cpu: 1000m, memory: 1536Mi}, limits: {cpu: 1000m, memory: 1536Mi}}
   alloy: {requests: {cpu: 300m, memory: 512Mi}, limits: {cpu: 300m, memory: 512Mi}}
   alloy_config_reloader: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
   grafana_sidecar: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 100m, memory: 128Mi}}
-# PVC 的大小（local-path 不真的限制用量，是分配與磁碟檢查的依據）：預設 Loki 10Gi、Grafana 2Gi 加起來 12Gi，
-# 照預設的算法要剩 21 GB 以上，這台只剩約 17 GiB。本機只有一個 repo 的 log，30 天也遠小於 4Gi
+# PVC sizes (local-path does not really limit usage; they are the basis for allocation and the disk check): the defaults Loki 10Gi and Grafana 2Gi
+# add up to 12Gi,
+# and the default formula needs more than 21 GB free, while this machine has only about 17 GiB. Locally there is the log of only one repo, and 30
+# days is far below 4Gi
 lgtm_disk:
   loki: 4Gi
   grafana: 1Gi
-# 安裝前的磁碟檢查：PVC 合計 5Gi 乘 1.75（留給 containerd 的映像與 kubelet 的驅逐門檻），約 9，取整到 10。
-# 機器剩約 17 GiB，扣掉 k3s 與映像之後仍過得了；改小機器的磁碟時要重算
+# Disk check before install: the PVC total of 5Gi times 1.75 (leaving room for containerd images and the kubelet eviction threshold) is about 9,
+# rounded up to 10.
+# The machine has about 17 GiB free, which still passes after k3s and the images; recalculate if the machine's disk gets smaller
 lgtm_min_free_gb: 10

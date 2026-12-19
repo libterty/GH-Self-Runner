@@ -1,29 +1,30 @@
-# GH-Self-Runner 的共用變數。
+# Shared variables of GH-Self-Runner.
 #
-# 這裡不放任何機密。inventory 的值一律寫在主機層（host_vars），不要寫在 hosts.yml 的 all.vars：
-# Ansible 的優先序是 playbook 旁的 group_vars/all 高於 inventory 檔案的 all.vars，寫在 all.vars 會被這裡的預設值蓋掉。
+# No secrets go here. Inventory values always go at the host level (host_vars), not in all.vars of hosts.yml:
+# in Ansible's precedence, group_vars/all next to the playbook beats all.vars of the inventory file, so a value in all.vars would be overridden by
+# the defaults here.
 
 # ---------------------------------------------------------------------------
-# 主機上的目錄
+# Directories on the host
 # ---------------------------------------------------------------------------
 
-# 這個 repo 在主機上的部署目錄（root 擁有）：k3s 的 install.sh、manifest、airgap tarball、chart、helm 都放這裡
+# The deploy directory of this repo on the host (owned by root): k3s install.sh, manifests, airgap tarballs, charts and helm all go here
 infra_deploy_dir: /var/lib/gh-self-runner
-# 這個 repo 自己的 helm，不放進主機共用的 PATH
+# This repo's own helm, not put on the host's shared PATH
 infra_helm_path: "{{ infra_deploy_dir }}/bin/helm"
 
 # ---------------------------------------------------------------------------
-# k3s 與映像
+# k3s and images
 # ---------------------------------------------------------------------------
 
-# bundle.yml 把 k3s、helm、映像下載到這裡（執行 Ansible 的那台 Mac），deploy_*.yml 從這裡複製到主機
+# bundle.yml downloads k3s, helm and the images here (on the Mac that runs Ansible), and deploy_*.yml copies them from here to the host
 bundle_dir: "{{ playbook_dir }}/bundle"
 
 k3s_cluster_cidr: 10.42.0.0/16
 k3s_service_cidr: 10.43.0.0/16
 
 # ---------------------------------------------------------------------------
-# label gh-self-runner/managed-by 的值：這個 repo 安裝的物件都寫這個
+# Value of the label gh-self-runner/managed-by: every object this repo installs carries it
 # ---------------------------------------------------------------------------
 
 infra_managed_by: gh-self-runner

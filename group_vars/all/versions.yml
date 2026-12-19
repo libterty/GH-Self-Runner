@@ -1,36 +1,40 @@
-# 每個元件的版本都釘死，沒有 latest。升版：改這裡，重跑 bundle.yml 打包，再跑對應的 deploy_*.yml。
+# Every component version is pinned, with no latest. To upgrade: change it here, rerun bundle.yml to rebuild the bundle, then run the matching
+# deploy_*.yml.
 
-# k3s：升版只能往上，roles/k3s/tasks/check_version.yml 會擋降版
+# k3s: upgrades only go up, and roles/k3s/tasks/check_version.yml blocks a downgrade
 k3s_version: v1.37.3+k3s1
 
-# helm：這個 repo 的 helm（infra_helm_path）
+# helm: this repo's helm (infra_helm_path)
 helm_version: v4.3.2
 
-# 主機的 CPU 架構：決定裝哪一份 k3s、k3s 自帶的 airgap 映像與 helm。preflight 核對主機實際的架構，不符就停。
-# 各環境在 inventories/<環境>/group_vars/<環境>.yml 覆寫（local 的 OrbStack 機器是 arm64）
+# CPU architecture of the host: decides which k3s, which k3s-bundled airgap images and which helm are installed. preflight checks the host's real
+# architecture and stops on a mismatch.
+# Each environment overrides it in inventories/<env>/group_vars/<env>.yml (the OrbStack machine of local is arm64)
 host_arch: amd64
 
-# 映像的 CPU 架構：runner 與工具映像用 docker buildx 建哪個平台。images.yml 的第三方映像也是這個平台的 digest。
-# 所有環境都維持 amd64：arm64 的主機靠 Rosetta 執行 amd64 映像。改它要一起重釘 images.yml 與 Dockerfile 的 digest
+# CPU architecture of the images: which platform docker buildx builds the runner and tools images for. The third-party images in images.yml are also
+# the digest of this platform.
+# Every environment stays on amd64: an arm64 host runs amd64 images through Rosetta. Changing it means re-pinning the digests in images.yml and the
+# Dockerfiles together
 image_arch: amd64
 
-# bundle.yml 不讀 inventory，不知道要部署到哪個架構的主機，所以每個架構的 k3s 與 helm 都下載，
-# 部署時再依 host_arch 取用。preflight 只接受這份清單裡的 host_arch
+# bundle.yml does not read the inventory and does not know which architecture the target host has, so it downloads k3s and helm for every architecture
+# and deployment picks one by host_arch. preflight only accepts a host_arch from this list
 bundle_host_archs: [amd64, arm64]
 
-# k3s release 的 binary 檔名：amd64 是 k3s，其他架構是 k3s-<arch>
+# Binary file names in the k3s release: k3s for amd64, k3s-<arch> for other architectures
 k3s_binary_names:
   amd64: k3s
   arm64: k3s-arm64
 k3s_binary_name: "{{ k3s_binary_names[host_arch] }}"
 
-# k3s 的 install.sh 不在 release 的 checksum 檔裡，從同一個 tag 的原始碼取。
-# sha256 是 2026-12-05 對 v1.37.3+k3s1 這個 tag 的 install.sh 算的；換 k3s 版本要重算
+# The k3s install.sh is not in the release checksum file, so it is taken from the source of the same tag.
+# The sha256 was computed on 2026-12-05 for the install.sh of the tag v1.37.3+k3s1; recompute it when changing the k3s version
 k3s_install_script_sha256: ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b
 
-# 觀測元件的三個 helm chart（Loki、Grafana、Alloy），只升不降。
-# sha256 是 chart tgz 的雜湊：bundle.yml 用 helm pull 下載後核對，部署時匯入前再核對一次。
-# 升版：改 version，重跑 helm pull 算新的 sha256（shasum -a 256 <tgz>），再重產 images.yml 的 lgtm_images。
+# The three helm charts of the observability stack (Loki, Grafana, Alloy); upgrade only, never downgrade.
+# The sha256 is the hash of the chart tgz: bundle.yml checks it after helm pull, and the deploy checks it once more before import.
+# To upgrade: change the version, rerun helm pull to compute the new sha256 (shasum -a 256 <tgz>), then regenerate lgtm_images in images.yml.
 lgtm_charts:
   loki:
     repo: https://grafana.github.io/helm-charts
@@ -48,8 +52,8 @@ lgtm_charts:
     version: 1.16.0
     sha256: efb95c875245af3c73a93b50331dfcece7cd573d5f788d934748a741c9c1747a
 
-# self-hosted CI runner（images/ci-runner/）。runner 的自動更新關掉，升版是改這一行與
-# images/ci-runner/Dockerfile 的 FROM（tag 與 digest，tests/test_ci_runner_image.py 鎖住兩邊一致），
-# 再重新打包與部署共用池。
-# GitHub 會拒絕太舊的版本（新版發布後約 30 天內要升，未對照官方文件驗證）
+# The self-hosted CI runner (images/ci-runner/). Runner auto-update is off, so an upgrade means changing this line and the FROM of
+# images/ci-runner/Dockerfile (tag and digest; tests/test_ci_runner_image.py locks the two to be consistent),
+# then rebuilding the bundle and redeploying the shared pool.
+# GitHub rejects versions that are too old (upgrade within about 30 days after a new release; not verified against the official docs)
 github_runner_version: "2.338.2"

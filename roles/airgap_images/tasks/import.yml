@@ -1,5 +1,5 @@
-# 匯入一個映像。參數：airgap_image（ref，第三方映像另有 digest）。
-# 順序：tarball 複製過來 -> sha256sum -c -> 匯入 -> 刪 tarball。digest 的確認在 main.yml（每個映像都查）。
+# Import one image. Parameter: airgap_image (ref; a third-party image also has a digest).
+# Order: copy the tarball over -> sha256sum -c -> import -> delete the tarball. The digest check is in main.yml (it checks every image).
 - name: Find the checksum line of {{ airgap_image.ref }}
   ansible.builtin.set_fact:
     airgap_images_file: "images/{{ airgap_image.ref | regex_replace('[/:@]', '_') }}.tar"
@@ -11,7 +11,7 @@
 - name: Stop when SHA256SUMS has no single line for the tarball
   ansible.builtin.assert:
     that: airgap_images_line | length == 1
-    fail_msg: "SHA256SUMS 裡找不到 {{ airgap_images_file }} 的 checksum（或有重複）。重跑 bundle.yml。"
+    fail_msg: "SHA256SUMS has no checksum for {{ airgap_images_file }} (or has duplicates). Rerun bundle.yml."
     quiet: true
 
 - name: Copy the checksums of the bundle
@@ -30,7 +30,7 @@
     group: root
     mode: "0600"
 
-# 不對就失敗，不匯入
+# Fail on a mismatch and do not import
 - name: Verify the sha256 of {{ airgap_image.ref }}
   ansible.builtin.command:
     argv: [sha256sum, --check, "-"]
@@ -40,9 +40,10 @@
   check_mode: false
   when: not ansible_check_mode
 
-# 明寫映像的平台：ctr 預設只匯入跟主機同架構的映像。主機是 arm64、映像是 amd64（靠 Rosetta 執行）時，
-# buildx 以 type=docker 存的單一平台 tarball（runner 與工具映像）會整份被濾掉，
-# 只回 "image might be filtered out"。主機與映像同架構時加這個參數不影響結果
+# State the image platform explicitly: by default ctr only imports images of the host architecture. When the host is arm64
+# and the image is amd64 (run through Rosetta), the single-platform tarball that buildx saves with type=docker (the runner and tools images)
+# is filtered out entirely, and ctr only answers "image might be filtered out". When the host and the image have the same architecture, this
+# parameter changes nothing
 - name: Import the image {{ airgap_image.ref }}
   ansible.builtin.command:
     argv:

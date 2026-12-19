@@ -79,7 +79,7 @@ def test_the_downgrade_message_names_both_versions() -> None:
     rendered = render_string(message, k3s_installed_version="1.38.0", k3s_target_version="1.37.3")
     assert "1.38.0" in rendered
     assert "1.37.3" in rendered
-    assert "不降版" in rendered
+    assert "will not downgrade" in rendered
 
 
 def test_the_target_and_installed_versions_are_plain_numbers() -> None:

@@ -1,13 +1,13 @@
-# 在主機上裝 k3s 與這個 repo 的 helm。
-# 先在 Mac 上跑 bundle.yml 打包，這支只從打包好的目錄複製，主機不連外部 registry。
-# 沒有 claim 與主機鎖：k3s 由這個 repo 安裝與升級，安裝順序由 playbook 的 task 順序決定。
-# 第二次跑同一支 playbook 不應該有任何 changed。
+# Install k3s and this repo's helm on the host.
+# Run bundle.yml on the Mac first; this playbook only copies from the bundle directory, and the host never reaches an external registry.
+# No claim or host lock: this repo installs and upgrades k3s, and the install order is the task order in the playbook.
+# A second run of the same playbook should report no changed.
 - name: Install k3s and helm
   hosts: all
   become: true
   pre_tasks:
-    # 部署目錄只有 root 進得去（k3s 的 install.sh、manifest、airgap tarball、chart、helm 都在這裡）。
-    # 目錄一個一個列出來：loop 的順序就是建立的順序，父目錄一定先建
+    # Only root can enter the deploy directory (k3s install.sh, manifests, airgap tarballs, charts and helm all live here).
+    # List the directories one by one: the loop order is the creation order, so a parent is always created first
     - name: Create the deploy directories of GH-Self-Runner
       ansible.builtin.file:
         path: "{{ item }}"
