@@ -355,24 +355,26 @@ def test_ci_ok_accepts_a_skip_only_when_the_pr_did_not_touch_the_paths() -> None
     needs["changes"]["outputs"]["go"] = "false"
     assert ci_ok(needs, "pull_request") == []
     # push 不看 path filter：跳過就是不對
-    assert ci_ok(needs, "push") == ["go 被跳過，但這一次沒有合法的理由"]
+    assert ci_ok(needs, "push") == ["go was skipped without a valid reason"]
     # filter 說有變，卻被跳過
     needs["changes"]["outputs"]["go"] = "true"
-    assert ci_ok(needs, "pull_request") == ["go 被跳過，但這一次沒有合法的理由"]
+    assert ci_ok(needs, "pull_request") == ["go was skipped without a valid reason"]
 
 
 @pytest.mark.parametrize("job", ["test", "hygiene"])
 def test_ci_ok_never_accepts_a_skip_of_a_job_without_a_filter(job: str) -> None:
     needs = _needs(**{job: "skipped"})
     needs["changes"]["outputs"][job] = "false"  # 就算有人塞了同名的輸出也不算
-    assert _ci_ok_module().ci_ok(needs, "pull_request") == [f"{job} 被跳過，但這一次沒有合法的理由"]
+    assert _ci_ok_module().ci_ok(needs, "pull_request") == [
+        f"{job} was skipped without a valid reason"
+    ]
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", None])
 def test_ci_ok_fails_on_anything_but_success_or_a_legal_skip(result: str | None) -> None:
     needs = _needs()
     needs["ansible"]["result"] = result
-    assert _ci_ok_module().ci_ok(needs, "pull_request") == [f"ansible 的結果是 {result!r}"]
+    assert _ci_ok_module().ci_ok(needs, "pull_request") == [f"ansible result is {result!r}"]
 
 
 def test_ci_ok_fails_when_changes_failed_even_if_the_rest_skipped() -> None:
@@ -380,8 +382,8 @@ def test_ci_ok_fails_when_changes_failed_even_if_the_rest_skipped() -> None:
     needs["changes"]["result"] = "failure"
     needs["changes"]["outputs"]["docs"] = "false"
     problems = _ci_ok_module().ci_ok(needs, "pull_request")
-    assert "changes 沒有成功（'failure'）" in problems
-    assert "docs 被跳過，但這一次沒有合法的理由" in problems
+    assert "changes did not succeed ('failure')" in problems
+    assert "docs was skipped without a valid reason" in problems
 
 
 @pytest.mark.parametrize("needs", [None, [], {}, "x"])
@@ -398,7 +400,7 @@ def test_ci_ok_script_exits_nonzero_on_failure(tmp_path: Path) -> None:
     script = str(ROOT / "scripts" / "ci_ok.py")
     failed = subprocess.run([sys.executable, script], env=env, capture_output=True, text=True)
     assert failed.returncode == 1
-    assert "go 的結果是 'failure'" in failed.stdout
+    assert "go result is 'failure'" in failed.stdout
     env["NEEDS_JSON"] = json.dumps(_needs())
     passed = subprocess.run([sys.executable, script], env=env, capture_output=True, text=True)
     assert passed.returncode == 0, passed.stdout

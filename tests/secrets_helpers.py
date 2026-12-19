@@ -28,8 +28,8 @@ from helpers import ROOT
 
 ENV_NAME = "local"
 VAULT_PASSWORD = "fake-vault-password-Zk3p9Qw"
-# 提示的標記：vault 密碼的提示含「密碼」，PAT 的提示含「GitHub PAT」。每出現一次就答一個。
-PROMPT_MARK = re.compile("密碼|GitHub PAT")
+# 提示的標記：vault 密碼的提示含「password」，PAT 的提示含「GitHub PAT」。每出現一次就答一個。
+PROMPT_MARK = re.compile("password|GitHub PAT")
 
 
 def makefile_ansible_core_version() -> str:
@@ -145,7 +145,7 @@ def run_with_pty(
     keep_cr: bool = False,
     on_tick: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> RunResult:
-    """子行程以 pty 為控制終端機：看到含「密碼」的提示就依序寫入一組密碼；輸出走 pipe。"""
+    """子行程以 pty 為控制終端機：看到含「password」的提示就依序寫入一組密碼；輸出走 pipe。"""
     master, slave = os.openpty()
     if keep_cr:
         # 關掉 ICRNL：輸入裡的 \r 原樣送給 getpass，不被終端機改成換行

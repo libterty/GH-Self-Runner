@@ -56,7 +56,7 @@ def test_store_both_writes_the_same_pat_to_listener_and_probe(sb):
         f"{ENV_NAME}/hosts.example.yml",
         "other/hosts.example.yml",
     ]
-    assert "不進版控" in result.output
+    assert "not committed to git" in result.output
     assert_no_pat(result.output)
     assert result.prompts == 3  # PAT、vault 密碼、確認
 
@@ -102,7 +102,7 @@ def test_store_same_content_changes_nothing(sb):
     before = sb.state()
     result = sb.pat_store("both", passwords=[CLASSIC, VAULT_PASSWORD])
     assert result.returncode == 0, result.output
-    assert "內容沒變" in result.output
+    assert "No change" in result.output
     assert sb.state() == before
 
 
@@ -147,7 +147,7 @@ def test_wrong_vault_password_for_an_existing_file_stops(sb):
     before = sb.state()
     result = sb.pat_store("both", passwords=[FINE, "wrong-vault-password-xx"])
     assert result.returncode != 0
-    assert "解不開" in result.output
+    assert "cannot be decrypted" in result.output
     assert sb.state() == before
     assert_no_pat(result.output)
 
@@ -185,7 +185,7 @@ def test_store_without_a_tty_stops_and_never_reads_stdin(sb):
         "pat-store", "--for", "both", "--inventories-dir", "inventories", stdin_text=CLASSIC + "\n"
     )
     assert result.returncode != 0
-    assert "終端機" in result.output
+    assert "terminal" in result.output
     assert sb.state() == before
     assert_no_pat(result.output)
 
