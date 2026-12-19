@@ -1,12 +1,13 @@
-# ansible-lint 的設定。跑法：make ansible-check
+# ansible-lint settings. Run with: make ansible-check
 profile: production
 offline: true
 exclude_paths:
   - bundle/
-  # role 的 files/ 是原樣複製到主機的檔案（Python、dashboard、告警規則），不是 Ansible 的 YAML
+  # A role's files/ are copied to the host as is (Python, dashboards, alert rules); they are not Ansible YAML
   - roles/*/files/
   - .venv/
   - .claude/
+  - .agents/
   - .cursor/
   - .rulesync/
   - docs/

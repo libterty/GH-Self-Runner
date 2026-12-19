@@ -12,8 +12,8 @@ htmlcov/
 dist/
 build/
 
-# 機密不進版控，加密過的也一樣：repo 會公開，公開的加密檔可以被離線暴力破解。
-# CI runner 的 PAT 加密檔（make ci-pat-store 寫的 inventories/<環境>/ci-runner.vault）只放在管理者的 Mac，另外備份。
+# Secrets are not committed, and neither are encrypted ones: the repo is public, and a public encrypted file can be brute-forced offline.
+# The CI runner PAT encrypted file (inventories/<env>/ci-runner.vault, written by make ci-pat-store) lives only on the administrator's Mac and is backed up separately.
 inventories/*/ci-runner.vault
 inventories/*/.ci-runner.vault.*
 .env
@@ -22,27 +22,27 @@ inventories/*/.ci-runner.vault.*
 *.key
 *.pem
 
-# inventory 實際的值（使用者名稱、CA 路徑、主機位址）不進版控，只 commit 範例檔
+# Real inventory values (user names, CA paths, host addresses) are not committed; only the example files are
 inventories/*/hosts.yml
 inventories/*/host_vars/*.yml
 !inventories/*/host_vars/*.example.yml
 
-# bundle.yml 打包出來的 airgap 檔案（只擋根目錄的 bundle/，不擋 roles/bundle 這個 role）
+# Airgap files produced by bundle.yml (only the root bundle/ is ignored, not the roles/bundle role)
 /bundle/
 
-# 本機暫存：交接文件（handoff skill）、實驗輸出
+# Local scratch: handoff documents (handoff skill) and experiment output
 tmp/
 
-# Node（rulesync 用 npx 跑）
+# Node (rulesync runs through npx)
 node_modules/
 
-# 作業系統與編輯器
+# Operating system and editors
 .DS_Store
 .idea/
 
-# Claude Code 的 subagent 用 worktree 隔離時，worktree 建在這裡；沒排除的話 rulesync-check 會把它當成多出來的檔案
+# When a Claude Code subagent isolates itself in a worktree, the worktree is created here; if not excluded, rulesync-check treats it as an extra file
 .claude/worktrees/
 
-# 本機的計畫與調查紀錄，不進版控（要長期留的結論寫進 spec、ADR 或 runbook）
+# Local plans and investigation notes, not committed (write conclusions worth keeping into a spec, ADR or runbook)
 /docs/plans/
 /docs/reports/

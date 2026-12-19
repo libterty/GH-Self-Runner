@@ -38,4 +38,4 @@ def test_the_module_lives_in_this_repo() -> None:
 
 def test_doctor_checks_for_go() -> None:
     doctor = (REPO_ROOT / "scripts" / "doctor.sh").read_text(encoding="utf-8")
-    assert re.search(r"^check 必要 go ", doctor, re.MULTILINE)
+    assert re.search(r"^check required go ", doctor, re.MULTILINE)

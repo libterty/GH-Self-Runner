@@ -119,9 +119,9 @@ make ci-pat-store FOR=both
 
 - `FOR` 選存哪一把：`listener`、`probe` 只換那一把，另一把照舊；`both` 兩把存同一個值。兩把不同的 fine-grained PAT 就依序跑 `FOR=listener`、`FOR=probe`。
 - `ENV` 不給時存到 `local`；其他環境加 `ENV=<環境>`，那個環境的目錄要已經在 `inventories/` 底下。
-- 先問 `GitHub PAT（輸入不會顯示）：`，從 GitHub 貼上，前後的空白會去掉；再問 vault 密碼。加密檔還不存在時會再問一次確認，密碼至少 20 個字元。
+- 先問 `GitHub PAT (input is hidden):`，從 GitHub 貼上，前後的空白會去掉；再問 vault 密碼。加密檔還不存在時會再問一次確認，密碼至少 20 個字元。
 - 輸入不是 GitHub PAT 的格式（classic 或 fine-grained）時停下，不寫任何東西，也不印出你貼的內容。
-- 成功時印 `已存 <listener、probe> 的 PAT 到 inventories/local/ci-runner.vault。這個檔案不進版控，記得另外備份；…`。內容跟加密檔裡一樣時印 `內容沒變：…`，不改檔案。
+- 成功時印 `Stored the <listener, probe> PAT in inventories/local/ci-runner.vault. This file is not committed to git; back it up separately. …`。內容跟加密檔裡一樣時印 `No change: …`，不改檔案。
 
 確認新檔是密文，而且 git 不會追蹤它：
 
