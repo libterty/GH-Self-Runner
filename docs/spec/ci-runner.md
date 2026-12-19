@@ -591,7 +591,6 @@ The pool was deployed once from scratch on `local` (an arm64 OrbStack machine on
 
 ### Not yet verified
 
-- Removal when Grafana does not exist, or is still an old version without sidecars.
 - The sweep actually cancelling a leftover probe run and printing `probe_stale_cancelled`: that needs a round whose cancel failed, which has not happened yet.
 - seccomp actually blocking calls: system calls that Rosetta emulates itself on `local` (such as `uname`) never reach the kernel, so seccomp cannot block them, and only the profile being applied can be checked. This needs a native amd64 host.
 - A kernel with AppArmor (for example Ubuntu 26.04): containerd's default AppArmor profile may stop jobs from killing child processes, and PSS restricted does not allow `Unconfined`. The `local` kernel has no AppArmor, so this cannot come up there.

@@ -23,7 +23,7 @@ The second command shows why the previous listener ended, when it has restarted.
 | `make deploy-site` stops before touching the host | [Preflight](#preflight) |
 | `make deploy-bundle` stops, image import stops, or a Pod shows `ErrImageNeverPull` | [Bundle and import](#bundle-and-import) |
 | k3s does not start, refuses to downgrade, or a second deploy still reports changes | [Host and k3s](#host-and-k3s) |
-| `deploy-observability` refuses a chart, or the CI dashboard shows No data | [Observability](#observability) |
+| `deploy-observability` refuses a chart, the CI dashboard shows No data, or `make remove-runner` keeps asking to upgrade Grafana | [Observability](#observability) |
 | The listener is in `CrashLoopBackOff`, keeps restarting, or takes no jobs after a restart | [Listener crash-loops](#listener-crash-loops) |
 | CI queues longer than usual, one repository keeps queueing, or fewer runners start than expected | [Queueing or wrong concurrency](#queueing-or-wrong-concurrency) |
 | A runner Pod is `Pending`, `Terminating` or `ErrImageNeverPull`, or the log has `pod_create_failed` | [Runner Pod stuck](#runner-pod-stuck) |
@@ -66,6 +66,7 @@ The second command shows why the previous listener ended, when it has restarted.
 | Stops with "The existing `<release>` is …, which is newer than the target …; no downgrade" | The chart in the cluster is newer than `lgtm_charts` in `versions.yml` | Check `versions.yml`. There is no downgrade: either set the version back to the newer one, or remove the observability stack as in [`deploy.md`](deploy.md#remove-the-observability-stack) and install again |
 | Stops with "Cannot read the version of the existing chart for `<release>`" | The chart name `helm list` reports is not `<name>-<x.y.z>`; it may be a release of the same name installed by someone else | On the host, run `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -n monitoring` and find out who installed it |
 | Every panel of the CI dashboard shows No data | The listener and probe logs are not reaching Loki: Alloy is not running, or the shared pool is not deployed yet | `sudo k3s kubectl -n monitoring get pods`; in Explore, query Loki for `{namespace="ci-runners"}` |
+| `make remove-runner` keeps stopping with "Run make deploy-observability ENV=<env> to upgrade Grafana first", but `make deploy-observability` reports `changed=0` | Someone removed the sidecars from the live Grafana Deployment by hand (for example with `kubectl patch`) without changing the helm release. The role decides whether to upgrade by comparing the release's values, not the live Deployment, so it does not restore them | Put the sidecars back from the release: on the host, run `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml rollback grafana -n monitoring`, or a helm upgrade that applies the values again. Then rerun `make remove-runner ENV=<env>` |
 
 ## Listener crash-loops
 
