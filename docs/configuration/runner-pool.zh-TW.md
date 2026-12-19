@@ -55,7 +55,7 @@ quota 是 namespace 裡所有 Pod 的 limits 加總。playbook 套用前先算�
 | `github_runner_listener_resources.limits` | `{cpu_millicores: 200, memory_mib: 256, ephemeral_storage_mib: 128}` | listener 的 limits |
 | `github_runner_probe_resources.requests` | `{cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}` | 探測 Pod 的 requests |
 | `github_runner_probe_resources.limits` | `{cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}` | 探測 Pod 的 limits：quota 扣掉 20 個 runner 與 listener 後剩下的量 |
-| `github_runner_priority_class` | `ci-runner-low` | runner Pod 的 PriorityClass：比預設低，而且不搶占。資源不夠時 runner 等，記憶體吃緊時 runner 先被驅逐。建立之後不能改值；要改就換新名稱，再手動刪掉舊的 PriorityClass |
+| `github_runner_priority_class` | `ci-runner-low` | runner Pod 的 PriorityClass：比預設低，而且不搶占。資源不夠時 runner 等，記憶體吃緊時 runner 先被驅逐。建立之後不能改值。這個名稱也寫死在 `ci-scheduler/internal/kube/pod.go`（`priorityClass`），admission 規則又要求用這個名稱，所以只改這個變數，所有 runner Pod 都會被擋下。要改名：同時改這個變數和 `pod.go`，跑 `make deploy-bundle` 重新打包工具映像，再跑 `make deploy-runner`，最後手動刪掉舊的 PriorityClass |
 | `github_runner_priority_value` | `-100` | 那個 PriorityClass 的值 |
 
 ## 網路

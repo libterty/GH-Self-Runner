@@ -62,6 +62,8 @@ make deploy-site ENV=local         # preflight → k3s → 觀測元件 → 共�
 
 ## 開發
 
+怎麼提問、回報問題、開 PR，見 [`CONTRIBUTING.zh-TW.md`](CONTRIBUTING.zh-TW.md)。
+
 ```bash
 make install   # uv sync，並啟用 .githooks/ 的 pre-commit（文件治理）
 make check     # 提交前的全部檢查

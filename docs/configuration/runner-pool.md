@@ -55,7 +55,7 @@ The quota is the sum of the limits of every Pod in the namespace. The playbook c
 | `github_runner_listener_resources.limits` | `{cpu_millicores: 200, memory_mib: 256, ephemeral_storage_mib: 128}` | Limits of the listener |
 | `github_runner_probe_resources.requests` | `{cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}` | Requests of the probe Pod |
 | `github_runner_probe_resources.limits` | `{cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}` | Limits of the probe Pod: what is left of the quota after 20 runners and the listener |
-| `github_runner_priority_class` | `ci-runner-low` | PriorityClass of runner Pods: lower than the default and non-preempting, so runners wait when resources run short and are evicted first under memory pressure. It cannot be changed after creation; to change it, use a new name and delete the old PriorityClass by hand |
+| `github_runner_priority_class` | `ci-runner-low` | PriorityClass of runner Pods: lower than the default and non-preempting, so runners wait when resources run short and are evicted first under memory pressure. It cannot be changed after creation. The name is also hard-coded in `ci-scheduler/internal/kube/pod.go` (`priorityClass`), and the admission policy requires this name, so changing only this variable makes every runner Pod rejected. To rename it: change both this variable and `pod.go`, run `make deploy-bundle` to rebuild the tools image, `make deploy-runner`, then delete the old PriorityClass by hand |
 | `github_runner_priority_value` | `-100` | Value of that PriorityClass |
 
 ## Network
