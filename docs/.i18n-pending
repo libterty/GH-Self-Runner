@@ -7,7 +7,6 @@
 # Chinese content lives in the .zh-TW.md file unless noted below.
 docs/README.md
 docs/getting-started/onboard-a-repository.md
-docs/concepts/architecture.md
 docs/concepts/glossary.md
 docs/contributing/issues-and-labels.md
 docs/contributing/release.md

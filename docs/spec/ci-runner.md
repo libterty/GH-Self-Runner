@@ -481,7 +481,7 @@ Scale sets on GitHub can only be deleted with a token that has Administration wr
 
 ## Configuration
 
-The values that shape the pool live in `group_vars/all/github_runner.yml` (defaults) and `group_vars/all/versions.yml` (runner version); each environment overrides them in `inventories/<env>/group_vars/<env>.yml`. The main ones:
+The values that shape the pool live in `group_vars/all/github_runner.yml` (defaults) and `group_vars/all/versions.yml` (runner version); each environment overrides them in `inventories/<env>/group_vars/<env>.yml`. Every variable and its default is listed in [`../configuration/runner-pool.md`](../configuration/runner-pool.md). The main ones:
 
 | Variable | Default | What it controls |
 |---|---|---|
