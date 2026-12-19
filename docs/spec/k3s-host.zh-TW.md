@@ -253,4 +253,5 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 
 - **測試鎖住的**：每次 `make check` 都跑 syntax-check、ansible-lint（production profile）與 pytest。pytest 用 jinja2 實際 render 模板、求值條件式，不連主機；`tests/test_check_mode.py` 在沒有叢集的情況下用真的 ansible-core 跑 `--check`。CI 跑同一套。
 - **在 `local` 驗過的**（arm64 的 OrbStack 機器；正式主機還沒有）：2026-12-18 `make deploy-site ENV=local` 從乾淨的機器跑到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)）。在那之前手動確認過：arm64 的 k3s v1.37.3+k3s1 的系統 Pod 起得來；arm64 節點能匯入並執行 amd64 映像（Rosetta）；kubelet 的 `/stats/summary` 有節點的記憶體與 CPU 用量；核心沒有 AppArmor 與 PSI，有 cgroup v2。
-- **還沒驗的**：Memory QoS 在主機上讓 runner Pod 的 cgroup 有 `memory.high`；觀測元件 Pod 的 `.status.qosClass` 是 `Guaranteed`；在原生 amd64 主機上的任何部署。
+- **在 `local` 驗過的（2026-12-19）**：Memory QoS。主機上 kubelet 的 configz 是 `memoryThrottlingFactor: 0.9`，來自 `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`（cgroup v2，cgroup driver 是 systemd）。重啟後新建的 Burstable Pod（探測的 Pod：requests 64Mi、limits 256Mi），容器的 `memory.high` 是 248299520 bytes（236.8Mi = 64 + 0.9 x (256 - 64)），`memory.max` 是 256Mi；Pod 那一層的 cgroup 仍是 `memory.high=max`。runner Pod 只活幾秒，沒抓到它本身，但套的是同一條公式（requests 1Gi、limits 2Gi 約 1.9Gi）。
+- **還沒驗的**：觀測元件 Pod 的 `.status.qosClass` 是 `Guaranteed`；在原生 amd64 主機上的任何部署。

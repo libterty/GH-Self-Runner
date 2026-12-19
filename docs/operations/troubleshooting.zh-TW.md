@@ -23,7 +23,7 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | `make deploy-site` 在動主機之前就停下 | [preflight](#preflight) |
 | `make deploy-bundle` 停下、匯入映像停下，或 Pod 出現 `ErrImageNeverPull` | [打包與匯入映像](#打包與匯入映像) |
 | k3s 起不來、拒絕降版，或第二次部署仍有變更 | [主機與 k3s](#主機與-k3s) |
-| `deploy-observability` 拒絕某個 chart，或 CI dashboard 顯示 No data | [觀測元件](#觀測元件) |
+| `deploy-observability` 拒絕某個 chart、CI dashboard 顯示 No data，或 `make remove-runner` 一直要求先升級 Grafana | [觀測元件](#觀測元件) |
 | listener 在 `CrashLoopBackOff`、一直重啟，或重啟後不接 job | [listener 起不來或一直重啟](#listener-起不來或一直重啟) |
 | CI 排隊比平常久、某個 repo 一直排隊，或開出來的 runner 比預期少 | [CI 排隊或並行數不對](#ci-排隊或並行數不對) |
 | runner Pod 停在 `Pending`、`Terminating`、`ErrImageNeverPull`，或 log 有 `pod_create_failed` | [runner Pod 建不起來或卡住](#runner-pod-建不起來或卡住) |
@@ -66,6 +66,7 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | 停在「The existing `<release>` is …, which is newer than the target …; no downgrade」 | 叢集裡的 chart 比 `versions.yml` 的 `lgtm_charts` 新 | 確認 `versions.yml`。不會降版：要嘛把版本改回新的，要嘛照 [`deploy.zh-TW.md`](deploy.zh-TW.md#拿掉觀測元件) 拿掉觀測元件再裝 |
 | 停在「Cannot read the version of the existing chart for `<release>`」 | `helm list` 回報的 chart 名稱不是 `<名稱>-<x.y.z>`，可能是別人裝的同名 release | 在主機上跑 `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -n monitoring`，確認是誰裝的 |
 | CI dashboard 每一格都是 No data | listener 與探測的 log 沒進 Loki：Alloy 沒在跑，或共用池還沒部署 | `sudo k3s kubectl -n monitoring get pods`；在 Explore 選 Loki 查 `{namespace="ci-runners"}` |
+| `make remove-runner` 一直停在「Run make deploy-observability ENV=<env> to upgrade Grafana first」，但 `make deploy-observability` 回報 `changed=0` | 有人直接在線上的 Grafana Deployment 拿掉 sidecar（例如用 `kubectl patch`），沒動 helm release。role 比對 release 的 values 決定要不要升級，不看線上的 Deployment，所以不會補回來 | 重新套用**目前**的 release revision（直接跑 `helm rollback grafana` 會退回上一個 revision，那可能正是沒有 sidecar 的舊版）。在主機上跑：`REV=$(sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml status grafana -n monitoring -o json \| python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])') && sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml rollback grafana "$REV" -n monitoring --wait --timeout 15m`。回滾到目前的 revision 會用那個 revision 的 manifest 重寫 Deployment，sidecar 就會回來（2026-12-19 在 `local` 驗證過）。再重跑 `make remove-runner ENV=<環境>` |
 
 ## listener 起不來或一直重啟
 
