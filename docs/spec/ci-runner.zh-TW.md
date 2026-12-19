@@ -591,7 +591,6 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 
 ### 還沒驗證的
 
-- Grafana 不存在、或還是沒有 sidecar 的舊版時的移除。
 - 真的有殘留的探測 run 時被掃描取消、印 `probe_stale_cancelled`：要先讓某一輪取消失敗才造得出來，還沒遇過。
 - seccomp 的實際阻擋：`local` 上 Rosetta 自己模擬的系統呼叫（例如 `uname`）不進核心，seccomp 擋不到，只能驗設定檔有套上。要在原生 amd64 的主機上驗。
 - 有 AppArmor 的核心（例如 Ubuntu 26.04）：containerd 預設的 AppArmor 設定檔可能讓 job kill 不了子程序，而 PSS restricted 不准 `Unconfined`。`local` 的核心沒有 AppArmor，碰不到這條。
