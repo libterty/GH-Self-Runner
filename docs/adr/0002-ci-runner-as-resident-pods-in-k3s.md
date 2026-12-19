@@ -7,7 +7,7 @@ notes: "repo admin 仍能讓自己改過的 workflow 在 runner Pod 裡執行，
 
 # self-hosted runner 改成 k3s 裡的常駐 Pod，不用 ARC，映像自己建進 bundle
 
-> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 ## Context and Problem Statement
 
@@ -75,7 +75,7 @@ runner 在叢集裡怎麼跑：
 
 * `tests/test_github_runner.py` render 每份 manifest 並解析：namespace 的 Pod Security、StatefulSet 的 securityContext 與資源上限、`automountServiceAccountToken: false`、`dnsPolicy: None`、NetworkPolicy 擋掉的網段、CronJob 的 RBAC 範圍、token 一律 `no_log`。
 * `tests/test_ci_workflow.py` 照舊擋可能跑在 self-hosted 的 job 帶 secret、`write`、`sudo` 或部署。
-* 部署之後手動觸發 `.github/workflows/runner-selftest.yml`，在 runner Pod 裡確認不是 root、沒有 ServiceAccount token、連不到叢集 API、CoreDNS、Loki、Mimir、主機 IP 與內網、沒有 GPU、DNS 只有公網 nameserver。規格見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+* 部署之後手動觸發 `.github/workflows/runner-selftest.yml`，在 runner Pod 裡確認不是 root、沒有 ServiceAccount token、連不到叢集 API、CoreDNS、Loki、Mimir、主機 IP 與內網、沒有 GPU、DNS 只有公網 nameserver。規格見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 ## Pros and Cons of the Options
 
@@ -112,5 +112,5 @@ runner 在叢集裡怎麼跑：
 
 * 被取代的決策：[ADR-0001](./0001-self-hosted-ci-runner-on-a-shared-host.md)
 * PRD：原 repo 的 `2026-12-10-k3s-ci-runner`（沒有搬過來）
-* 規格：[`../spec/ci-runner.md`](../spec/ci-runner.md)
+* 規格：[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)
 * 打包與「主機不連 registry」：原 repo 的 airgap 打包決策（依 digest 釘住，沒有搬過來）

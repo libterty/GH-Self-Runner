@@ -1,6 +1,6 @@
 """共用池接進部署：present.yml 的順序、listener 的 PAT 與設定、absent。
 
-規格見 docs/spec/ci-runner.md〈回退到 GitHub-hosted〉〈叢集裡的物件〉。
+規格見 docs/spec/ci-runner.zh-TW.md〈回退到 GitHub-hosted〉〈叢集裡的物件〉。
 只做靜態檢查。刻意不測、只能部署後看到的：listener 讀得到 ConfigMap 並連上 GitHub、
 PAT 的權限夠不夠。
 """
@@ -580,7 +580,7 @@ def test_absent_deletes_the_namespace_the_cluster_scoped_objects_and_tells_what_
     assert "ci-listener-secrets" in argv
     hint = _named(TASKS / "absent.yml", "Say which scale sets must be deleted on GitHub by hand")
     message = hint["ansible.builtin.debug"]["msg"]
-    assert "scale set" in message and "runbook-ci-runner.md" in message
+    assert "scale set" in message and "docs/operations/runner-pool.zh-TW.md" in message
     assert "-push" in message and "-pr" in message
 
 

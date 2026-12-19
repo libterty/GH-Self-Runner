@@ -2,7 +2,7 @@
 
 JSON 在 roles/github_runner/files/，由 github_runner role 放進 ConfigMap（模板與移除流程的測試在
 test_ci_grafana.py）；Grafana 這一側的 sidecar 設定在 roles/observability_fs。
-規格見 docs/spec/observability.md〈Grafana 的 dashboard 與告警 sidecar〉。
+規格見 docs/spec/observability.zh-TW.md〈Grafana 的 dashboard 與告警 sidecar〉。
 模板與條件式用 jinja2 實際求值，不跑 Ansible、不連叢集。
 """
 

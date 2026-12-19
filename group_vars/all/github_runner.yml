@@ -1,5 +1,5 @@
 # Shared pool of self-hosted CI runners (roles/github_runner, deploy_runner.yml): the listener in the ci-runners namespace of k3s
-# and the runner Pods it creates on demand. See docs/spec/ci-runner.md for the spec and docs/runbook/runbook-ci-runner.md for operations.
+# and the runner Pods it creates on demand. See docs/spec/ci-runner.zh-TW.md for the spec and docs/operations/runner-pool.zh-TW.md for operations.
 # The runner version is in versions.yml.
 
 # present deploys the shared pool; absent deletes the namespace and the cluster-scoped objects.
@@ -81,7 +81,7 @@ github_runner_image_record: ci-runner-image
 # the kubelet cannot confirm it is not root, so the Pod must use the numeric value
 github_runner_uid: 1001
 
-# --- Listener of the shared pool (docs/spec/ci-runner.md〈共用一池與 listener〉, templates/ci-listener.yaml.j2) ---
+# --- Listener of the shared pool (docs/spec/ci-runner.zh-TW.md〈共用一池與 listener〉, templates/ci-listener.yaml.j2) ---
 # The tools image (ci-scheduler/, built into two binaries, /listener and /probe): the name and the bundle record file follow the runner image;
 # at deployment (present.yml) "name:tag" is read from bundle/ci-tools-image and passed to the template as github_runner_tools_image
 github_runner_tools_image_name: gh-self-runner-tools

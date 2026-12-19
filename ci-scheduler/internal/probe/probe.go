@@ -7,7 +7,7 @@
 // dispatched, and once it succeeded its run is deleted so the Actions list is
 // not flooded with probes.
 //
-// See docs/spec/ci-runner.md, "量排隊時間與 runner 能不能接 job".
+// See docs/spec/ci-runner.zh-TW.md, "量排隊時間與 runner 能不能接 job".
 //
 // The PAT behind this program can trigger, cancel and delete any workflow run
 // in the repos, so the limits live here: only the probe workflow is

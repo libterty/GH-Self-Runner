@@ -5,8 +5,8 @@ name: Runner self-test
 #
 # Whether the shared pool's runner Pods are isolated correctly: run read-only checks inside the Pod, print pass or fail for each item,
 # then print the number of items checked; any mismatch fails the whole job. Manual trigger only.
-# For the spec see docs/spec/ci-runner.md〈隔離的自我檢查〉 in GH-Self-Runner;
-# for how to run it and what to enter as inputs see docs/runbook/runbook-ci-runner.md〈跑隔離的自我檢查〉.
+# For the spec see docs/spec/ci-runner.zh-TW.md〈隔離的自我檢查〉 in GH-Self-Runner;
+# for how to run it and what to enter as inputs see docs/operations/runner-pool.zh-TW.md〈跑隔離的自我檢查〉.
 # runs-on is fixed to this repo's <repo>-push (the validation repo floci-bedrock-cli-demo-ci is used as the example below; replace it with
 # your repo name):
 # this must run on the shared pool; running on GitHub-hosted is meaningless.

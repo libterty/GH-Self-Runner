@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: context 快滿、即將壓縮之前，把手上任務的狀態寫成一份交接文件到 tmp/handoff/，給壓縮後的自己讀。使用者說 「寫交接」「/handoff」「快滿了先存一下」「壓縮前記錄一下」，或你看到 context 快滿而任務還沒結束時使用。 能活過這個任務的長期事實寫進 memory；操作步驟寫 docs/runbook/；架構現況寫 docs/spec/。
+description: context 快滿、即將壓縮之前，把手上任務的狀態寫成一份交接文件到 tmp/handoff/，給壓縮後的自己讀。使用者說 「寫交接」「/handoff」「快滿了先存一下」「壓縮前記錄一下」，或你看到 context 快滿而任務還沒結束時使用。 能活過這個任務的長期事實寫進 memory；操作步驟寫 docs/operations/；架構現況寫 docs/spec/。
 ---
 # 壓縮前的交接文件
 

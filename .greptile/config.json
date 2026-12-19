@@ -3,5 +3,5 @@
   "commentTypes": ["logic", "syntax", "style"],
   "autoReview": ["open"],
   "instructions": "請一律使用台灣繁體中文回覆（程式碼、指令、檔案路徑與識別字維持原文）。這個 repo 是 GitHub Actions self-hosted runner 的共用池：用 Ansible 從 Mac 經 SSH 部署 k3s、listener 與 runner Pod（ci-runners namespace）、探測 CronJob，以及 Alloy、Loki、Grafana。review 時優先看：(1) runner Pod 的隔離不能被放寬（Pod Security restricted、seccomp、不掛 ServiceAccount token、NetworkPolicy 只放行公網、ValidatingAdmissionPolicy 鎖住 Pod 範本）；(2) PAT 與 JIT 設定不能出現在 argv、log、事件欄位或主機檔案，碰到它們的 Ansible task 要 no_log；(3) playbook 要冪等，第二次跑應該 changed=0；(4) 只服務 private repo，workflow 不得在 self-hosted job 引用 secret 或給 write 權限。系統現況以 docs/spec/ 為準，文件與程式碼衝突時以程式碼為準。",
-  "ignorePatterns": "CLAUDE.md\n.claude/**\n.cursor/**\nuv.lock\nci-scheduler/go.sum\ndocs/guide/charts/**/*.png"
+  "ignorePatterns": "CLAUDE.md\nAGENTS.md\n.agents/**\n.claude/**\n.cursor/**\nuv.lock\nci-scheduler/go.sum\ndocs/images/**/*.png"
 }

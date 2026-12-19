@@ -1,5 +1,5 @@
 # Shared pool of self-hosted CI runners: the listener in the ci-runners namespace of k3s and the runner Pods it creates
-# (docs/spec/ci-runner.md). Used by deploy_runner.yml.
+# (docs/spec/ci-runner.zh-TW.md). Used by deploy_runner.yml.
 # github_runner_state decides between deploying (present) and removing (absent).
 # The PATs (listener, probe) are asked for only when needed, or read from the environment variables CI_LISTENER_PAT and CI_PROBE_PAT;
 # every task that references their values uses no_log, and a PAT only goes to kubectl over stdin, never on the command line; deploy_runner.yml

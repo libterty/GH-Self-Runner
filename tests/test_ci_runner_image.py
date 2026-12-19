@@ -1,6 +1,6 @@
 """images/ci-runner/：CI runner 的映像（Dockerfile 與進入點腳本），以及 bundle 怎麼建它。
 
-規格見 docs/spec/ci-runner.md〈共用一池與 listener〉〈runner Pod 的隔離〉。
+規格見 docs/spec/ci-runner.zh-TW.md〈共用一池與 listener〉〈runner Pod 的隔離〉。
 進入點腳本在 tmp_path 裡用假的 env.sh、run.sh 實際跑：
 JIT 設定只經由環境變數交給 run.sh（不放進 argv）、不印出來，沒有 JIT 設定就失敗。
 刻意不測、只能在主機上驗的：docker build 真的建得起來、

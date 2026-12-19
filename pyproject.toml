@@ -27,8 +27,8 @@ package = false
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# .claude/ 與 .cursor/ 是 rulesync 產生的副本，來源在 .rulesync/。
-extend-exclude = [".rulesync", ".claude", ".cursor"]
+# .claude/、.cursor/、.agents/ 是 rulesync 產生的副本，來源在 .rulesync/。
+extend-exclude = [".rulesync", ".claude", ".cursor", ".agents"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

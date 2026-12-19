@@ -33,21 +33,21 @@ add_readmes() {
         if [ -f "$f" ]; then git add "$f"; fi
     done
 }
-if touches '^docs/PRD/'; then require_clean docs/PRD/README.md; fi
-if touches '^docs/(PRD|spec)/'; then require_clean docs/spec/README.md; fi
+if touches '^docs/prd/'; then require_clean docs/prd/README.md; fi
+if touches '^docs/(prd|spec)/'; then require_clean docs/spec/README.md; fi
 if touches '^docs/adr/'; then require_clean docs/adr/README.md; fi
 [ "$dirty" = 0 ] || exit 1
 
-if touches '^docs/PRD/'; then
+if touches '^docs/prd/'; then
     prd_files=()
     while IFS= read -r f; do
         [ -n "$f" ] && prd_files+=("$f")
-    done < <(git diff --cached --name-only --diff-filter=ACMR -- 'docs/PRD/*.md')
+    done < <(git diff --cached --name-only --diff-filter=ACMR -- 'docs/prd/*.md')
     bash scripts/docs-governance-prd.sh ${prd_files[@]+"${prd_files[@]}"}
-    add_readmes docs/PRD/README.md
+    add_readmes docs/prd/README.md
 fi
 
-if touches '^docs/(PRD|spec)/'; then
+if touches '^docs/(prd|spec)/'; then
     # exit 3: tags were removed automatically; the user must review and git add them, so this commit stops.
     bash scripts/docs-governance-spec.sh || exit $?
     add_readmes docs/spec/README.md

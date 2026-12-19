@@ -1,8 +1,9 @@
 ---
 name: runbook
 description: >-
-  撰寫或改寫操作型文件：docs/runbook/ 的步驟書（怎麼查、怎麼修、怎麼部署、出事怎麼辦）、docs/guide/ 的角色指南、
-  給外部讀者的操作手冊，以及只寫指令的速查表。使用者說「寫成 runbook」「教我怎麼做」「這個流程記下來」「排查手冊」
+  撰寫或改寫操作型文件：docs/operations/ 與 docs/getting-started/
+  的步驟書（怎麼查、怎麼修、怎麼部署、出事怎麼辦）、docs/concepts/ 的概念說明、 給外部讀者的操作手冊，以及只寫指令的速查表。使用者說「寫成
+  runbook」「教我怎麼做」「這個流程記下來」「排查手冊」
   「寫一份給客戶的操作手冊」「整理成速查表」，或你要把一段只存在對話裡的操作知識落成文件時使用。調查與量測的結果 （包含給客戶的調查報告）用
   report；架構現況用 align-spec；決策記錄用 adr-madr。
 ---
@@ -20,12 +21,12 @@ runbook 讓一個沒有前後文的人照著做，完成事情或查出真相。
 
 | 這份文件是什麼 | 路徑 |
 | --- | --- |
-| 出事或要做某件事時照著跑的步驟書 | `docs/runbook/runbook-<主題>.md` |
-| 某個角色讀完建立能力的指南 | `docs/guide/guide-<主題>.md` |
-| 給外部讀者（客戶、值班人員）的手冊 | `docs/runbook/runbook-<主題>.client.md` |
+| 出事或要做某件事時照著跑的步驟書 | `docs/operations/<主題>.md`（第一次上手的放 `docs/getting-started/`） |
+| 讀完知道這塊怎麼運作的概念說明 | `docs/concepts/<主題>.md` |
+| 給外部讀者（客戶、值班人員）的手冊 | `docs/operations/<主題>.client.md` |
 | 自己或同事操作時照著貼的速查表 | 跟著它服務的 runbook 放，或放使用者指定的位置 |
 
-寫完在 `docs/runbook/README.md`（或 `docs/guide/README.md`）的一覽加一列，並在 `.rulesync/rules/overview.md` 的〈文件地圖〉加一列，改完跑 `make rulesync`。不要直接改 `CLAUDE.md`，它是產生的。
+寫完在 `docs/operations/README.zh-TW.md`（或 `docs/README.zh-TW.md`）的一覽加一列，並在 `.rulesync/rules/overview.md` 的〈文件地圖〉加一列，改完跑 `make rulesync`。不要直接改 `CLAUDE.md`，它是產生的。
 
 ## 速查表只寫指令
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Governance for docs/PRD/: filename lock, template comment cleanup, format validation, dashboards.
+# Governance for docs/prd/: filename lock, template comment cleanup, format validation, dashboards.
 #
 # PRDs are English-only (no `.zh-TW.md` twins); only README and playbook have a zh-TW page.
 #
@@ -13,7 +13,7 @@
 # Compatible with the bash 3.2 that ships with macOS: no associative arrays, mapfile, ${var,,}.
 set -euo pipefail
 
-PRD_DIR="docs/PRD"
+PRD_DIR="docs/prd"
 README_PATH="$PRD_DIR/README.md"
 README_ZH_PATH="$PRD_DIR/README.zh-TW.md"
 BEGIN_MARK="<!-- BEGIN_PRD_DASHBOARD -->"
@@ -51,7 +51,7 @@ reject_zh_tw_prds() {
 # error, it just leaves dead links behind. The only move allowed is "same name into __ARCHIVED__/"
 # (the archive step of align-spec): the name is unchanged, so the key is too. Archiving often
 # edits the content as well (for example status -> implemented); when the edit is large, git's
-# rename detection reports "delete docs/PRD/<name>.md" plus "add docs/PRD/__ARCHIVED__/<name>.md",
+# rename detection reports "delete docs/prd/<name>.md" plus "add docs/prd/__ARCHIVED__/<name>.md",
 # so that D+A pair in the same change also counts as a valid archive.
 # Still blocked: renames, renaming while archiving, deletes (archived ones too), moving back out
 # of __ARCHIVED__/, moving out of the PRD dir, moving in from outside, and moving into a deeper
@@ -68,13 +68,13 @@ lock_filenames() {
     violations=$(printf '%s\n' "$changes" | awk -F'\t' '
         function archived_of(path,    a) {
             a = path
-            sub(/^docs\/PRD\//, "docs/PRD/__ARCHIVED__/", a)
+            sub(/^docs\/prd\//, "docs/prd/__ARCHIVED__/", a)
             return a
         }
         function is_prd(path) {
-            return path ~ /^docs\/PRD\/.*\.md$/ && path !~ /(_template|README|README\.zh-TW|playbook|playbook\.zh-TW)\.md$/
+            return path ~ /^docs\/prd\/.*\.md$/ && path !~ /(_template|README|README\.zh-TW|playbook|playbook\.zh-TW)\.md$/
         }
-        function is_root_prd(path) { return path ~ /^docs\/PRD\/[^\/]+\.md$/ }
+        function is_root_prd(path) { return path ~ /^docs\/prd\/[^\/]+\.md$/ }
         {
             n++; st[n] = $1; src[n] = $2; dst[n] = $3; line[n] = $0
             if ($1 ~ /^A/) added[$2] = 1
@@ -94,7 +94,7 @@ lock_filenames() {
         echo "[error] A PRD file name is its primary key and cannot be renamed or deleted:"
         echo "$violations"
         echo "  To retract a PRD, set the frontmatter status to withdrawn and keep the file."
-        echo "  To archive a finished PRD: git mv docs/PRD/<name>.md docs/PRD/__ARCHIVED__/<name>.md (same file name)."
+        echo "  To archive a finished PRD: git mv docs/prd/<name>.md docs/prd/__ARCHIVED__/<name>.md (same file name)."
         return 1
     fi
 }
@@ -168,7 +168,7 @@ validate_files() {
 }
 
 # ==============================================================================
-# Dashboard: scan the top level of docs/PRD/ and group by status
+# Dashboard: scan the top level of docs/prd/ and group by status
 # ==============================================================================
 status_of() {
     awk -F': ' '/^status:/{gsub(/["'\''\r]/, "", $2); sub(/[[:space:]]+$/, "", $2); print $2; exit}' "$1" || true

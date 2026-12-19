@@ -18,7 +18,7 @@ type Sample struct {
 }
 
 // Config holds the tunable values. The defaults are provisional; adjust them from measurements
-// (docs/spec/ci-runner.md〈容量跟著主機壓力伸縮〉).
+// (docs/spec/ci-runner.zh-TW.md〈容量跟著主機壓力伸縮〉).
 type Config struct {
 	Min int
 	// Max is the hard cap: the most runners that may run at once. It comes from the listener config

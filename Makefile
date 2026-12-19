@@ -47,7 +47,7 @@ help:
 	@echo "Daily"
 	@echo "  make format          ruff auto-fix and formatting"
 	@echo "  make test            run pytest"
-	@echo "  make rulesync        regenerate CLAUDE.md, .claude/ and .cursor/ from .rulesync/"
+	@echo "  make rulesync        regenerate CLAUDE.md, AGENTS.md, .agents/, .claude/ and .cursor/ from .rulesync/"
 	@echo "  make docs            regenerate the PRD, spec and ADR dashboards (removes the in-progress tags of implemented PRDs)"
 	@echo ""
 	@echo "Before committing"
@@ -118,10 +118,10 @@ rulesync:
 # Note: rulesync deletes skills in .claude/skills/ that have no source; put personal skills in ~/.claude/skills/.
 rulesync-check:
 	npx -y rulesync@$(RULESYNC_VERSION) generate
-	@if ! git diff --quiet -- CLAUDE.md .claude .cursor \
-		|| [ -n "$$(git ls-files --others --exclude-standard -- CLAUDE.md .claude .cursor)" ]; then \
-		git status --short -- CLAUDE.md .claude .cursor; \
-		echo "rulesync-check: the generated output does not match the working tree. After changing .rulesync/, run make rulesync and git add the output to commit it together; do not edit CLAUDE.md or the copies under .claude/ directly."; \
+	@if ! git diff --quiet -- CLAUDE.md AGENTS.md .agents .claude .cursor \
+		|| [ -n "$$(git ls-files --others --exclude-standard -- CLAUDE.md AGENTS.md .agents .claude .cursor)" ]; then \
+		git status --short -- CLAUDE.md AGENTS.md .agents .claude .cursor; \
+		echo "rulesync-check: the generated output does not match the working tree. After changing .rulesync/, run make rulesync and git add the output to commit it together; do not edit CLAUDE.md, AGENTS.md or the copies under .claude/ and .agents/ directly."; \
 		exit 1; \
 	fi
 

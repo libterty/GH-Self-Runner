@@ -13,7 +13,7 @@
 set -euo pipefail
 
 SPEC_DIR="docs/spec"
-PRD_DIR="docs/PRD"
+PRD_DIR="docs/prd"
 README_PATH="$SPEC_DIR/README.md"
 README_ZH_PATH="$SPEC_DIR/README.zh-TW.md"
 BEGIN_MARK="<!-- BEGIN_SPEC_DASHBOARD -->"
@@ -31,6 +31,10 @@ trap 'rm -rf "$TMPD"' EXIT
 mktmp() { mktemp "$TMPD/tmp.XXXXXX"; }
 
 [ -d "$SPEC_DIR" ] || { echo "[error] Directory does not exist: $SPEC_DIR"; exit 1; }
+
+# Transition list: pages (named by their English path) that still wait for a counterpart.
+PENDING_LIST="docs/.i18n-pending"
+is_pending() { [ -f "$PENDING_LIST" ] && grep -qxF "$1" "$PENDING_LIST"; }
 
 ROWS=$(mktmp)
 BAD=0
@@ -119,10 +123,20 @@ while IFS= read -r file; do
     case "$rel" in
         *.zh-TW.md)
             # A translation is checked together with its English page below. Without one, its
-            # tags would never be checked and it would not appear on the dashboards.
+            # tags would never be checked and it would not appear on the dashboards, except
+            # during the transition: a page whose English counterpart is listed in
+            # docs/.i18n-pending is checked and listed here on its own.
             if [ ! -f "${file%.zh-TW.md}.md" ]; then
-                echo "[error] $file has no English page ${file%.zh-TW.md}.md. Rename or delete it together with the English page."
-                BAD=1
+                if is_pending "${file%.zh-TW.md}.md"; then
+                    check_tags "$file"
+                    title=$(awk '/^# /{sub(/^#[ \t]*/, ""); gsub(/\r/, ""); print; exit}' "$file" || true)
+                    [ -n "$title" ] || title="Untitled"
+                    [ -n "$PENDING" ] || PENDING="-"
+                    printf '%s\t%s\t%s\t%s\t%s\n' "$rel" "$title" "$PENDING" "$rel" "$title" >> "$ROWS"
+                else
+                    echo "[error] $file has no English page ${file%.zh-TW.md}.md. Rename or delete it together with the English page."
+                    BAD=1
+                fi
             fi
             continue
             ;;

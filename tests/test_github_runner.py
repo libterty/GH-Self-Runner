@@ -1,7 +1,7 @@
 """roles/github_runner 與 deploy_runner.yml：k3s 裡 ci-runners 的共用池（listener 與 runner Pod）。
 
-規格見 docs/spec/ci-runner.md。這裡只做靜態檢查：render 每份 manifest 並解析、解析 task 的 YAML、
-用 jinja 求值 when 與 assert。listener 的接線（順序、PAT、ConfigMap）在
+規格見 docs/spec/ci-runner.zh-TW.md。這裡只做靜態檢查：render 每份 manifest 並解析、
+解析 task 的 YAML、用 jinja 求值 when 與 assert。listener 的接線（順序、PAT、ConfigMap）在
 test_ci_pool_wiring.py。
 刻意不測、只能在主機上驗的（spec〈驗證到哪裡〉）：kube-router 實際擋不擋得住私有網段與主機 IP、
 pause 的提示、GitHub API 的回應。

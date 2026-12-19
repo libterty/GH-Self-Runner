@@ -5,7 +5,7 @@
 # When the shared pool is removed, grafana_remove.yml reads the uids in this file and swaps in a
 # ConfigMap that only has deleteRules; Grafana does not delete provisioned rules when the file
 # disappears. Adding or changing a uid needs no extra bookkeeping, but a rule must never lose its uid.
-# Spec: docs/spec/observability.md〈CI 的告警與 dashboard〉.
+# Spec: docs/spec/observability.zh-TW.md〈CI 的告警與 dashboard〉.
 #
 # - No contact point and no notification policy change: state is only visible on Grafana's alert page and API.
 # - noDataState and execErrState are always Alerting. With No Data set to Normal, a stopped probe or
@@ -196,7 +196,7 @@ groups:
           component: ci-runner
         annotations:
           summary: "A runner Pod has been Pending for over 30 minutes because no node fits it (pod_unschedulable)"
-          description: "The listener does not reclaim a runner Pod that cannot be scheduled, so it keeps holding a slot. Once a Pod has been Pending for over 30 minutes, the listener prints pod_unschedulable every 30 minutes. An occasional hit at peak is normal (the node's requests cannot fit 20 runners); the same Pod showing up repeatedly means the Pod template or the node has a problem. Follow docs/runbook/runbook-ci-runner.md〈runner Pod 建不起來或卡住〉."
+          description: "The listener does not reclaim a runner Pod that cannot be scheduled, so it keeps holding a slot. Once a Pod has been Pending for over 30 minutes, the listener prints pod_unschedulable every 30 minutes. An occasional hit at peak is normal (the node's requests cannot fit 20 runners); the same Pod showing up repeatedly means the Pod template or the node has a problem. Follow docs/operations/runner-pool.zh-TW.md〈runner Pod 建不起來或卡住〉."
         data:
           - refId: A
             relativeTimeRange: {from: 900, to: 0}

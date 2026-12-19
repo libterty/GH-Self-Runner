@@ -7,7 +7,7 @@ notes: "PAT 要 Administration 寫入與 Actions 讀取，綁在建立者的個�
 
 # CI runner 改由自己寫的 listener 管理每個 repo 兩個 repo 層級的 scale set，靠 capacity 決定先後，PAT 放進叢集
 
-> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.md`](../spec/ci-runner.md)。
+> 出處：這份 ADR 搬自另一個 private repo，原始情境是那個 repo（一台同時跑著其他正式服務的主機），不是這個 repo。決策與理由照原文保留，只把公司、主機與 repo 名稱換成中性的說法，ADR 編號換成這個 repo 的編號。內文提到的 PRD、issue、報告、檔案路徑與沒有搬過來的 ADR 都在原 repo，這裡不一定存在。這個 repo 的現況見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 ## Context and Problem Statement
 
@@ -64,7 +64,7 @@ PRD 原本的設計假設 listener 收到 `JobAvailable` 之後能挑一個 job 
 
 * `ci-scheduler/` 的單元測試鎖住名額分配：全域上限、push 先於 PR、同級 repo 輪流、PR 的最長等待、409 的退避重試。
 * `tests/` 的模板測試鎖住 listener 的 RBAC、admission 規則、NetworkPolicy 與 PAT 的 Secret 只掛給 listener。
-* 預發 VM 上照 [`../spec/ci-runner.md`](../spec/ci-runner.md)〈驗證到哪裡〉的清單實測：三個 repo 同時丟 PR 再推一個 push，push 的 job 先開始；listener 被 kill 後恢復。
+* 預發 VM 上照 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈驗證到哪裡〉的清單實測：三個 repo 同時丟 PR 再推一個 push，push 的 job 先開始；listener 被 kill 後恢復。
 
 ## Pros and Cons of the Options
 
@@ -103,4 +103,4 @@ PRD 原本的設計假設 listener 收到 `JobAvailable` 之後能挑一個 job 
 * spike 報告：`../reports/2026-12-14-scaleset-repo-level-spike/README.md`（未進版控）
 * 研究報告：`../reports/2026-12-12-ci-runner-scheduling-research/README.md`（未進版控）
 * PRD：原 repo 的 `2026-12-12-ci-runner-scheduler`（沒有搬過來）
-* 規格：[`../spec/ci-runner.md`](../spec/ci-runner.md)
+* 規格：[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)

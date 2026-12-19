@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Entrypoint of the runner Pod. Runner Pods created by the listener start with the arg jit; see docs/spec/ci-runner.md〈共用一池與 listener〉.
+# Entrypoint of the runner Pod. Runner Pods created by the listener start with the arg jit; see docs/spec/ci-runner.zh-TW.md〈共用一池與 listener〉.
 #
 #   jit: the JIT config comes from the environment variable ACTIONS_RUNNER_INPUT_JITCONFIG (the listener puts it in a per-Pod Secret
 #        and passes it in with secretKeyRef); no PVC and no registration token are needed; after one job the runner deregisters and exits. The JIT config is never printed,

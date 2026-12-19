@@ -55,7 +55,7 @@ description: >-
 
 1. **在 repo 根目錄跑過 `make check`**，每一項跑什麼以 `Makefile` 的 `check` target 為準。CI 也跑同一套，但不要等 CI 才發現。新增的程式碼要有測試。
 2. **牽涉權限、SDK 行為、網路、冷啟動時**，在部署環境打一次真實請求，理由見 CLAUDE.md〈驗證信心的層級〉。部署前提是程式已經 merge，見協作慣例〈哪些動作要當次授權〉。
-3. **文件同步**：行為變了就改 spec；操作方式變了就改 runbook；新的詞彙進 `CONTEXT.md`。改了一個設計決定時，把每份受影響的文件逐句重讀，不要只 grep 舊關鍵字。
+3. **文件同步**：行為變了就改 spec；操作方式變了就改 runbook；新的詞彙進 `docs/concepts/glossary.zh-TW.md`。改了一個設計決定時，把每份受影響的文件逐句重讀，不要只 grep 舊關鍵字。
 4. **大改動開 subagent review**，做法見下一節。小修正自己核對就好。
 5. **回報照實說**：哪些驗證跑了、結果是什麼；哪些沒跑、為什麼。
 
@@ -72,7 +72,7 @@ description: >-
 
 ## 開 PR 與合併
 
-- PR 回 `main`，標題與描述用 `generate-pr-message`。一個功能拆成幾支疊著的 PR 時照 `docs/runbook/runbook-stacked-prs.md`。
+- PR 回 `main`，標題與描述用 `generate-pr-message`。一個功能拆成幾支疊著的 PR 時照 `docs/contributing/stacked-prs.zh-TW.md`。
 - 回報 CI 狀態看最新那次推送的結果。
 - **PR 上的 CI 跑在開 PR 時的 base 上。** 兩支各自綠的 PR 合在一起仍可能壞，合併後看一次 `main` 的 CI。
 
