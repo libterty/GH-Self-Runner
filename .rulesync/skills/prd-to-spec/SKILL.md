@@ -24,7 +24,7 @@ Precondition: the PRD's status is `confirmed`.
    - No emoji or icons. In prose, say "not built yet".
    - Use GIVEN / WHEN / THEN when behavior branches or depends on prior state; a simple rule is a plain sentence.
    - Define interfaces and data exactly in code blocks (YAML, JSON, Go types).
-   - Draw cross-system flows and state transitions as a Mermaid diagram. Quote labels that contain spaces or punctuation, and do not put the planned tag inside the diagram.
+   - Draw cross-system flows and state transitions as a Mermaid diagram, following [Mermaid diagrams](../align-spec/SKILL.md#mermaid-diagrams) (quoting, no lowercase `end`, no planned tag inside the diagram).
 3. **Add planned tags.** Copy the format exactly; the governance script matches it:
 
    ```markdown

@@ -44,6 +44,7 @@ A cheat sheet is pasted from while operating; the reasons, pitfalls and verifica
 - **A procedure the reader follows in order uses `Step N — <action>` headings** (`## Step 1 — Prepare the inventory`, or `###` inside a larger section). Other headings carry no numbers. Refer to a section as `path#anchor`.
 - Never put anything that changes later (a date, a version, a planned tag) in a heading: the anchor changes with it.
 - Facts that can be listed go in a table; steps go in a numbered list, one action per step.
+- A Mermaid diagram follows [Mermaid diagrams](../align-spec/SKILL.md#mermaid-diagrams) in `align-spec`.
 
 ### Wording
 

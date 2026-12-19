@@ -4,13 +4,14 @@ description: >-
   Apply when writing or reviewing Python code and tests: type annotations and
   `Any`, error handling, comments and docstrings, side effects that must not
   happen at import, how dependencies are declared in `pyproject.toml`, whether a
-  test should be written, which layer to mock, how test doubles simulate errors,
-  where tests that need a real database go, how to use ruff, whether to add a
-  coverage threshold, and how to investigate a red `make check` or CI run.
-  Always use it when the user says "should I write this test", "clean up useless
-  tests", "coverage is too low", "green locally but red in CI", "quality gate",
-  "add a dependency" or "importing it connects to the database". Not for how to
-  write logs.
+  test should be written, how timestamps are formatted and generated, which
+  layer to mock, how test doubles simulate errors, where tests that need a real
+  database go, how to use ruff, whether to add a coverage threshold, and how to
+  investigate a red `make check` or CI run. Always use it when the user says
+  "should I write this test", "clean up useless tests", "coverage is too low",
+  "green locally but red in CI", "quality gate", "add a dependency", "importing
+  it connects to the database", "time format" or "the timezone is off by a few
+  hours". Not for how to write logs.
 ---
 # Code quality and tests
 
@@ -156,6 +157,17 @@ All of these go into an explicit initialization function called from the entry p
 Side effects at import tie "loading the code" to "starting the program": a test connects to the database as soon as it imports; configuration freezes at import, so a test that changes environment variables is too late; import order becomes an unwritten dependency.
 
 The test: in an environment with no network, no database and no credentials, `python -c "import <package>.<entry module>"` succeeds without sending any request, connecting to a database or printing logs. This only holds once the project is made installable as described in the comment in `[tool.uv]` of `pyproject.toml`; the template has `package = false`, and until then you only get `ModuleNotFoundError`.
+
+## Timestamps
+
+Applies to every timestamp written into an API response, export file, report or human-read log field.
+
+- **Use RFC 3339 (a subset of ISO 8601) and always include the zone offset**: `2025-12-19T18:00:06+08:00` or `2025-12-19T10:00:06Z`. Not `2025-12-19T18:00:06` (no zone, the reader has to guess) and not `+0800` (ISO 8601 basic format allows it, RFC 3339 does not, and some parsers reject it).
+- **Pick one convention per project**: all UTC (`Z`), or all one local zone offset. Record the choice in `docs/spec/` and do not mix them in one API; mixed fields show the same instant hours apart and break frontend comparison and sorting.
+- Use the same fractional-second precision everywhere (for example, always whole seconds); do not let some fields carry milliseconds and others not.
+- In Python, always create timezone-aware datetimes: `datetime.now(UTC)`, or `datetime.now(ZoneInfo("Asia/Taipei"))` for the business timezone, and serialize with `.isoformat(timespec="seconds")`. UTC prints as `+00:00`, not `Z`; they mean the same, but if the project chose `Z`, convert in the serialization layer so the two spellings never coexist. In Go, format with `time.RFC3339`.
+- Do not use `datetime.now()` (naive) or `datetime.utcnow()` (deprecated since Python 3.12, also naive). Comparing a naive datetime with an aware one raises `TypeError`, and `isoformat()` prints no offset.
+- **Convert to the business timezone before grouping by date.** Do not use `created_at::date`: it cuts days in the connection's timezone (usually UTC), so rows from before 08:00 Taiwan time land on the previous day. For a PostgreSQL `timestamptz` column, write `(created_at AT TIME ZONE 'Asia/Taipei')::date`. The same applies when a date is shown next to a time of day.
 
 ## Declaring dependencies
 

@@ -5,8 +5,9 @@ description: >-
   implementation, remove the planned tags of what is done in both languages, and
   mark the PRD implemented and archive it; and the writing rules for docs/spec/.
   Use when the user says "align the spec", "wrap up", "make the spec read like a
-  person wrote it", "I can't follow this spec", or when you rewrite an existing
-  spec or fix the spec while fixing a bug. Writing a new spec from a confirmed
+  person wrote it", "I can't follow this spec", "the Mermaid diagram does not
+  render", or when you rewrite an existing spec, draw a Mermaid diagram in any
+  doc, or fix the spec while fixing a bug. Writing a new spec from a confirmed
   PRD is prd-to-spec (it still follows the writing rules here). Not for
   operating procedures (docs/operations/, docs/getting-started/) or decision
   records (docs/adr/).
@@ -93,6 +94,43 @@ A PRD marked `implemented` is archived in the same change. The top level of `doc
 - Write **what the system actually does**, not what the author was thinking. Reasons for decisions go into `docs/adr/`.
 - Every constraint must say **what happens if it is violated**. A constraint without a consequence is usually a guess.
 - Answer the reader's most likely next question in place, or link to it.
+
+### Mermaid diagrams
+
+These rules apply to every Mermaid block or `*.mmd` file in the repo, not only specs. GitHub, IDE previews and mermaid-cli run different Mermaid versions, so a diagram that renders in one can fail to parse in another.
+
+Syntax that breaks the diagram:
+
+- **Quote a label that contains parentheses or other special characters**: `A["Server (dev)"]`, not `A[Server (dev)]`, because `(` is shape syntax. Subgraph titles too: `subgraph prod ["Production (primary)"]`.
+- **Never name a node lowercase `end`**: `start --> end` fails because `end` closes a subgraph. Use `End`, `END` or another word.
+- **Do not start a node name after a link with lowercase `o` or `x`**: `dev---ops` parses silently as a circle-ended link to a node called `ps`. Add a space (`dev--- ops`) or capitalize (`dev---Ops`).
+- **Do not use syntax from recent versions only**, such as the v11.3 `A@{ shape: cyl }` node shapes; an older renderer fails the whole diagram.
+- Do not put a planned tag inside a diagram.
+
+Conventions (not breaking, but uniform across the repo):
+
+- **One node declaration or one link per line.** Do not chain `A --> B --> C`; one line per relation keeps the diff readable.
+- Line breaks inside a label use `<br>`, not a raw newline and not `<br/>`.
+- Put styles at the end of the diagram: define with `classDef`, assign with `class A,B Node_DB`; do not write `A:::Node_DB` on the node.
+- Prefix class names: `Node_*` for nodes (`Node_DB`, `Node_Service`), `Subgraph_*` for subgraphs.
+- When color or shape carries meaning, add a legend subgraph whose ids start with `L_`, listing only the styles the diagram uses.
+
+```mermaid
+flowchart LR
+  API["API service (FastAPI)"]
+  DB[(PostgreSQL)]
+  Worker[Background worker]
+  API --> DB
+  Worker --> DB
+  subgraph L_LEGEND [Legend]
+    L_SVC[Service]
+    L_DB[(Database)]
+  end
+  classDef Node_Service fill:#EEF2F7,stroke:#2E4A6B
+  classDef Node_DB fill:#F1F2F6,stroke:#5B6787
+  class API,Worker,L_SVC Node_Service
+  class DB,L_DB Node_DB
+```
 
 ## Content requirements
 
