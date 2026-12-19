@@ -1,36 +1,36 @@
 ---
-status: "草稿"
+status: "draft"
 ---
 
-# PRD: <標題>
+# PRD: TODO: title
 
-<!-- 檔名用 YYYY-MM-DD-<kebab-case>.md。檔名是主鍵，建立後不能改。status 可用：草稿／已確認／部分已實作／已實作／已廢止。 -->
+<!-- File name: YYYY-MM-DD-<kebab-case>.md, where the date is the day you create it. The file name is the primary key and cannot be renamed after creation. Allowed status values: draft, confirmed, partially-implemented, implemented, withdrawn. PRDs are English-only. Replace every "TODO: " with real content and delete the comments before you commit. -->
 
-## 1. 背景與目標
-<!-- 寫痛點、為什麼是現在、怎樣算成功。用條列，不要寫長段散文。 -->
-- 痛點：
-- 目標：
+## 1. Background and goals
+<!-- State the pain, why now, and what success looks like. Use bullets, not long prose. -->
+- Pain: TODO: what is stuck today
+- Goal: TODO: what success looks like, measurable
 
-## 2. 非目標
-<!-- 列出最容易被誤認為包含在內、但這次不做的相鄰功能。 -->
-- 不做：
+## 2. Non-goals
+<!-- List the neighboring features that people are most likely to assume are included but are not part of this change. -->
+- Not doing: TODO: the adjacent feature that is out of scope
 
-## 3. 需求邏輯
-<!-- 核心邏輯全部寫成下面的決策表，不要寫成故事。錯誤路徑與併發衝突也要各占一列。 -->
+## 3. Requirements
+<!-- Write the core logic as the decision table below, not as a story. Give error paths and concurrency conflicts a row each. -->
 
-| 當前狀態 (Given) | 觸發條件 (When) | 系統行為 (Then) | 錯誤處理 (Fallback) |
+| Given | When | Then | Fallback |
 | :--- | :--- | :--- | :--- |
-| [前置條件] | [使用者或系統事件] | [預期的狀態改變或輸出] | [發生例外時怎麼處理] |
+| TODO: precondition | TODO: user or system event | TODO: expected state change or output | TODO: what happens on failure |
 
-## 4. 影響範圍
-<!-- 寫出確切的檔案路徑，prd-to-spec 會依這裡決定要改哪幾份 spec。 -->
-- 規格：`docs/spec/<領域>.md`
-- 程式：`src/<套件>/<模組>.py`
+## 4. Scope of change
+<!-- Give exact paths. prd-to-spec uses this section to decide which specs to change. -->
+- Spec: TODO: `docs/spec/<area>.md`
+- Code: TODO: `roles/<role>/`, `ci-scheduler/<package>/`
 
-## 5. 驗收條件
-<!-- 每一條都要能寫成測試斷言，不要用形容詞。 -->
-- [ ] 當 <操作> 時，<可量測的結果>
+## 5. Acceptance criteria
+<!-- Every item must be writable as a test assertion. No adjectives. -->
+- [ ] TODO: when <action> happens, <measurable result>
 
-## 6. 開放問題
-<!-- 還沒定案的點。定案後移進上面對應的區塊，這裡刪掉。 -->
-- 無
+## 6. Open questions
+<!-- Points that are not decided yet. Once decided, move them into the section above and delete them here. -->
+- None

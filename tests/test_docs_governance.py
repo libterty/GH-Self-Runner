@@ -593,6 +593,78 @@ def test_prd_messages_are_english(repo: Path):
     assert not HAN.search(result.stdout + result.stderr)
 
 
+# --- templates ---
+
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _template(kind: str) -> str:
+    return (ROOT / f"docs/{kind}/_template.md").read_text()
+
+
+@pytest.mark.parametrize("kind", ["spec", "adr", "prd"])
+def test_template_is_english_only(kind: str):
+    assert not HAN.search(_template(kind))
+
+
+def test_prd_template_is_valid_once_its_placeholders_are_filled_in(repo: Path):
+    filled = COMMENT.sub("", _template("prd")).replace("TODO: ", "")
+
+    result = _prd_validate(repo, filled)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_prd_template_fails_only_on_its_placeholders(repo: Path):
+    result = _prd_validate(repo, COMMENT.sub("", _template("prd")))
+
+    assert result.returncode != 0
+    assert "Template placeholder text was not cleared" in result.stdout
+    for other in ("Section has no content", "Missing the Given-When-Then", "status", "checkbox"):
+        assert other not in result.stdout
+
+
+def test_adr_template_is_valid_once_its_date_is_filled_in(repo: Path):
+    _adr_repo(repo)
+    for name in ("0001-first.md", "0001-first.zh-TW.md", "0002-second.md"):
+        (repo / f"{D}/adr" / name).unlink()
+    _write(repo, f"{D}/adr/0001-sample.md", _template("adr").replace("YYYY-MM-DD", "2026-01-01"))
+
+    result = _run(repo, "adr", "validate")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_spec_template_is_valid_once_its_comments_are_removed(repo: Path):
+    _write(repo, f"{D}/spec/sample.md", COMMENT.sub("", _template("spec")))
+    _write(repo, f"{D}/spec/sample.zh-TW.md", "# 範例\n")
+    _run(repo, "spec")  # regenerate the dashboard so that only the template is under test
+
+    result = _run(repo, "spec", "check")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_spec_template_documents_the_planned_tag_format():
+    assert "`[planned: YYYY-MM-DD-slug]`" in _template("spec")
+
+
+@pytest.mark.parametrize("kind", ["spec", "adr", "prd"])
+def test_index_pages_have_dashboard_markers_and_switch_lines(kind: str):
+    marker = kind.upper()
+    en = (ROOT / f"docs/{kind}/README.md").read_text()
+    zh = (ROOT / f"docs/{kind}/README.zh-TW.md").read_text()
+
+    for text in (en, zh):
+        assert f"<!-- BEGIN_{marker}_DASHBOARD -->" in text
+        assert f"<!-- END_{marker}_DASHBOARD -->" in text
+    assert "**English** | [繁體中文](./README.zh-TW.md)" in en
+    assert "[English](./README.md) | **繁體中文**" in zh
+    # Page titles in the generated dashboard stay Chinese until their pages are translated.
+    prose = re.sub(r"<!-- BEGIN_.*?<!-- END_\w+ -->", "", en, flags=re.DOTALL)
+    assert not HAN.search(prose.replace("[繁體中文]", ""))
+
+
 # --- pre-commit hook ---
 
 
