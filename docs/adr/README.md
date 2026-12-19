@@ -1,28 +1,31 @@
-# 架構決策記錄（ADR）
+**English** | [繁體中文](./README.zh-TW.md)
 
-這裡記錄難以反悔、而且當時有真實取捨的技術決策，格式採 [MADR](https://adr.github.io/madr/)。寫法見 `adr-madr` skill。
+# Architecture Decision Records (ADR)
 
-ADR 記的是**當時為什麼這樣選**。系統現在怎麼運作寫在 [`../spec/`](../spec/)，兩者不互相取代。
+This directory records technical decisions that are hard to reverse and had a real trade-off at the time. The format is [MADR](https://adr.github.io/madr/). See the `adr-madr` skill for how to write one.
 
-## 新增一份 ADR
+An ADR records **why the choice was made then**. How the system works today is written in [`../spec/`](../spec/); the two do not replace each other.
 
-1. 複製 [`_template.md`](./_template.md)，檔名 `NNNN-<kebab-case>.md`，`NNNN` 是目前最大編號加 1，從 `0001` 開始。
-2. 填 frontmatter：`status`、`date`、`outcome`（結論一句話）、`notes`（代價與影響）。`outcome` 與 `notes` 會被抽進下面的索引。
-3. commit 時 `.githooks/pre-commit` 會檢查並重產索引；CI 的 `make docs-check` 會再檢查一次。不要手改索引。
+## Adding an ADR
 
-## 狀態
+1. Copy [`_template.md`](./_template.md) to `NNNN-<kebab-case>.md`. `NNNN` is the highest existing number plus one, starting at `0001`.
+2. Fill in the frontmatter: `status`, `date`, `outcome` (the decision in one sentence) and `notes` (the cost and impact). `outcome` and `notes` are copied into the index below.
+3. Write the translation as `NNNN-<kebab-case>.zh-TW.md` with the same `status` and `date`, and translated `outcome` and `notes`. A translation does not take a number of its own.
+4. On commit, `.githooks/pre-commit` checks the files and regenerates the index; CI runs `make docs-check` to check again. Do not edit the index by hand.
 
-| status | 意思 |
+## Status
+
+| status | Meaning |
 |---|---|
-| `proposed` | 草擬中，還沒定案 |
-| `accepted` | 已定案，目前有效 |
-| `rejected` | 評估過、決定不採用。留著是讓之後的人知道這個方向已經評估過 |
-| `deprecated` | 曾經有效、現在不再是期望的方向，而且沒有單一的後繼 ADR |
-| `superseded by ADR-NNNN` | 被另一份特定的 ADR 取代 |
+| `proposed` | Being drafted, not decided yet |
+| `accepted` | Decided and currently in force |
+| `rejected` | Evaluated and decided against. It stays so that nobody has to evaluate the same direction again |
+| `deprecated` | Was in force, is no longer the desired direction, and has no single successor ADR |
+| `superseded by ADR-NNNN` | Replaced by one specific ADR |
 
-決策改了就寫一份新的 ADR，把舊的 status 改成 `superseded by ADR-NNNN`。既有的 ADR 不能刪除或改名，CI 會擋；內文也不改寫，這一條靠 review 守。
+When a decision changes, write a new ADR and set the old one's status to `superseded by ADR-NNNN`. An existing ADR can never be deleted or renamed; CI blocks that. Its body is not rewritten either, in either language; that rule is kept by review.
 
-## 索引（新到舊）
+## Index (newest first)
 
 <!-- BEGIN_ADR_DASHBOARD -->
 | ADR | Title | Status | Outcome | Consequences |

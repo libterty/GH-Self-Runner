@@ -1,103 +1,81 @@
 <!--
-  新增領域檔案時複製本檔，檔名用 kebab-case 的功能領域名。
-  寫法規範見 align-spec skill 的〈文字規則〉〈內容要求〉〈寫完檢查〉。
-  三個 ## 外框不得增刪或改名；底下的 ### 子標題自己取，用讀者要找的那件事命名，不要編號。
-  寫完把本檔所有 HTML 註解與角括號範例內容刪掉。
+  Copy this file when you add a spec. Name the copy after the feature area in kebab-case, for
+  example `ci-runner.md`. Every spec is English, plus a `.zh-TW.md` translation with the same
+  structure.
+  Sections are not fixed: keep the ones the page needs and delete the rest. Use `###` headings
+  named after the thing the reader is looking for, without numbers.
+  Delete every HTML comment and every angle-bracket placeholder before you commit.
 -->
 
-# <功能領域名稱>
+# <Feature area>
 
-<一句話：這份文件負責什麼、系統邊界在哪。>
+<One paragraph: what this page covers and where the system boundary is.>
 
-<第二段：這份文件不負責什麼、那些東西在哪。例如：操作步驟見 [`../operations/`](../operations/)，決策理由見 [`../adr/`](../adr/)。>
+<Second paragraph: what this page does not cover and where that lives. For example: operating steps are in [`../operations/`](../operations/), decisions are in [`../adr/`](../adr/).>
 
-## 1. 核心名詞定義
+## Overview
 
-<!-- 後文出現的領域名詞都要能在這裡查到，或在別份 spec 的同名區塊查到並附連結。同一個東西全文只用一種叫法。 -->
+<What the system does, in a few sentences, for a reader who has no context.>
 
-| 名詞 | 英文對照 | 系統定義與範疇 |
+## Key terms
+
+<!-- Only the terms specific to this page. Link everything else to ../concepts/glossary.md. Use one name per thing across the whole page. -->
+
+| Term | Meaning |
+|---|---|
+| <term> | <Definition and scope. List every allowed value; do not write "etc.".> |
+
+## How it works
+
+### <The thing the reader is looking for>
+
+<Describe what the system actually does. One paragraph covers one thing; more than five lines usually means two things stuck together. Write real values, not "a suitable value".>
+
+| <Column> | <Column> |
+|---|---|
+| <value> | <value> |
+
+* **<Constraint name>**: <State the behavior in a plain sentence>. It **MUST NOT** <the one thing that is really easy to get backwards>. <What happens if someone does.>
+
+<!-- Things that fail silently (the tests stay green and the service looks fine, but the result is wrong) get a bold full sentence that says what goes wrong. At most one MUST per sentence. -->
+
+> **<If you change A you must change B>: <the cause and effect>. If they drift apart, <what breaks>, and nothing reports an error.**
+
+### <A feature that is not live yet>
+
+<!--
+  Put the planned tag on the first line of the section body, never in the heading: removing the
+  tag later would change the heading's anchor. The format is fixed because
+  scripts/docs-governance-spec.sh matches it: `[planned: YYYY-MM-DD-slug]`, where the slug is
+  the PRD file name without `.md`. Use the same tag in the .zh-TW.md page. For a single list item
+  or sentence, put the tag at its end. When a section belongs to several PRDs, list several tags.
+  Example of the first body line: `[planned: YYYY-MM-DD-slug]`
+-->
+
+<Write the current behavior first, then "Target behavior:" and the target.>
+
+## Configuration
+
+<Key values with their defaults. Link to the full table instead of copying it.>
+
+## Contracts
+
+### <Interface, object or file name>
+
+<Cluster objects, files on the host, events, labels, or an API. Name the owner of each one.>
+
+| Name | Kind | Owner |
 |---|---|---|
-| <中文名> | `<term_slug>` | <系統定義、狀態值或範圍限制。枚舉值要列完，不要寫「等」。> |
+| <name> | <kind> | <role or component that owns it> |
 
-## 2. 系統行為與約束
+## Limitations
 
-<!--
-  子標題用讀者要找的那件事命名，例如：
-    ### 兩張表在同一個交易裡寫
-    ### 欄位的值從哪來
-    ### 重試幾次、間隔多久
-  不要用「核心規格要求」「業務場景與行為」這種通用格式名。
--->
+<What this page cannot promise, and why.>
 
-### <讀者要找的那件事>
+## Verification status
 
-<先寫系統實際怎麼運作。一段只講一件事，超過五行通常是兩件事黏在一起。>
+<!-- Say what was checked and how. "Not verified" means nobody ran it, "Static review only" means it was inferred from reading the code, "To be confirmed" means the check is still open and you say how to do it. -->
 
-| <欄> | <欄> |
-|---|---|
-| <值> | <值> |
-
-*  **<約束名稱>**：<一般敘述句寫清楚行為>，**不得（MUST NOT）** <真的會被踩反的那一條>。<違反了會怎樣。>
-
-<!-- 「做錯了不會報錯」的事（測試不會紅、服務看起來正常，但東西是壞的）用粗體開頭的完整句子寫，句子裡要有錯了會發生什麼。 -->
-
-> **<改了 A 就要跟著改 B>：<因果關係>，不同步的話 <會怎樣>，而且不會有任何東西報錯。**
-
-### 場景：<觸發情境>
-
-<!-- 有多條分支、或行為取決於前置狀態時才用 GIVEN/WHEN/THEN；單純的規則用敘述句。 -->
-
-*  **GIVEN**：<初始狀態或前置條件>
-*  **WHEN**：<觸發事件或操作>
-*  **THEN**：<系統行為、狀態轉變或回應>
-
-### <尚未上線的行為> `[待實作: YYYY-MM-DD-slug]`
-
-<!--
-  施工標籤格式固定，由 scripts/docs-governance-spec.sh 比對，不可改寫。
-  散文裡要說還沒做就寫「尚未實作」。現況與目標同段時先寫現況，再用「以下為目標行為：」接目標。
--->
-
-<沒實測過的寫「未驗證」，只靠讀程式碼推論的寫「靜態查核」，還沒確認的寫「待確認」並說明怎麼確認。>
-
-## 3. 相依與資料合約
-
-### <介面名稱>
-
-*  **傳輸方式**：`<HTTP POST / SSE / 佇列 / 事件>`
-*  **資料結構**：
-
-```python
-from typing import Literal, TypedDict
-
-
-class OrderCreated(TypedDict):
-    order_id: str
-    status: Literal["pending", "paid", "cancelled"]
-```
-
-### <資料表名稱>
-
-*  **資料表**：`orders`
-
-| 欄位 | 值從哪來 |
-|---|---|
-| `order_id` | <來源與信任邊界> |
-
-```sql
-CREATE TABLE orders (
-    order_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    status VARCHAR(20) NOT NULL
-);
-```
-
-### <這條流程長什麼樣>
-
-```mermaid
-stateDiagram-v2
-    [*] --> Pending
-    Pending --> Paid: 付款成功
-    Pending --> Cancelled: 逾時或取消
-    Paid --> [*]
-    Cancelled --> [*]
-```
+* **Locked by tests**: <what the tests pin down, with the test names>
+* **Verified on `<environment>`**: <what was run for real>
+* **Not yet verified**: <what is unknown>
