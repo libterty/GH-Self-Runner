@@ -110,8 +110,8 @@ func RunnerPod(p RunnerParams) (*corev1.Pod, *corev1.Secret) {
 				RunAsUser:    ptr.To(runnerUID),
 				RunAsGroup:   ptr.To(runnerUID),
 				FSGroup:      ptr.To(runnerUID),
-				// containerd 的預設 seccomp 設定檔。不用 AppArmor：不是每個核心都有（OrbStack 沒有），
-				// admission（ci-runner-admission.yaml.j2）只准 RuntimeDefault。
+				// containerd's default seccomp profile. AppArmor is not used: not every kernel has it (OrbStack does not),
+				// and admission (ci-runner-admission.yaml.j2) only allows RuntimeDefault.
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 			},
 			TerminationGracePeriodSeconds: ptr.To(int64(30)),

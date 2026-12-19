@@ -134,7 +134,7 @@ func TestGlobalCapNeverExceededUnderRandomEvents(t *testing.T) {
 					deliver(j.set, pod)
 					break
 				}
-			default: // 節點使用率變了，偶爾讀不到
+			default: // node usage changed, occasionally unreadable
 				unreadable := rng.IntN(5) == 0
 				if unreadable {
 					e.usage.fail(errors.New("kubelet unreachable"))

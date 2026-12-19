@@ -234,9 +234,9 @@ def test_the_skip_window_and_scale_set_prefix_follow_the_variables() -> None:
     off = _env(_container(github_runner_probe_skip_window_minutes=0))
     assert off["PROBE_SKIP_WINDOW"] == "0m"
     listener = group_vars("github_runner.yml")["github_runner_listener_settings"]
-    with_prefix = {**listener, "scaleSetPrefix": "gc-"}
+    with_prefix = {**listener, "scaleSetPrefix": "ex-"}
     prefixed = _env(_container(github_runner_listener_settings=with_prefix))
-    assert prefixed["PROBE_SCALE_SET_PREFIX"] == "gc-"
+    assert prefixed["PROBE_SCALE_SET_PREFIX"] == "ex-"
 
 
 def test_the_timeout_env_matches_the_variable() -> None:

@@ -26,14 +26,14 @@ import (
 
 const testToken = "s3cr3t-token-value"
 
-// fullBody 是 kubelet 回的 summary 的節錄：8 核、8 GiB 的節點，PSI 全是 0（核心沒有 PSI 時就是這樣）。
+// fullBody is an excerpt of a kubelet summary: an 8-core, 8 GiB node with all PSI values 0 (which is what a kernel without PSI reports).
 const fullBody = `{"node":{"nodeName":"n1",
  "cpu":{"usageNanoCores":2000000000,"usageCoreNanoSeconds":9,"psi":{"full":{"avg10":0},"some":{"avg10":0}}},
  "memory":{"availableBytes":2147483648,"workingSetBytes":6442450944,"psi":{"full":{"avg10":0},"some":{"avg10":0}}}}}`
 
 const gib = int64(1) << 30
 
-// fakeNodes 回固定的容量，並記下被問了哪個節點。
+// fakeNodes returns fixed capacity and records which node was asked about.
 type fakeNodes struct {
 	c     Capacity
 	err   error
@@ -89,7 +89,7 @@ func TestReadComputesUsageFromTheSummaryAndTheNodeCapacity(t *testing.T) {
 	if s.Err != nil {
 		t.Fatalf("unexpected err: %v", s.Err)
 	}
-	// 2 GiB ÷ 8 GiB = 25%；2e9 nanocores ÷ (8 核 × 1e9) = 25%
+	// 2 GiB ÷ 8 GiB = 25%；2e9 nanocores ÷ (8 cores × 1e9) = 25%
 	if s.MemoryAvailablePercent != 25 || s.CPUUsedPercent != 25 {
 		t.Fatalf("got mem=%v cpu=%v", s.MemoryAvailablePercent, s.CPUUsedPercent)
 	}
@@ -108,7 +108,7 @@ func TestReadComputesUsageFromTheSummaryAndTheNodeCapacity(t *testing.T) {
 }
 
 func TestReadIgnoresZeroPSI(t *testing.T) {
-	// 核心沒有 PSI 時 psi 全是 0：讀值只看使用率，忙的節點照樣報忙。
+	// When the kernel lacks PSI the psi values are all 0: the reading looks only at usage, so a busy node still reports busy.
 	body := `{"node":{"nodeName":"n1","cpu":{"usageNanoCores":7600000000,"psi":{"some":{"avg10":0}}},
 	 "memory":{"availableBytes":858993459,"psi":{"some":{"avg10":0}}}}}`
 	s := newReader(t, respond(200, body), 0).Read(context.Background())
@@ -187,7 +187,7 @@ func TestCompute(t *testing.T) {
 		{"half and half", Stats{AvailableBytes: u64(500), UsageNanoCores: u64(2e9)}, full, 50, 50, false},
 		{"idle", Stats{AvailableBytes: u64(1000), UsageNanoCores: u64(0)}, full, 100, 0, false},
 		{"fractional cores", Stats{AvailableBytes: u64(1), UsageNanoCores: u64(250e6)}, Capacity{MilliCPU: 500, MemoryBytes: 4}, 25, 50, false},
-		// availableBytes 可能比容量大一點（cgroup 的計算方式），照實回報，不夾住
+		// availableBytes may be slightly larger than capacity (how cgroups count); report it as is, without clamping
 		{"more available than capacity", Stats{AvailableBytes: u64(1250), UsageNanoCores: u64(0)}, full, 125, 0, false},
 		{"no memory stat", Stats{UsageNanoCores: u64(1)}, full, 0, 0, true},
 		{"no cpu stat", Stats{AvailableBytes: u64(1)}, full, 0, 0, true},

@@ -1,4 +1,4 @@
-// Package capacity 依節點使用率決定可以同時開幾個 runner，本身不做 I/O。
+// Package capacity decides how many runners may run at once from node usage. It does no I/O.
 package capacity
 
 import (
@@ -6,45 +6,45 @@ import (
 	"time"
 )
 
-// Sample 是一次節點使用率的讀值，單位是百分比。
+// Sample is one reading of node usage, in percent.
 type Sample struct {
-	// MemoryAvailablePercent 是可用記憶體佔節點記憶體容量的比例。
+	// MemoryAvailablePercent is available memory as a share of node memory capacity.
 	MemoryAvailablePercent float64
-	// CPUUsedPercent 是 CPU 用量佔節點 CPU 容量的比例。
+	// CPUUsedPercent is CPU usage as a share of node CPU capacity.
 	CPUUsedPercent float64
-	// Err 不是 nil 代表讀不到，其他欄位不看。
+	// A non-nil Err means the reading failed; ignore the other fields.
 	Err error
 	At  time.Time
 }
 
-// Config 是可調的值。預設值是暫定的，依實測再調
-// （docs/spec/ci-runner.md〈容量跟著主機壓力伸縮〉）。
+// Config holds the tunable values. The defaults are provisional; adjust them from measurements
+// (docs/spec/ci-runner.md〈容量跟著主機壓力伸縮〉).
 type Config struct {
 	Min int
-	// Max 是硬上限：任何時候最多同時跑幾個 runner。來自 listener 的設定
-	// （github_runner_max_runners）；ci-runners 的 ResourceQuota 依它計算，validate.yml 檢查放得下。
+	// Max is the hard cap: the most runners that may run at once. It comes from the listener config
+	// (github_runner_max_runners); the ci-runners ResourceQuota is computed from it and validate.yml checks that it fits.
 	Max int
-	// MemAvailableMinPercent：可用記憶體低於這個比例就直接降到 Min。
+	// MemAvailableMinPercent: when available memory drops below this share, go straight to Min.
 	MemAvailableMinPercent float64
-	// CPUMaxPercent：CPU 使用率高於這個比例就減一個 Step。
+	// CPUMaxPercent: when CPU usage rises above this share, reduce the limit by one Step.
 	CPUMaxPercent float64
 	Step          int
-	// MaxAge 是讀值多舊就當成讀不到。
+	// MaxAge is how old a reading may be before it counts as failed.
 	MaxAge time.Duration
 }
 
-// DefaultConfig 回傳暫定的預設值。
+// DefaultConfig returns the provisional defaults.
 func DefaultConfig() Config {
 	return Config{
 		Min:                    2,
 		MemAvailableMinPercent: 15,
 		CPUMaxPercent:          80,
 		Step:                   1,
-		MaxAge:                 90 * time.Second, // 三次 30 秒的輪詢
+		MaxAge:                 90 * time.Second, // three 30-second polls
 	}
 }
 
-// Next 依目前的上限、最新的讀值與現在時間算出新的上限，結果一定在 [min(Min, Max), Max] 之間。
+// Next computes the new limit from the current limit, the latest reading and the current time. The result is always within [min(Min, Max), Max].
 func Next(current int, s Sample, cfg Config, now time.Time) int {
 	hi := cfg.Max
 	lo := min(cfg.Min, hi)

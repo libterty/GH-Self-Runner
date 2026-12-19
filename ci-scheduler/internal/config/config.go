@@ -50,14 +50,14 @@ type Config struct {
 	// names it; both are 1..hardMax (docs/spec/ci-runner.md, "每個 repo 的上限").
 	PerRepoMax  int            `json:"perRepoMax"`
 	RepoMax     map[string]int `json:"repoMax"`     // owner/name -> slots
-	CapacityMin int            `json:"capacityMin"` // 名額上限的最小值
-	// 節點使用率的門檻（百分比，0 到 100）：可用記憶體低於 MemAvailableMinPercent 就降到最小值，
-	// CPU 使用率高於 CPUMaxPercent 就減一個 CapacityStep。
+	CapacityMin int            `json:"capacityMin"` // lowest slot limit
+	// Node usage thresholds (percent, 0 to 100): available memory below MemAvailableMinPercent drops the limit to the minimum,
+	// and CPU usage above CPUMaxPercent reduces it by one CapacityStep.
 	MemAvailableMinPercent float64  `json:"memAvailableMinPercent"`
 	CPUMaxPercent          float64  `json:"cpuMaxPercent"`
-	CapacityStep           int      `json:"capacityStep"`   // 每讀一次使用率，上限最多變多少
+	CapacityStep           int      `json:"capacityStep"`   // most the limit may change per usage reading
 	DemandInterval         Duration `json:"demandInterval"` // GitHub queue read
-	UsageInterval          Duration `json:"usageInterval"`  // 節點使用率的讀取間隔
+	UsageInterval          Duration `json:"usageInterval"`  // how often node usage is read
 	MaxWait                Duration `json:"maxWait"`        // pull request aging
 	RunnerImage            string   `json:"runnerImage"`    //
 	Namespace              string   `json:"namespace"`      //
@@ -197,7 +197,7 @@ func (c Config) Validate() error {
 	if c.CapacityMin < 0 || c.CapacityStep < 1 {
 		errs = append(errs, errors.New("capacityMin must be >= 0 and capacityStep >= 1"))
 	}
-	// NaN 跟任何數比較都是 false，所以寫成「在範圍內」再取反，NaN 也會被擋下。
+	// NaN compares false with every number, so test "in range" and negate it; that rejects NaN too.
 	if !(c.MemAvailableMinPercent >= 0 && c.MemAvailableMinPercent <= 100) {
 		errs = append(errs, fmt.Errorf("memAvailableMinPercent %v is outside 0..100", c.MemAvailableMinPercent))
 	}
@@ -224,7 +224,7 @@ func (c Config) Capacity() capacity.Config {
 	cc := capacity.DefaultConfig()
 	cc.Min, cc.Max = c.CapacityMin, c.HardMax
 	cc.MemAvailableMinPercent, cc.CPUMaxPercent, cc.Step = c.MemAvailableMinPercent, c.CPUMaxPercent, c.CapacityStep
-	// 連續三次沒讀到就當成讀不到。
+	// Three consecutive missed readings count as a failed reading.
 	cc.MaxAge = 3 * c.UsageInterval.D()
 	return cc
 }

@@ -13,12 +13,12 @@ func cfg() Config {
 	return Config{Min: 2, Max: 5, MemAvailableMinPercent: 15, CPUMaxPercent: 80, Step: 1, MaxAge: time.Minute}
 }
 
-// fresh 是 5 秒前的讀值：mem 是可用記憶體的比例，cpu 是 CPU 使用率。
+// fresh is a reading from 5 seconds ago: mem is the available-memory share, cpu is CPU usage.
 func fresh(mem, cpu float64) Sample {
 	return Sample{MemoryAvailablePercent: mem, CPUUsedPercent: cpu, At: now.Add(-5 * time.Second)}
 }
 
-// calmAt 是一個沒有壓力的讀值，時間是 at。
+// calmAt is a reading with no pressure, taken at time at.
 func calmAt(at time.Time) Sample {
 	return Sample{MemoryAvailablePercent: 90, CPUUsedPercent: 10, At: at}
 }
@@ -85,7 +85,7 @@ func TestDefaultConfigIsValid(t *testing.T) {
 	}
 }
 
-// 名額的不變式：不論讀值是什麼，結果都在 [min(Min, Max), Max] 之間；讀不到、過期時一定是最小值。
+// Slot invariant: whatever the reading, the result stays within [min(Min, Max), Max]; a failed or stale reading always yields the minimum.
 func TestNextStaysWithinBounds(t *testing.T) {
 	values := []float64{-5, 0, 14.99, 15, 15.01, 50, 79.99, 80, 80.01, 100, 150, math.NaN(), math.Inf(1)}
 	ages := []time.Duration{0, time.Minute, time.Minute + 1}

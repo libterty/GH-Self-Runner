@@ -32,14 +32,14 @@ func TestLoadFromEnvAppliesDefaults(t *testing.T) {
 
 func TestFileThenEnvOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.json")
-	if err := os.WriteFile(path, []byte(`{"repos":["o/a"],"runnerImage":"i","kubeletUrl":"https://k","hardMax":3,"maxWait":"20m","scaleSetPrefix":"gc-"}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"repos":["o/a"],"runnerImage":"i","kubeletUrl":"https://k","hardMax":3,"maxWait":"20m","scaleSetPrefix":"ex-"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load(env(map[string]string{EnvConfigFile: path, "CI_LISTENER_HARD_MAX": "4"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HardMax != 4 || c.MaxWait.D() != 20*time.Minute || c.ScaleSetPrefix != "gc-" || c.Repos[0] != "o/a" {
+	if c.HardMax != 4 || c.MaxWait.D() != 20*time.Minute || c.ScaleSetPrefix != "ex-" || c.Repos[0] != "o/a" {
 		t.Errorf("config = %+v", c)
 	}
 }
