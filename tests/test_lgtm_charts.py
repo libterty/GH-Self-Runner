@@ -540,7 +540,7 @@ def test_loki_has_ingestion_limits(rendered: dict[str, Rendered]) -> None:
 def test_the_limits_are_marked_as_guesses_next_to_the_numbers() -> None:
     text = (GROUP_VARS / "lgtm.yml").read_text(encoding="utf-8")
     before = text[: text.index("lgtm_limits:")]
-    assert "推測" in before.splitlines()[-1] or "推測" in "\n".join(before.splitlines()[-4:])
+    assert "guess" in before.splitlines()[-1] or "guess" in "\n".join(before.splitlines()[-4:])
 
 
 # ---------------------------------------------------------------------------

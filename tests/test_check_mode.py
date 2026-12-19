@@ -257,7 +257,7 @@ def _include(role: str, tasks_from: str = "main.yml", **variables: Any) -> Task:
 
 def _assert_no_release_reported(output: str) -> None:
     """叢集讀不到時已經警告「當成還沒安裝」，不能同時又報 helm release 會安裝（#44）。"""
-    assert "--check：helm release" not in output
+    assert "--check: helm release" not in output
 
 
 def test_a_dry_run_without_a_cluster_gets_through_the_observability_stack(
@@ -284,7 +284,7 @@ def test_a_dry_run_without_a_cluster_gets_through_the_observability_stack(
     for skipped in (
         "monitoring-namespace",
         "Grafana",
-        *(f"{release} 的 helm release" for release in charts),
+        *(f"helm release {release} was not read" for release in charts),
     ):
         assert any(skipped in line for line in warnings), skipped
     _assert_no_release_reported(output)

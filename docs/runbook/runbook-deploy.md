@@ -350,15 +350,15 @@ orb delete gh-self-runner-arm64
 | --- | --- | --- |
 | `deploy-k3s` 裝完 k3s 卻起不來，或系統 Pod 停在 `CreateContainerError`，訊息有 `seccomp is not supported` | 裝到的是 amd64 的 k3s，在 arm64 的機器上被 Rosetta 轉譯執行。通常是單獨跑了 `make deploy-k3s`（沒有 preflight），而主機不在 `local` 這個 group，`host_arch` 停在預設的 `amd64` | 在主機上 `file /usr/local/bin/k3s`，是 x86-64 就是這個原因。照 `hosts.example.yml` 把主機放進 `local` 的 group，再跑 `make deploy-site ENV=local`，preflight 會先核對架構 |
 | 停在 `Check the installed k3s version before changing anything` | 主機上的 k3s 比 `k3s_version` 新：k3s 只升不降 | 確認 `versions.yml` 的版本。真的要降版就先照〈移除〉拿掉 k3s |
-| `deploy-observability` 停在「k3s 還沒 Ready，或 … 不在」 | `deploy-k3s` 還沒跑過或沒跑完 | 先 `make deploy-k3s ENV=local`，或用 `make deploy-site ENV=local` 照順序跑 |
+| `deploy-observability` 停在「k3s is not Ready yet, or … is missing」 | `deploy-k3s` 還沒跑過或沒跑完 | 先 `make deploy-k3s ENV=local`，或用 `make deploy-site ENV=local` 照順序跑 |
 | 第二次 `deploy-site` 的 `changed` 除了兩個 PAT 的 Secret 之外不是 0 | 某個 task 每次都改東西，或主機上有人手動改過 | 看哪些 task 是 `changed`。`kube` 套用的 manifest 會先 `kubectl diff`，有差才 apply；有 changed 代表叢集裡的物件真的跟 render 出來的不同 |
 
 ### 觀測元件
 
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
-| 停在「現有的 `<release>` 是 …，比目標 … 新，不降版」 | 叢集裡的 chart 比 `versions.yml` 的 `lgtm_charts` 新 | 確認 `versions.yml`。不降版：要嘛把版本改回新的，要嘛照〈移除〉拿掉觀測元件再裝 |
-| 停在「讀不出 `<release>` 現有 chart 的版本」 | `helm list` 回報的 chart 名稱不是 `<名稱>-<x.y.z>`，可能是別人裝的同名 release | 在主機上 `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -n monitoring`，確認是誰裝的 |
+| 停在「The existing `<release>` is …, which is newer than the target …; no downgrade」 | 叢集裡的 chart 比 `versions.yml` 的 `lgtm_charts` 新 | 確認 `versions.yml`。不降版：要嘛把版本改回新的，要嘛照〈移除〉拿掉觀測元件再裝 |
+| 停在「Cannot read the version of the existing chart for `<release>`」 | `helm list` 回報的 chart 名稱不是 `<名稱>-<x.y.z>`，可能是別人裝的同名 release | 在主機上 `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -n monitoring`，確認是誰裝的 |
 | Grafana 的 CI dashboard 全部 No data | listener 與探測的 log 沒進 Loki：Alloy 沒在跑，或共用池還沒部署 | `sudo k3s kubectl -n monitoring get pods`；Explore 選 Loki 查 `{namespace="ci-runners"}` |
 
 ---

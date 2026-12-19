@@ -1,5 +1,5 @@
-{# monitoring：觀測元件（Loki、Grafana、Alloy）的 namespace，由 observability_fs 建（共用元件，label 是 infra_managed_by）。PSA privileged：Alloy 要用 hostPath 讀 /var/log/pods。
-   warn restricted 讓每次部署都看得到它放寬了什麼。 #}
+{# monitoring: the namespace for the observability stack (Loki, Grafana, Alloy), created by observability_fs (a shared component; the label is infra_managed_by). PSA privileged: Alloy needs hostPath to read /var/log/pods.
+   warn restricted makes every deploy show what it relaxes. #}
 apiVersion: v1
 kind: Namespace
 metadata:
