@@ -15,7 +15,6 @@ docs/contributing/stacked-prs.md
 docs/operations/README.md
 docs/operations/deploy.md
 docs/operations/runner-pool.md
-docs/spec/ci-runner.md
 docs/spec/k3s-host.md
 docs/spec/observability.md
 README.md

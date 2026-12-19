@@ -65,7 +65,7 @@ PRD 原本的設計假設 listener 收到 `JobAvailable` 之後能挑一個 job 
 
 * `ci-scheduler/` 的單元測試鎖住名額分配：全域上限、push 先於 PR、同級 repo 輪流、PR 的最長等待、409 的退避重試。
 * `tests/` 的模板測試鎖住 listener 的 RBAC、admission 規則、NetworkPolicy 與 PAT 的 Secret 只掛給 listener。
-* 預發 VM 上照 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)〈驗證到哪裡〉的清單實測：三個 repo 同時丟 PR 再推一個 push，push 的 job 先開始；listener 被 kill 後恢復。
+* 預發 VM 上照 [驗證到哪裡](../spec/ci-runner.zh-TW.md#驗證到哪裡)的清單實測：三個 repo 同時丟 PR 再推一個 push，push 的 job 先開始；listener 被 kill 後恢復。
 
 ## Pros and Cons of the Options
 

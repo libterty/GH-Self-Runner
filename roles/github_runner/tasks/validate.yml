@@ -1,4 +1,4 @@
-# Check the repo list and resource limits, and stop before anything is changed (docs/spec/ci-runner.zh-TW.md〈資源上限〉).
+# Check the repo list and resource limits, and stop before anything is changed (docs/spec/ci-runner.md#resource-limits).
 - name: Check each repo in the list
   ansible.builtin.assert:
     that:
@@ -24,7 +24,7 @@
   loop_control:
     label: "{{ item.name }}"
 
-# Per-repo slot cap (docs/spec/ci-runner.zh-TW.md〈每個 repo 的上限〉). The listener also rejects bad values at startup, but stopping before deployment
+# Per-repo slot cap (docs/spec/ci-runner.md#per-repository-cap). The listener also rejects bad values at startup, but stopping before deployment
 # avoids leaving a listener that never starts
 - name: Check the per-repo slot caps
   ansible.builtin.assert:

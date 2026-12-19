@@ -12,7 +12,7 @@ import (
 
 // DefaultMaxWait is how long a pull request job may wait before it jumps ahead
 // of higher priority work. Provisional until the owner decides it
-// (docs/spec/ci-runner.zh-TW.md, "誰決定先跑哪個 job").
+// (docs/spec/ci-runner.md#who-decides-which-job-runs-first).
 const DefaultMaxWait = 15 * time.Minute
 
 // Key identifies one runner request. It is comparable, so it can be a map key.
@@ -99,8 +99,8 @@ func (q *Queue) Pick(now time.Time) (Job, bool) {
 
 // PickAllowed is Pick limited to the repos allowed reports true for; nil
 // allows every repo. A repo that is not allowed is left out before any other
-// rule, so even its pull requests past maxWait wait (docs/spec/ci-runner.zh-TW.md,
-// "誰決定先跑哪個 job").
+// rule, so even its pull requests past maxWait wait
+// (docs/spec/ci-runner.md#who-decides-which-job-runs-first).
 func (q *Queue) PickAllowed(now time.Time, allowed func(repo string) bool) (Job, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

@@ -16,6 +16,7 @@ Spec 描述**系統現在怎麼運作**，是長期維護的真相來源。讀�
 - 一句最多一個 MUST。
 - 沒實際跑過的要標明：「Not verified」（未驗證）、「Static review only」（只靠讀程式碼推論）或「To be confirmed」（待確認）。
 - 每份 spec 都有英文頁與結構相同的 `.zh-TW.md` 翻譯，兩邊的施工標籤必須完全一樣。
+- 程式碼、註解、測試與英文頁引用章節時寫成 `docs/spec/<頁面>.md#<anchor>`，anchor 是英文標題照 GitHub 規則算出的 slug；zh-TW 頁面則連到 `.zh-TW.md` 頁面與它自己的 anchor。改標題會改到 anchor，所以要一起改所有引用；`tests/test_doc_references.py` 與 `make docs-check` 會列出壞掉的引用。
 - 文字寫法照 `align-spec` skill。
 
 ## 施工標籤

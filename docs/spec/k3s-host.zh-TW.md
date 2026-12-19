@@ -31,7 +31,7 @@ Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；
 | 1 | preflight：`roles/preflight` 檢查 inventory（見〈inventory 的必填值〉），再以 root 跑 `observability_fs` 的 `disk.yml` 量資料磁碟的剩餘空間（見 [`observability.zh-TW.md`](observability.zh-TW.md)〈安裝前的磁碟檢查〉） | 不動；量磁碟那一步要 root |
 | 2 | `deploy_k3s.yml`：建 `infra_deploy_dir` 與子目錄，接著 k3s、helm | 動 |
 | 3 | `deploy_observability.yml`：匯入 `lgtm_images`，裝 Loki、Grafana（帶 dashboard 與告警的 sidecar）、Alloy | 動 |
-| 4 | `deploy_runner.yml`：共用池與 CI 的 dashboard、告警規則（ConfigMap），見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈部署與註冊〉 | 動 |
+| 4 | `deploy_runner.yml`：共用池與 CI 的 dashboard、告警規則（ConfigMap），見 [部署與註冊](ci-runner.zh-TW.md#部署與註冊) | 動 |
 
 **preflight 擋錯的環境：inventory 的目錄名稱不在 `github_runner_environments` 時，`site.yml` 在裝 k3s 之前就停下。** `deploy_runner.yml` 自己也擋，但單獨跑 `deploy_k3s.yml` 或 `deploy_observability.yml` 時沒有這道檢查。
 
@@ -44,7 +44,7 @@ Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；
 
 **第二次跑同一支 playbook，除了共用池兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外不應該有任何 changed。** 每個寫入的 task 都先比對現況（manifest 用 `kubectl diff`、helm release 比 chart 版本與 values、映像先列 containerd），有差異才動。
 
-`make deploy-site` 在 PAT 加密檔存在時加 `--ask-vault-pass`，vault 密碼在 playbook 一開始就問，不會等到 k3s 與觀測元件裝完才問；`make deploy-site-check` 不讀加密檔、不問密碼。PAT 怎麼讀見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈PAT 從哪裡來〉。
+`make deploy-site` 在 PAT 加密檔存在時加 `--ask-vault-pass`，vault 密碼在 playbook 一開始就問，不會等到 k3s 與觀測元件裝完才問；`make deploy-site-check` 不讀加密檔、不問密碼。PAT 怎麼讀見 [PAT 從哪裡來](ci-runner.zh-TW.md#pat-從哪裡來)。
 
 ### inventory 的必填值
 
@@ -153,7 +153,7 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 
 觀測元件與共用池在同一台主機上。主機資源吃緊時，先被拖慢、先被殺的要是 CI。
 
-**觀測元件是 Guaranteed QoS**（每個 container 的 cpu 與 memory 都是 request 等於 limit，含 Alloy chart 注入的 config reloader），數值在 `group_vars/all/lgtm.yml` 的 `lgtm_resources`。共用池的 runner、listener、探測刻意是 Burstable，用 PriorityClass `ci-runner-low`（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈資源上限〉）。`tests/test_guaranteed_qos.py` render chart 實際產生的 Pod 逐一檢查；例外清單是空的。驗證看 Pod 的 `.status.qosClass` 與 cgroup，不看設定檔。
+**觀測元件是 Guaranteed QoS**（每個 container 的 cpu 與 memory 都是 request 等於 limit，含 Alloy chart 注入的 config reloader），數值在 `group_vars/all/lgtm.yml` 的 `lgtm_resources`。共用池的 runner、listener、探測刻意是 Burstable，用 PriorityClass `ci-runner-low`（見 [資源上限](ci-runner.zh-TW.md#資源上限)）。`tests/test_guaranteed_qos.py` render chart 實際產生的 Pod 逐一檢查；例外清單是空的。驗證看 Pod 的 `.status.qosClass` 與 cgroup，不看設定檔。
 
 **Memory QoS**：k3s 的 kubelet 設定 `memoryThrottlingFactor` 與 `memoryReservationPolicy`，Burstable Pod 的 cgroup 才有 `memory.high`。設定由 `roles/k3s` 寫成 kubelet 的 drop-in `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`（k3s 以 `--config-dir` 載入，依檔名排在它自己的 `00-`、`10-` 之後），寫之前檢查 factor 在 0 與 1 之間，改寫時先備份、印出差異。值在 `group_vars/all/k3s.yml`：`k3s_memory_qos_enabled: true`、`k3s_memory_throttling_factor: 0.9`、`k3s_memory_reservation_policy: "None"`。`k3s_memory_qos_enabled` 改成 false 時，先備份再刪掉 drop-in。
 
@@ -168,7 +168,7 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 - kubelet 因記憶體不足逐出 Pod 時，先逐出 CI Pod（Burstable、PriorityClass `ci-runner-low`）。
 - PriorityClass 只影響 kubelet 逐出的順序，不決定 kernel OOM 殺誰；kernel OOM 看的是 QoS 決定的 OOM 分數，所以觀測元件要是 Guaranteed。
 
-**磁碟**：runner Pod 有 `ephemeral-storage` 的 requests 與 limits（2Gi、25Gi），`ci-runners` 的 ResourceQuota 也有總額，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈資源上限〉；超過的 Pod 被逐出，不會讓節點進入 DiskPressure。emptyDir 的 `sizeLimit` 管不到容器的可寫層與 stdout log，所以兩者都要。這組值是暫定。
+**磁碟**：runner Pod 有 `ephemeral-storage` 的 requests 與 limits（2Gi、25Gi），`ci-runners` 的 ResourceQuota 也有總額，見 [資源上限](ci-runner.zh-TW.md#資源上限)；超過的 Pod 被逐出，不會讓節點進入 DiskPressure。emptyDir 的 `sizeLimit` 管不到容器的可寫層與 stdout log，所以兩者都要。這組值是暫定。
 
 ### 套用 manifest
 
@@ -207,7 +207,7 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 | `python3` | Ansible 的模組、`observability_fs` 的磁碟檢查 | 停在第一個要 python 的 task |
 | sudo（Ansible 的 `become`） | 每支 `deploy_*.yml` | 要密碼時加 `ANSIBLE_ARGS=-K` |
 | cgroup v2 | Memory QoS | 不會寫 `memory.high` |
-| 連外到 `api.github.com` | `deploy_runner.yml` 的 private 檢查，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈部署與註冊〉 | 停在檢查那一步 |
+| 連外到 `api.github.com` | `deploy_runner.yml` 的 private 檢查，見 [部署與註冊](ci-runner.zh-TW.md#部署與註冊) | 停在檢查那一步 |
 
 Mac 這一側：skopeo、docker 加 buildx、helm（打包）、uv（`make deploy-*` 用 `uvx` 跑釘住的 ansible-core 2.22.1）。`make doctor` 會列出缺什麼。
 
@@ -221,7 +221,7 @@ Mac 這一側：skopeo、docker 加 buildx、helm（打包）、uv（`make deplo
 | `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf` | root | kubelet 的 Memory QoS drop-in |
 | `/etc/rancher/k3s/k3s.yaml` | root，0600 | k3s 的管理者 kubeconfig，Ansible 與這個 repo 的 helm 用它 |
 
-觀測元件在主機上的路徑見 [`observability.zh-TW.md`](observability.zh-TW.md)。共用池在主機上不放任何檔案；舊版留下的 `/etc/apparmor.d/ci-runner` 由移除共用池時清掉，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈移除共用池〉。
+觀測元件在主機上的路徑見 [`observability.zh-TW.md`](observability.zh-TW.md)。共用池在主機上不放任何檔案；舊版留下的 `/etc/apparmor.d/ci-runner` 由移除共用池時清掉，見 [移除共用池](ci-runner.zh-TW.md#移除共用池)。
 
 ### label
 

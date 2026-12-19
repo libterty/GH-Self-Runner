@@ -1,7 +1,7 @@
 """ci-listener 與 netpol 模板：listener 的權限、Deployment、quota 加總、NetworkPolicy。
 
 只做靜態檢查（render 後解析）。kube-router 擋不擋得住、listener 實際連不連得到 kubelet 的 10250，
-只有在主機上才看得到（docs/spec/ci-runner.zh-TW.md〈權限分開〉最後一點）。
+只有在主機上才看得到（docs/spec/ci-runner.md#separated-permissions 最後一點）。
 """
 
 import ipaddress

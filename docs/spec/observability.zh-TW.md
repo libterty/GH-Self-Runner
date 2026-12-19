@@ -129,13 +129,13 @@ dashboard JSON 的寫法：
 
 ### CI 的告警與 dashboard
 
-共用池的量測（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈量排隊時間與 runner 能不能接 job〉）由 Grafana 評估告警。規則在 `roles/github_runner/files/ci-runner-alerts.yaml`，由 `deploy_runner.yml` 放進 Grafana：
+共用池的量測（見 [量排隊時間與 runner 能不能接 job](ci-runner.zh-TW.md#量排隊時間與-runner-能不能接-job)）由 Grafana 評估告警。規則在 `roles/github_runner/files/ci-runner-alerts.yaml`，由 `deploy_runner.yml` 放進 Grafana：
 
 - 規則群組 `ci-runner` 放在 `CI` 資料夾，每 1 分鐘評估，`for: 0s`。
 - 不設 contact point，不寄信、不送 Slack；狀態只在 Grafana 的告警頁與 API（`/api/prometheus/grafana/api/v1/alerts`）看得到。沒有人打開告警頁就等於沒有告警。
 - 資料來源只有 Loki（`{namespace="ci-runners"}` 的 JSON 事件）。
 - 查不到資料（No Data）與查詢失敗都進入 Firing。**No Data 設成 Normal 的話，探測停了、log 沒進 Loki，告警都會顯示正常。**
-- 查詢用的事件名稱與欄位由 `tests/ci_events.py` 鎖住，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈stdout 事件〉。
+- 查詢用的事件名稱與欄位由 `tests/ci_events.py` 鎖住，見 [stdout 事件](ci-runner.zh-TW.md#stdout-事件)。
 - 事件只從印它的 container 讀：探測的事件限定 `container="probe"`，listener 的事件限定 `container="listener"`。**runner Pod 的 stdout 是 job 的輸出，不限定 container 的話，job 印一行假的 JSON 就能觸發或壓掉告警。**
 
 | uid | 標題 | 狀態 | 什麼時候 Firing |
@@ -184,7 +184,7 @@ API 為什麼在 sidecar 容器裡呼叫：`monitoring` 的 NetworkPolicy 只收
 
 NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一個 namespace 的連線。
 
-共用池的 listener 與探測不連 `monitoring`：它們只把 JSON 事件印到 stdout，由 Alloy 收 Pod log 送 Loki，所以 `monitoring` 沒有 `ci-runners` 的放行規則。runner Pod 的 egress 規則也擋掉整個叢集網段，連不到 Loki（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈runner Pod 的網路〉）。
+共用池的 listener 與探測不連 `monitoring`：它們只把 JSON 事件印到 stdout，由 Alloy 收 Pod log 送 Loki，所以 `monitoring` 沒有 `ci-runners` 的放行規則。runner Pod 的 egress 規則也擋掉整個叢集網段，連不到 Loki（見 [runner Pod 的網路](ci-runner.zh-TW.md#runner-pod-的網路)）。
 
 `kubectl port-forward` 不經過 NetworkPolicy。Grafana 只有 admin 一個帳號，看得到所有 namespace 的 log；之後開更多帳號時，要先重新評估權限。
 
@@ -234,7 +234,7 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 | Grafana 的 Deployment 與 sidecar 的名稱 | `grafana`、`grafana-init-sc-dashboard`、`grafana-init-sc-alerts` | chart 14.7.1 取的名字；`github_runner` 套用前確認、移除時 `kubectl exec` 進去；`tests/test_lgtm_charts.py` 對照 render 的結果 |
 | sidecar 的 Role | `grafana-sidecar`（`lgtm_grafana_sidecar_role`），只有 `configmaps` 的 `get`、`list`、`watch` | `observability_fs` 建；chart 的 RoleBinding 讀（`rbac.useExistingRole`） |
 | log 的 label | `namespace`、`pod`、`container` | `alloy.yaml.j2` 加；告警規則與 dashboard 查 |
-| 事件的名稱與欄位 | 見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md)〈stdout 事件〉 | listener 與探測印；告警規則與 dashboard 查；`tests/ci_events.py` 鎖住 |
+| 事件的名稱與欄位 | 見 [stdout 事件](ci-runner.zh-TW.md#stdout-事件) | listener 與探測印；告警規則與 dashboard 查；`tests/ci_events.py` 鎖住 |
 
 ### 驗證到哪裡
 
