@@ -15,19 +15,21 @@ from helpers import ROOT
 SCRIPT = ROOT / "scripts" / "docs_i18n.py"
 SUMMARY = re.compile(r"scanned (\d+) files, checked (\d+) pairs, (\d+) failures")
 
-EN_SWITCH = "**English** | [繁體中文](./{stem}.zh-TW.md)\n"
-ZH_SWITCH = "[English](./{stem}.md) | **繁體中文**\n"
+EN_SWITCH = "**English** | [\u7e41\u9ad4\u4e2d\u6587](./{stem}.zh-TW.md)\n"
+ZH_SWITCH = "[English](./{stem}.md) | **\u7e41\u9ad4\u4e2d\u6587**\n"
 
 
 def en(stem: str, body: str = "# T\n\ntext\n") -> str:
     return EN_SWITCH.format(stem=stem) + "\n" + body
 
 
-def zh(stem: str, body: str = "# 標題\n\n文字\n") -> str:
+def zh(stem: str, body: str = "# \u6a19\u984c\n\n\u6587\u5b57\n") -> str:
     return ZH_SWITCH.format(stem=stem) + "\n" + body
 
 
-def pair(stem: str, en_body: str = "# T\n\ntext\n", zh_body: str = "# 標題\n\n文字\n") -> dict:
+def pair(
+    stem: str, en_body: str = "# T\n\ntext\n", zh_body: str = "# \u6a19\u984c\n\n\u6587\u5b57\n"
+) -> dict:
     return {
         f"{stem}.md": en(Path(stem).name, en_body),
         f"{stem}.zh-TW.md": zh(Path(stem).name, zh_body),
@@ -92,7 +94,7 @@ def test_missing_zh_counterpart_fails(tmp_path):
 
 
 def test_missing_english_counterpart_fails(tmp_path):
-    write(tmp_path, {"docs/a.zh-TW.md": "# 標題\n"})
+    write(tmp_path, {"docs/a.zh-TW.md": "# \u6a19\u984c\n"})
     failed(tmp_path, needle="docs/a.zh-TW.md: missing counterpart docs/a.md")
 
 
@@ -131,7 +133,13 @@ def test_missing_switch_line_fails(tmp_path):
 
 
 def test_wrong_switch_line_fails(tmp_path):
-    write(tmp_path, {"docs/a.md": en("a"), "docs/a.zh-TW.md": "[English](./b.md) | **繁體中文**\n"})
+    write(
+        tmp_path,
+        {
+            "docs/a.md": en("a"),
+            "docs/a.zh-TW.md": "[English](./b.md) | **\u7e41\u9ad4\u4e2d\u6587**\n",
+        },
+    )
     failed(tmp_path, needle="docs/a.zh-TW.md:1: switch line must be")
 
 
@@ -156,7 +164,8 @@ def test_switch_line_before_frontmatter_fails(tmp_path):
 def test_zh_page_linking_english_page_with_zh_version_fails(tmp_path):
     write(tmp_path, pair("docs/b"))
     write(
-        tmp_path, pair("docs/a", zh_body="# 標題\n\n[b](./b.md)\n", en_body="# T\n\n[b](./b.md)\n")
+        tmp_path,
+        pair("docs/a", zh_body="# \u6a19\u984c\n\n[b](./b.md)\n", en_body="# T\n\n[b](./b.md)\n"),
     )
     failed(tmp_path, needle="docs/a.zh-TW.md:5: link to ./b.md")
 
@@ -165,18 +174,26 @@ def test_zh_page_linking_english_only_page_is_fine(tmp_path):
     write(tmp_path, {"docs/prd/b.md": "# T\n"})  # a PRD is exempt from pairing
     write(
         tmp_path,
-        pair("docs/a", zh_body="# 標題\n\n[b](./prd/b.md)\n", en_body="# T\n\n[b](./prd/b.md)\n"),
+        pair(
+            "docs/a",
+            zh_body="# \u6a19\u984c\n\n[b](./prd/b.md)\n",
+            en_body="# T\n\n[b](./prd/b.md)\n",
+        ),
     )
     code, failures, _ = run(tmp_path)
     assert (code, failures) == (0, [])
 
 
 def test_zh_link_with_anchor_to_paired_english_page_fails(tmp_path):
-    write(tmp_path, pair("docs/b", en_body="# T\n\n## S\n", zh_body="# 標題\n\n## 節\n"))
+    write(
+        tmp_path, pair("docs/b", en_body="# T\n\n## S\n", zh_body="# \u6a19\u984c\n\n## \u7bc0\n")
+    )
     write(
         tmp_path,
         pair(
-            "docs/a", zh_body="# 標題\n\n[b](./b.md#s)\n", en_body="# T\n\n[b](./b.zh-TW.md#節)\n"
+            "docs/a",
+            zh_body="# \u6a19\u984c\n\n[b](./b.md#s)\n",
+            en_body="# T\n\n[b](./b.zh-TW.md#\u7bc0)\n",
         ),
     )
     code, failures, _ = run(tmp_path)
@@ -189,7 +206,9 @@ def test_english_page_linking_zh_page_fails_except_switch_line(tmp_path):
     write(
         tmp_path,
         pair(
-            "docs/a", en_body="# T\n\n[b](./b.zh-TW.md)\n", zh_body="# 標題\n\n[b](./b.zh-TW.md)\n"
+            "docs/a",
+            en_body="# T\n\n[b](./b.zh-TW.md)\n",
+            zh_body="# \u6a19\u984c\n\n[b](./b.zh-TW.md)\n",
         ),
     )
     code, failures, _ = run(tmp_path)
@@ -202,7 +221,11 @@ def test_link_in_code_is_ignored(tmp_path):
     write(tmp_path, pair("docs/b"))
     write(
         tmp_path,
-        pair("docs/a", en_body="# T\n\n`[b](./b.zh-TW.md)`\n", zh_body="# 標題\n\n`[b](./b.md)`\n"),
+        pair(
+            "docs/a",
+            en_body="# T\n\n`[b](./b.zh-TW.md)`\n",
+            zh_body="# \u6a19\u984c\n\n`[b](./b.md)`\n",
+        ),
     )
     assert run(tmp_path)[0] == 0
 
@@ -213,7 +236,9 @@ def test_link_in_code_is_ignored(tmp_path):
 def test_heading_count_per_level_must_match(tmp_path):
     write(
         tmp_path,
-        pair("docs/a", en_body="# T\n\n## A\n\n## B\n", zh_body="# 標題\n\n## A\n\n### B\n"),
+        pair(
+            "docs/a", en_body="# T\n\n## A\n\n## B\n", zh_body="# \u6a19\u984c\n\n## A\n\n### B\n"
+        ),
     )
     failed(tmp_path, needle="docs/a.zh-TW.md: heading counts differ")
 
@@ -221,13 +246,16 @@ def test_heading_count_per_level_must_match(tmp_path):
 def test_headings_inside_fences_and_frontmatter_do_not_count(tmp_path):
     fm = "---\nstatus: x\n---\n"
     en_text = fm + en("a", "# T\n\n```\n# not a heading\n```\n")
-    zh_text = fm + zh("a", "# 標題\n\n```\n# 不是標題\n```\n")
+    zh_text = fm + zh("a", "# \u6a19\u984c\n\n```\n# \u4e0d\u662f\u6a19\u984c\n```\n")
     write(tmp_path, {"docs/a.md": en_text, "docs/a.zh-TW.md": zh_text})
     assert run(tmp_path)[0] == 0
 
 
 def test_fenced_block_count_must_match(tmp_path):
-    write(tmp_path, pair("docs/a", en_body="# T\n\n```\nx\n```\n", zh_body="# 標題\n\n文字\n"))
+    write(
+        tmp_path,
+        pair("docs/a", en_body="# T\n\n```\nx\n```\n", zh_body="# \u6a19\u984c\n\n\u6587\u5b57\n"),
+    )
     failed(tmp_path, needle="docs/a.zh-TW.md: fenced code block count differs")
 
 
@@ -238,11 +266,18 @@ def test_image_targets_must_match_but_alt_may_differ(tmp_path):
         pair(
             "docs/a",
             en_body="# T\n\n![alt](./images/a.svg)\n",
-            zh_body="# 標題\n\n![替代文字](./images/a.svg)\n",
+            zh_body="# \u6a19\u984c\n\n![\u66ff\u4ee3\u6587\u5b57](./images/a.svg)\n",
         ),
     )
     assert run(tmp_path)[0] == 0
-    write(tmp_path, {"docs/a.zh-TW.md": zh("a", "# 標題\n\n![替代文字](./images/b.svg)\n")})
+    write(
+        tmp_path,
+        {
+            "docs/a.zh-TW.md": zh(
+                "a", "# \u6a19\u984c\n\n![\u66ff\u4ee3\u6587\u5b57](./images/b.svg)\n"
+            )
+        },
+    )
     failed(tmp_path, needle="docs/a.zh-TW.md: image targets differ")
 
 
@@ -258,13 +293,16 @@ def test_reference_style_images_count_as_image_targets(tmp_path):
 def test_plain_reference_link_is_not_an_image_target(tmp_path):
     write(tmp_path, {"docs/images/a.svg": "<svg/>"})
     link = "# T\n\n[see][figure]\n\n[figure]: ./images/a.svg\n"
-    write(tmp_path, pair("docs/a", en_body=link, zh_body="# 標題\n\n文字\n"))
+    write(tmp_path, pair("docs/a", en_body=link, zh_body="# \u6a19\u984c\n\n\u6587\u5b57\n"))
     assert run(tmp_path)[0] == 0
 
 
 def test_planned_tag_sets_must_match(tmp_path):
     tag = "`[planned: 2026-01-01-x]`"
-    write(tmp_path, pair("docs/a", en_body=f"# T\n\n{tag} text\n", zh_body="# 標題\n\n文字\n"))
+    write(
+        tmp_path,
+        pair("docs/a", en_body=f"# T\n\n{tag} text\n", zh_body="# \u6a19\u984c\n\n\u6587\u5b57\n"),
+    )
     failed(tmp_path, needle="docs/a.zh-TW.md: planned tags differ")
 
 
@@ -276,7 +314,7 @@ def test_frontmatter_status_and_date_must_match(tmp_path):
 
 def test_other_frontmatter_fields_may_differ(tmp_path):
     write(tmp_path, {"docs/a.md": "---\nstatus: ok\noutcome: English\n---\n" + en("a")})
-    write(tmp_path, {"docs/a.zh-TW.md": "---\nstatus: ok\noutcome: 中文\n---\n" + zh("a")})
+    write(tmp_path, {"docs/a.zh-TW.md": "---\nstatus: ok\noutcome: \u4e2d\u6587\n---\n" + zh("a")})
     assert run(tmp_path)[0] == 0
 
 
@@ -285,7 +323,7 @@ def test_other_frontmatter_fields_may_differ(tmp_path):
 
 def test_a_leftover_pending_file_exempts_nothing(tmp_path):
     write(tmp_path, {"docs/.i18n-pending": "docs/a.md\ndocs/b.md\n"})
-    write(tmp_path, {"docs/a.zh-TW.md": "# 標題\n", "docs/b.md": "# T\n"})
+    write(tmp_path, {"docs/a.zh-TW.md": "# \u6a19\u984c\n", "docs/b.md": "# T\n"})
     code, failures, _ = run(tmp_path)
     assert code == 1
     assert any("docs/a.zh-TW.md: missing counterpart docs/a.md" in f for f in failures)
@@ -294,7 +332,7 @@ def test_a_leftover_pending_file_exempts_nothing(tmp_path):
 
 
 def test_a_pair_with_different_structure_always_fails(tmp_path):
-    write(tmp_path, pair("docs/a", en_body="# T\n", zh_body="# 標題\n\n## 節\n"))
+    write(tmp_path, pair("docs/a", en_body="# T\n", zh_body="# \u6a19\u984c\n\n## \u7bc0\n"))
     assert run(tmp_path)[0] == 1
 
 
@@ -316,7 +354,7 @@ def test_one_sided_change_against_base_fails(tmp_path):
 def test_zh_only_change_against_base_fails(tmp_path):
     synced_repo(tmp_path)
     git(tmp_path, "checkout", "-q", "-b", "topic")
-    write(tmp_path, {"docs/a.zh-TW.md": zh("a", "# 標題\n\n改了\n")})
+    write(tmp_path, {"docs/a.zh-TW.md": zh("a", "# \u6a19\u984c\n\n\u6539\u4e86\n")})
     git(tmp_path, "commit", "-qam", "edit zh only")
     failed(tmp_path, "main", needle="docs/a.zh-TW.md changed without docs/a.md")
 
@@ -326,7 +364,10 @@ def test_both_sides_changed_against_base_passes(tmp_path):
     git(tmp_path, "checkout", "-q", "-b", "topic")
     write(
         tmp_path,
-        {"docs/a.md": en("a", "# T\n\nchanged\n"), "docs/a.zh-TW.md": zh("a", "# 標題\n\n改了\n")},
+        {
+            "docs/a.md": en("a", "# T\n\nchanged\n"),
+            "docs/a.zh-TW.md": zh("a", "# \u6a19\u984c\n\n\u6539\u4e86\n"),
+        },
     )
     git(tmp_path, "commit", "-qam", "both")
     assert run(tmp_path, "main")[0] == 0
@@ -337,7 +378,7 @@ def test_base_range_covers_all_commits_not_just_the_last(tmp_path):
     git(tmp_path, "checkout", "-q", "-b", "topic")
     write(tmp_path, {"docs/a.md": en("a", "# T\n\none\n")})
     git(tmp_path, "commit", "-qam", "en first")
-    write(tmp_path, {"docs/a.zh-TW.md": zh("a", "# 標題\n\n一\n")})
+    write(tmp_path, {"docs/a.zh-TW.md": zh("a", "# \u6a19\u984c\n\n\u4e00\n")})
     git(tmp_path, "commit", "-qam", "zh second")
     assert run(tmp_path, "main")[0] == 0
 
@@ -346,7 +387,7 @@ def test_working_tree_without_base_sees_unstaged_and_staged_changes(tmp_path):
     synced_repo(tmp_path)
     write(tmp_path, {"docs/a.md": en("a", "# T\n\nchanged\n")})
     failed(tmp_path, needle="docs/a.md changed without")
-    write(tmp_path, {"docs/a.zh-TW.md": zh("a", "# 標題\n\n改了\n")})
+    write(tmp_path, {"docs/a.zh-TW.md": zh("a", "# \u6a19\u984c\n\n\u6539\u4e86\n")})
     assert run(tmp_path)[0] == 0
 
 
@@ -361,7 +402,10 @@ def test_staged_mode_ignores_unstaged_changes(tmp_path):
 def test_staged_mode_reads_staged_content_not_working_tree(tmp_path):
     synced_repo(tmp_path)
     broken = "# T\n\nno switch line\n"
-    write(tmp_path, {"docs/a.md": broken, "docs/a.zh-TW.md": zh("a", "# 標題\n\n改了\n")})
+    write(
+        tmp_path,
+        {"docs/a.md": broken, "docs/a.zh-TW.md": zh("a", "# \u6a19\u984c\n\n\u6539\u4e86\n")},
+    )
     git(tmp_path, "add", "docs/a.md", "docs/a.zh-TW.md")
     write(tmp_path, {"docs/a.md": en("a", "# T\n\nfixed only in the working tree\n")})
     failed(tmp_path, "--staged", needle="docs/a.md:1: switch line must be")
@@ -371,7 +415,10 @@ def test_staged_mode_ignores_a_broken_unstaged_draft(tmp_path):
     synced_repo(tmp_path)
     write(
         tmp_path,
-        {"docs/a.md": en("a", "# T\n\nok\n"), "docs/a.zh-TW.md": zh("a", "# 標題\n\n好\n")},
+        {
+            "docs/a.md": en("a", "# T\n\nok\n"),
+            "docs/a.zh-TW.md": zh("a", "# \u6a19\u984c\n\n\u597d\n"),
+        },
     )
     git(tmp_path, "add", "docs/a.md", "docs/a.zh-TW.md")
     write(tmp_path, {"docs/a.md": "# T\n\nunfinished draft\n"})

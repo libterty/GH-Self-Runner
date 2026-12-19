@@ -1,8 +1,10 @@
-"""site.yml 的 preflight 量資料磁碟：跟 deploy_observability.yml 用同一份檢查、同一個門檻。
+"""The preflight data disk measurement in site.yml: the same check and the same threshold as
+deploy_observability.yml.
 
-local-path 目錄所在的檔案系統放 Loki、Grafana 的 PVC 與 containerd 的映像，剩餘空間低於
-lgtm_min_free_gb 就在動主機之前停下。
-判斷本身（disk_check.py 的純函式）在 test_observability_fs.py 測。
+The filesystem holding the local-path directory carries the Loki and Grafana PVCs and containerd's
+images, and when the free space falls below
+lgtm_min_free_gb it stops before touching the host.
+The judgment itself (the pure function in disk_check.py) is tested in test_observability_fs.py.
 """
 
 from __future__ import annotations
@@ -14,8 +16,9 @@ AS_ROOT = {"name": "observability_fs", "tasks_from": "disk.yml", "apply": {"beco
 
 
 def test_site_runs_the_disk_check_as_root_in_the_preflight_play() -> None:
-    # /var/lib/rancher/k3s 是 root 的 0700，一般使用者連 storage 存不存在都查不到。
-    # deploy_observability.yml 整個 play 已經 become，只有 site.yml 的 preflight 要補
+    # /var/lib/rancher/k3s is root 0700, so a normal user cannot even tell whether storage exists.
+    # The whole play of deploy_observability.yml already uses become, and only site.yml's preflight
+    # needs this added
     preflight = playbook_plays(ROOT / "site.yml")[0]
     includes = [include_role_args(t) for t in preflight["pre_tasks"]]
     assert AS_ROOT in includes
@@ -46,7 +49,7 @@ def test_the_check_is_read_only_and_runs_in_a_dry_run_too() -> None:
 
 
 def test_there_is_only_one_disk_check_script() -> None:
-    """不再有百分比的第二道檢查：門檻只有 lgtm_min_free_gb 一個。"""
+    """There is no second percentage-based check: the threshold is only lgtm_min_free_gb."""
     scripts = sorted(p.name for p in ROLES.glob("*/files/*disk*.py"))
     assert scripts == ["disk_check.py"]
     assert not (ROLES / "preflight" / "files").exists()

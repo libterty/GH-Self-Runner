@@ -1,11 +1,13 @@
-"""images/ci-runner/：CI runner 的映像（Dockerfile 與進入點腳本），以及 bundle 怎麼建它。
+"""images/ci-runner/: the CI runner image (Dockerfile and entrypoint script), and how bundle
+builds it.
 
-規格見 docs/spec/ci-runner.md#shared-pool-and-listener、
-docs/spec/ci-runner.md#runner-pod-isolation。
-進入點腳本在 tmp_path 裡用假的 env.sh、run.sh 實際跑：
-JIT 設定只經由環境變數交給 run.sh（不放進 argv）、不印出來，沒有 JIT 設定就失敗。
-刻意不測、只能在主機上驗的：docker build 真的建得起來、
-官方映像的 run.sh 不帶參數時會不會從環境變數讀到這份 JIT 設定。
+The spec is docs/spec/ci-runner.md#shared-pool-and-listener,
+docs/spec/ci-runner.md#runner-pod-isolation.
+The entrypoint script is run for real in tmp_path with fake env.sh and run.sh:
+the JIT config reaches run.sh only through an environment variable (not in argv) and is not printed,
+and without a JIT config it fails.
+Deliberately not tested, only verifiable on the host: that docker build really succeeds, and
+whether the official image's run.sh, given no arguments, reads this JIT config from the environment.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ BUNDLE_DEFAULTS = ROLES / "bundle" / "defaults" / "main.yml"
 
 
 def _instructions() -> list[str]:
-    """Dockerfile 的指令（接起續行、去掉註解）。"""
+    """The Dockerfile instructions (continuation lines joined, comments removed)."""
     text = DOCKERFILE.read_text(encoding="utf-8").replace("\\\n", " ")
     return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
 
@@ -42,9 +44,9 @@ def test_the_base_is_the_official_runner_pinned_by_the_amd64_digest() -> None:
     (base,) = [i for i in _instructions() if i.startswith("FROM ")]
     match = re.fullmatch(r"FROM ghcr\.io/actions/actions-runner:(\S+)@(sha256:[0-9a-f]{64})", base)
     assert match, base
-    # 版本跟 versions.yml 一致：升版要兩邊一起改
+    # The version matches versions.yml: change both together when upgrading
     assert match.group(1) == group_vars("versions.yml")["github_runner_version"]
-    # linux/amd64 的 manifest，不是多平台 index
+    # The linux/amd64 manifest, not the multi-platform index
     assert match.group(2) != (
         "sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300"
     )
@@ -64,7 +66,8 @@ def test_the_image_adds_the_ci_tools_and_takes_sudo_away() -> None:
 def test_the_image_runs_as_the_numeric_runner_user_with_the_entrypoint() -> None:
     instructions = _instructions()
     users = [i for i in instructions if i.startswith("USER ")]
-    # 最後一個 USER 決定執行身分：數字的 uid，跟 Pod 的 runAsUser（github_runner_uid）一致
+    # The last USER decides the run identity: a numeric uid, matching the Pod's runAsUser
+    # (github_runner_uid)
     assert users[-1] == f"USER {group_vars('github_runner.yml')['github_runner_uid']}:1001"
     assert users[-1] == "USER 1001:1001"
     assert 'ENTRYPOINT ["/usr/local/bin/ci-runner-entrypoint.sh"]' in instructions
@@ -76,7 +79,7 @@ def test_the_image_runs_as_the_numeric_runner_user_with_the_entrypoint() -> None
 
 
 # ---------------------------------------------------------------------------
-# bundle：建 runner 映像、寫紀錄檔
+# bundle: build the runner image, write the record file
 # ---------------------------------------------------------------------------
 
 
@@ -99,7 +102,7 @@ def _tag(dockerfile: str, entrypoint: str) -> str:
 def test_the_image_tag_is_the_version_and_a_hash_of_the_files() -> None:
     tag = _tag("FROM x", "echo")
     assert re.fullmatch(r"2\.338\.2-[0-9a-f]{12}", tag), tag
-    # 改任何一個檔就是新的 tag，listener 建的 Pod 才會換新
+    # Changing any file gives a new tag, so the Pods the listener creates switch to the new one
     assert _tag("FROM y", "echo") != tag
     assert _tag("FROM x", "echo hi") != tag
     assert _tag("FROM x", "echo") == tag
@@ -128,7 +131,8 @@ def test_bundle_builds_the_runner_image_from_the_repo_and_writes_the_record() ->
 
 
 def test_the_runner_tarball_name_matches_what_airgap_images_imports() -> None:
-    """airgap_images 用 docker.io/library/<名稱:tag> 把 [/:@] 換成 _ 找 tarball。"""
+    """airgap_images finds the tarball with docker.io/library/<name:tag> after replacing [/:@] with
+    _."""
     defaults = load_yaml(BUNDLE_DEFAULTS)
     rendered = (
         jinja_env()
@@ -152,7 +156,7 @@ def test_the_runner_tarball_is_made_private_and_summed_like_the_rest() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 進入點：jit（listener 建的 runner Pod）
+# Entrypoint: jit (the runner Pod created by the listener)
 # ---------------------------------------------------------------------------
 
 FAKE_ENV = "#!/usr/bin/env bash\necho env > .env\n"
@@ -201,11 +205,11 @@ def test_jit_hands_the_jit_config_through_the_environment_not_argv(
     assert result.returncode == 0, result.stderr
     assert "running" in result.stdout
     args = (runner["log"] / "run-args").read_text(encoding="utf-8")
-    assert JIT not in args, "JIT 設定不能出現在 run.sh 的命令列"
+    assert JIT not in args, "the JIT config must not appear on run.sh's command line"
     assert "--jitconfig" not in args
     assert (runner["log"] / "run-env").read_text(encoding="utf-8") == JIT
     saw = (runner["log"] / "run-saw").read_text(encoding="utf-8").split()
-    assert ".env" in saw, "先產生 .env 再啟動 runner"
+    assert ".env" in saw, "generate .env before starting the runner"
 
 
 def test_jit_never_prints_the_jit_config(runner: dict[str, Path]) -> None:
@@ -241,11 +245,12 @@ def test_only_jit_is_accepted(runner: dict[str, Path], args: tuple[str, ...]) ->
 
 
 def test_shellcheck_matches_ubuntu_latest_and_is_checksummed() -> None:
-    """apt 的 shellcheck（0.9.0）跟 ubuntu-latest（0.11.0）規則不同，改用官方 release 驗 sha256。"""
+    """apt's shellcheck (0.9.0) has different rules from ubuntu-latest's (0.11.0), so use the
+    official release and verify its sha256."""
     instructions = _instructions()
     (add,) = [i for i in instructions if i.startswith("ADD ")]
     assert "--checksum=sha256:" in add
     assert "shellcheck/releases/download/v0.11.0/" in add
     assert any("install -m 0755" in i and "/usr/local/bin/shellcheck" in i for i in instructions)
     apt = next(i for i in instructions if "apt-get install" in i)
-    assert not re.search(r"\bshellcheck\b", apt), "不要再用 apt 的 shellcheck"
+    assert not re.search(r"\bshellcheck\b", apt), "do not use apt's shellcheck again"

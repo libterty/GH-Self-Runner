@@ -208,7 +208,7 @@ func TestRunnerPodHostileJobMetadata(t *testing.T) {
 		"hostPath: /etc",
 		"$(ACTIONS_RUNNER_INPUT_JITCONFIG)",
 		strings.Repeat("a", 5000),
-		"分支/日本語-🚀",
+		"\u5206\u652f/\u65e5\u672c\u8a9e-🚀",
 		"",
 		"UPPER/with spaces",
 	}
@@ -261,7 +261,7 @@ func TestSanitizeLabelValue(t *testing.T) {
 			t.Errorf("sanitize(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
-	for _, in := range []string{long, "", "日本語", "🚀"} {
+	for _, in := range []string{long, "", "\u65e5\u672c\u8a9e", "🚀"} {
 		got := sanitizeLabelValue(in)
 		if errs := validation.IsValidLabelValue(got); len(errs) > 0 || got == "" || len(got) > 63 {
 			t.Errorf("sanitize(%q) = %q invalid", in, got)

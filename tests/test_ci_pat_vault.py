@@ -1,8 +1,11 @@
-"""make ci-pat-store：把 CI runner 的 PAT 加密存進 inventories/<環境>/ci-runner.vault。
+"""make ci-pat-store: encrypt the CI runner PAT into inventories/<env>/ci-runner.vault.
 
-加密檔不進版控（.gitignore 擋住），工具不碰 git，只寫那一個檔案。
-PAT 一律在執行時拼字串（fake_classic_pat、fake_fine_grained_pat），測試檔裡不出現完整的 token，
-hygiene-check 才不會擋。部署端怎麼讀加密檔在 test_ci_pool_wiring.py 與這裡的最後一段。
+The encrypted file is not version-controlled (.gitignore blocks it), and the tool does not touch
+git, writing only that one file.
+PATs are always assembled at run time (fake_classic_pat, fake_fine_grained_pat), so no full token
+appears in the test files
+and hygiene-check does not block them. How the deploy side reads the encrypted file is in
+test_ci_pool_wiring.py and the last section here.
 """
 
 from __future__ import annotations
@@ -41,7 +44,7 @@ def assert_no_pat(text: str) -> None:
         assert pat not in text
 
 
-# ---------------------------------------------------------------- 寫入
+# ---------------------------------------------------------------- writing
 
 
 def test_store_both_writes_the_same_pat_to_listener_and_probe(sb):
@@ -49,7 +52,7 @@ def test_store_both_writes_the_same_pat_to_listener_and_probe(sb):
     assert result.returncode == 0, result.output
     assert ci_mapping(sb) == {"listener": CLASSIC, "probe": CLASSIC}
     assert sb.vault_path().read_bytes().startswith(VAULT_HEADER)
-    # 只有擁有者讀得到；沒有留下暫存檔
+    # Only the owner can read it; no temp file is left behind
     assert stat.S_IMODE(sb.vault_path().stat().st_mode) == 0o600
     assert sorted(sb.state()) == [
         f"{ENV_NAME}/ci-runner.vault",
@@ -58,7 +61,7 @@ def test_store_both_writes_the_same_pat_to_listener_and_probe(sb):
     ]
     assert "not committed to git" in result.output
     assert_no_pat(result.output)
-    assert result.prompts == 3  # PAT、vault 密碼、確認
+    assert result.prompts == 3  # PAT, vault password, confirmation
 
 
 def test_the_environment_defaults_to_local_and_can_be_chosen(sb):
@@ -85,7 +88,7 @@ def test_store_for_one_role_keeps_the_other(sb):
     result = sb.pat_store("listener", passwords=[FINE, VAULT_PASSWORD])
     assert result.returncode == 0, result.output
     assert ci_mapping(sb) == {"listener": FINE, "probe": CLASSIC}
-    assert result.prompts == 2  # 有舊檔：vault 密碼只問一次
+    assert result.prompts == 2  # an old file exists: the vault password is asked only once
     result = sb.pat_store("probe", passwords=[FINE, VAULT_PASSWORD])
     assert result.returncode == 0, result.output
     assert ci_mapping(sb) == {"listener": FINE, "probe": FINE}
@@ -106,7 +109,7 @@ def test_store_same_content_changes_nothing(sb):
     assert sb.state() == before
 
 
-# ---------------------------------------------------------------- 擋下來的輸入
+# ---------------------------------------------------------------- rejected input
 
 
 @pytest.mark.parametrize(
@@ -137,7 +140,7 @@ def test_bad_pat_input_stops_without_writing_or_echoing_it(sb, bad):
     result = sb.pat_store("both", passwords=[bad, VAULT_PASSWORD, VAULT_PASSWORD])
     assert result.returncode != 0
     assert sb.state() == before
-    assert result.prompts == 1  # PAT 不合就停，不問 vault 密碼
+    assert result.prompts == 1  # an invalid PAT stops it, and the vault password is not asked
     if bad.strip():
         assert bad not in result.output
 
@@ -208,7 +211,7 @@ def test_ci_vault_with_unknown_keys_is_refused_by_store(sb):
 
 
 def test_a_failed_write_leaves_no_partial_file(sb):
-    """目錄寫不進去：不留下寫一半的檔案，也不留暫存檔。"""
+    """The directory is not writable: no half-written file and no temp file is left behind."""
     directory = sb.vault_path().parent
     directory.chmod(0o500)
     try:
@@ -230,7 +233,7 @@ def test_store_never_leaves_the_pat_on_the_mac_in_plain_text(sb):
     assert hits == []
 
 
-# ---------------------------------------------------------------- 空白
+# ---------------------------------------------------------------- whitespace
 
 
 @pytest.mark.parametrize(
@@ -253,7 +256,8 @@ def test_whitespace_inside_a_pat_is_rejected(sb):
     assert sb.state() == before
 
 
-# ---------------------------------------------------------------- 加密檔不進版控
+# ---------------------------------------------------------------- the encrypted file stays out of
+# version control
 
 
 def test_the_encrypted_file_is_ignored_by_git() -> None:
@@ -274,7 +278,7 @@ def test_the_encrypted_file_is_ignored_by_git() -> None:
     assert tracked == ""
 
 
-# ---------------------------------------- 部署端：deploy_runner.yml 與 Makefile
+# ---------------------------------------- deploy side: deploy_runner.yml and the Makefile
 
 
 def _read_vault_task() -> dict:
@@ -299,7 +303,8 @@ def test_deploy_runner_reads_the_vault_file_on_the_mac_with_no_log() -> None:
         ("present", False, False, False),
         ("present", True, True, False),
         ("present", False, True, False),
-        # 移除不要 PAT：加密檔在也不讀，沒有 vault 密碼（或加密檔壞了）時仍然能移除
+        # Removal does not need the PAT: it is not read even if the encrypted file is there, so
+        # removal still works without a vault password (or with a broken encrypted file)
         ("absent", True, False, False),
         ("absent", False, False, False),
         ("absent", True, True, False),
@@ -332,7 +337,8 @@ def _make_dry_run(target: str, inventories: str) -> str:
     return result.stdout
 
 
-# site.yml 最後一支是 deploy_runner.yml，所以 deploy-site 跟 deploy-runner 問 vault 密碼的條件一樣
+# The last playbook in site.yml is deploy_runner.yml, so deploy-site and deploy-runner ask for the
+# vault password under the same conditions
 @pytest.mark.parametrize("target", ["deploy-runner", "deploy-site"])
 def test_make_deploy_asks_for_the_vault_password_only_when_the_file_exists(
     tmp_path, target: str
@@ -341,7 +347,7 @@ def test_make_deploy_asks_for_the_vault_password_only_when_the_file_exists(
     assert "--ask-vault-pass" not in _make_dry_run(target, str(tmp_path))
     (tmp_path / "local" / "ci-runner.vault").write_bytes(VAULT_HEADER)
     assert "--ask-vault-pass" in _make_dry_run(target, str(tmp_path))
-    # --check 不讀加密檔，也就不問 vault 密碼
+    # --check does not read the encrypted file, so it does not ask for the vault password
     assert "--ask-vault-pass" not in _make_dry_run(f"{target}-check", str(tmp_path))
 
 

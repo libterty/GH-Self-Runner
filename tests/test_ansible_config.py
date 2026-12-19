@@ -1,4 +1,5 @@
-"""ansible.cfg、.ansible-lint、site.yml 的 preflight 與 Makefile 裡 Ansible 工具的版本。"""
+"""ansible.cfg, .ansible-lint, the preflight in site.yml, and the Ansible tool versions in the
+Makefile."""
 
 from __future__ import annotations
 
@@ -25,7 +26,9 @@ def test_ansible_cfg_has_no_default_inventory():
     parser = configparser.ConfigParser()
     parser.read(ROOT / "ansible.cfg", encoding="utf-8")
     assert parser.get("defaults", "roles_path") == "roles"
-    assert not parser.has_option("defaults", "inventory"), "部署一律要 ENV=，不設預設 inventory"
+    assert not parser.has_option("defaults", "inventory"), (
+        "deploys always need ENV=, no default inventory"
+    )
 
 
 def test_ansible_lint_excludes_role_files_and_generated_copies():
@@ -41,7 +44,7 @@ def test_ansible_lint_excludes_role_files_and_generated_copies():
         ".agents/x",
     ):
         assert any(fnmatch.fnmatch(path, pattern.rstrip("/") + "/*") for pattern in excluded), (
-            f"{path} 沒被 .ansible-lint 排除"
+            f"{path} is not excluded by .ansible-lint"
         )
 
 
@@ -59,7 +62,7 @@ def test_ansible_tool_versions_are_pinned():
 
 
 def test_ansible_check_syntax_checks_every_example_inventory():
-    """每個環境的範例 inventory 都要過 syntax-check，不只其中一份。"""
+    """Every environment's example inventory must pass syntax-check, not just one of them."""
     text = (ROOT / "Makefile").read_text(encoding="utf-8")
     recipe = text[text.index("ansible-check:\n") :].split("\n\n", 1)[0]
     assert "$(INVENTORIES_DIR)/*/hosts.example.yml" in recipe
@@ -69,11 +72,13 @@ def test_ansible_check_syntax_checks_every_example_inventory():
 
 def test_site_preflight_asserts_inventory_before_any_change():
     plays = playbook_plays(ROOT / "site.yml")
-    # preflight 一定是第一個 play；之後只能是 import_playbook（順序見 test_playbooks.py）
+    # preflight is always the first play; after it only import_playbook is allowed (order is in
+    # test_playbooks.py)
     preflight, *rest = plays
     assert all("ansible.builtin.import_playbook" in play for play in rest)
     assert "tasks" not in preflight and "roles" not in preflight
-    # 只收集最基本的 facts：preflight 要核對主機的架構（ansible_facts['architecture']）
+    # Gather only the most basic facts: preflight checks the host architecture
+    # (ansible_facts['architecture'])
     assert preflight["gather_facts"] is True
     assert preflight["gather_subset"] == ["!all"]
     tasks = list(flatten(preflight["pre_tasks"]))
@@ -81,9 +86,9 @@ def test_site_preflight_asserts_inventory_before_any_change():
     assert [t["ansible.builtin.include_role"] for t in tasks] == [
         {"name": "preflight"},
         {"name": "observability_fs", "tasks_from": "disk.yml", "apply": {"become": True}},
-    ], "inventory 的 assert 先，資料磁碟接在後面"
+    ], "the inventory assert comes first, the data disk check after it"
     assert len(play_tasks(preflight)) == len(tasks)
-    # preflight role 裡只有 assert，不准做任何變更
+    # The preflight role contains only asserts; it must not change anything
     role_tasks = list(flatten(load_yaml(PREFLIGHT)))
     assert {module_of(t) for t in role_tasks} == {"ansible.builtin.assert"}
 
@@ -130,18 +135,19 @@ GOOD = {
     ("override", "ok"),
     [
         ({}, True),
-        # x86_64 的主機設 amd64
+        # An x86_64 host sets amd64
         ({"host_arch": "amd64", "ansible_facts": {"architecture": "x86_64"}}, True),
-        # 有些系統回報 arm64 而不是 aarch64
+        # Some systems report arm64 instead of aarch64
         ({"ansible_facts": {"architecture": "arm64"}}, True),
-        # -e 從指令列傳進來的是字串
+        # A value passed from the command line with -e is a string
         ({"lgtm_min_free_gb": "0"}, True),
         ({"lgtm_min_free_gb": 12.5}, True),
         ({"inventory_dir": "/repo/inventories/other"}, False),
-        # 主機沒放進環境的 group：group_vars/<環境>.yml 不會載入
+        # The host is not in the environment's group: group_vars/<env>.yml is not loaded
         ({"group_names": []}, False),
         ({"group_names": ["other"]}, False),
-        # 設定的架構跟主機實際的不符（例如 local 的覆寫沒載入，host_arch 停在預設的 amd64）
+        # The configured architecture differs from the host's real one (for example a local override
+        # was not loaded and host_arch stayed at the default amd64)
         ({"host_arch": "amd64"}, False),
         ({"host_arch": "arm64", "ansible_facts": {"architecture": "x86_64"}}, False),
         ({"ansible_facts": {"architecture": "riscv64"}}, False),

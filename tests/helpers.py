@@ -1,4 +1,5 @@
-"""測試共用工具：repo 路徑、讀 YAML、走訪 playbook 的 task、render 模板與求值條件式。"""
+"""Shared test helpers: repo paths, YAML loading, playbook task walking, template rendering,
+condition evaluation."""
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ ROLES = ROOT / "roles"
 
 Task = dict[str, Any]
 
-# 不是這些 key 的就是 module 名稱
+# Any key that is not one of these is the module name
 _TASK_KEYWORDS = frozenset(
     {
         "name",
@@ -80,12 +81,12 @@ def pool_vars() -> dict[str, Any]:
 
 
 def environments() -> list[str]:
-    """inventories/ 底下有哪些環境。"""
+    """The environments under inventories/."""
     return sorted(p.name for p in INVENTORIES.iterdir() if p.is_dir())
 
 
 def flatten(tasks: list[Task] | None) -> Iterator[Task]:
-    """把 block、rescue、always 攤平，只回傳真正的 task。"""
+    """Flatten block, rescue and always so only real tasks are returned."""
     for task in tasks or []:
         if "block" in task:
             for key in ("block", "rescue", "always"):
@@ -98,7 +99,7 @@ def module_of(task: Task) -> str:
     for key in task:
         if key not in _TASK_KEYWORDS:
             return str(key)
-    raise AssertionError(f"找不到 module：{task}")
+    raise AssertionError(f"no module found: {task}")
 
 
 def playbook_plays(path: Path) -> list[dict[str, Any]]:
@@ -108,7 +109,7 @@ def playbook_plays(path: Path) -> list[dict[str, Any]]:
 
 
 def play_tasks(play: dict[str, Any]) -> list[Task]:
-    """一個 play 的 pre_tasks、tasks、post_tasks（攤平）。"""
+    """A play's pre_tasks, tasks and post_tasks (flattened)."""
     found: list[Task] = []
     for section in ("pre_tasks", "tasks", "post_tasks"):
         found.extend(flatten(play.get(section)))
@@ -120,17 +121,17 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 # ---------------------------------------------------------------------------
-# role 與 playbook 的走訪、模板 render、條件式求值
+# Walking roles and playbooks, rendering templates, evaluating conditions
 # ---------------------------------------------------------------------------
 
 
 def playbook_files() -> list[Path]:
-    """repo 根目錄現有的 playbook：site.yml、deploy_*.yml、bundle.yml（還沒搬進來的不存在）。"""
+    """Playbooks at the repo root: site.yml, deploy_*.yml, bundle.yml (missing ones are skipped)."""
     return sorted([*ROOT.glob("site.yml"), *ROOT.glob("deploy_*.yml"), *ROOT.glob("bundle.yml")])
 
 
 def task_files() -> list[Path]:
-    """roles 底下所有放 task 的 YAML（tasks、handlers）；files/ 不算。"""
+    """Every YAML file under roles that holds tasks (tasks, handlers); files/ is not included."""
     return sorted([*ROLES.glob("*/tasks/*.yml"), *ROLES.glob("*/handlers/*.yml")])
 
 
@@ -141,7 +142,7 @@ def tasks_in(path: Path) -> list[Task]:
 
 
 def playbook_tasks(path: Path) -> list[Task]:
-    """playbook 裡所有 play 的 pre_tasks、tasks、post_tasks（攤平）。"""
+    """All pre_tasks, tasks and post_tasks of every play in a playbook (flattened)."""
     found: list[Task] = []
     for play in playbook_plays(path):
         found.extend(play_tasks(play))
@@ -158,17 +159,17 @@ def all_tasks() -> list[tuple[Path, Task]]:
 
 
 def role_name(path: Path) -> str:
-    """roles/<名稱>/... 的名稱；不在 roles 底下就丟錯。"""
+    """The <name> in roles/<name>/...; raises if the path is not under roles."""
     return path.relative_to(ROLES).parts[0]
 
 
 def rel(path: Path) -> str:
-    """相對於 repo 根目錄的路徑，roles/<名稱>/tasks/x.yml 去掉 roles/ 前綴。"""
+    """Path relative to the repo root: roles/<name>/tasks/x.yml with the roles/ prefix stripped."""
     return str(path.relative_to(ROOT)).removeprefix("roles/")
 
 
 def include_role_args(task: Task) -> dict[str, Any] | None:
-    """include_role 或 import_role 的參數；不是的話回傳 None。"""
+    """The arguments of include_role or import_role; None if the task is neither."""
     for key in ("ansible.builtin.include_role", "ansible.builtin.import_role"):
         if key in task:
             args = task[key]
@@ -178,12 +179,12 @@ def include_role_args(task: Task) -> dict[str, Any] | None:
 
 
 def dump(task: Task) -> str:
-    """task 轉成一整串文字，用來找關鍵字。"""
+    """The task flattened into one string, for keyword search."""
     return json.dumps(task, ensure_ascii=False, default=str)
 
 
 def argv_text(task: Task) -> str:
-    """command 類 task 實際會執行的字串（argv 接起來，或 cmd、shell 的字串）。"""
+    """The string a command-type task actually runs (argv joined, or the cmd or shell string)."""
     args = task[module_of(task)]
     if isinstance(args, str):
         return args
@@ -200,13 +201,13 @@ def _version_key(text: str) -> tuple[int, ...]:
 
 
 def _version_test(left: str, right: str, operator: str = "==") -> bool:
-    """Ansible 的 version test 的簡化版：只比數字，夠測 x.y.z 的大小。"""
+    """A simplified Ansible version test: compares numbers only, enough for x.y.z ordering."""
     a, b = _version_key(left), _version_key(right)
     return {"<": a < b, "<=": a <= b, "==": a == b, ">=": a >= b, ">": a > b}[operator]
 
 
 def _flatten(value: Any) -> list[Any]:
-    """Ansible 的 flatten：巢狀的 list 攤平成一層。"""
+    """Ansible's flatten: a nested list becomes a single level."""
     return [
         leaf
         for item in value
@@ -215,7 +216,8 @@ def _flatten(value: Any) -> list[Any]:
 
 
 def jinja_env() -> jinja2.Environment:
-    """加上模板與條件式用到的 Ansible filter 與 test（行為只求跟 Ansible 在這些用法上一致）。"""
+    """Add the Ansible filters and tests that templates and conditions use (they only need to agree
+    with Ansible for these usages)."""
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     env.filters["to_json"] = json.dumps
     env.filters["from_json"] = json.loads
@@ -248,10 +250,11 @@ def render_string(source: str, **variables: Any) -> str:
 
 
 def render_template(role: str, template: str, **variables: Any) -> str:
-    """跟 Ansible 的 template 模組與 lookup 一樣開 trim_blocks（區塊標籤後的換行會被吃掉）。
+    """Enable trim_blocks the way Ansible's template module and lookup do (the newline after a block
+    tag is eaten).
 
-    沒開的話，`{{ x }}{% for %}` 這類寫法在測試裡多一個換行、看起來是合法 YAML，
-    到 Ansible 裡兩行接成一行就壞了（Loki 的 values 實際遇到過）。
+    Without it, `{{ x }}{% for %}` produces an extra newline in tests that still looks like valid
+    YAML, but in Ansible the two lines join into one and break (this happened with Loki values).
     """
     source = (ROLES / role / "templates" / template).read_text(encoding="utf-8")
     env = jinja_env()
@@ -265,7 +268,7 @@ def render_docs(role: str, template: str, **variables: Any) -> list[dict[str, An
 
 
 def when_holds(task: Task, **variables: Any) -> bool:
-    """把 task 的 when 當運算式實際評估（沒有 when 就是無條件執行）。"""
+    """Evaluate a task's when as an expression (no when means it always runs)."""
     when = task.get("when")
     if when is None:
         return True
@@ -273,7 +276,8 @@ def when_holds(task: Task, **variables: Any) -> bool:
     return bool(jinja_env().compile_expression(expression)(**variables))
 
 
-# kubectl 的寫入動詞，以及帶值的旗標（旗標後面那個字是值，不是子命令）
+# kubectl write verbs, and flags that take a value (the word after such a flag is its value, not a
+# subcommand)
 WRITE_VERBS = frozenset(
     {
         "apply",
@@ -294,7 +298,8 @@ VALUE_FLAGS = frozenset({"--namespace", "-n", "--context", "--kubeconfig", "--se
 
 
 def kubectl_verb(text: str) -> str | None:
-    """kubectl 的子命令（跳過旗標與旗標的值）；沒有 kubectl 或只是註解時回傳 None。"""
+    """The kubectl subcommand (skipping flags and their values); None if there is no kubectl or it
+    is only a comment."""
     tokens = text.split("#")[0].split()
     if "kubectl" not in tokens:
         return None

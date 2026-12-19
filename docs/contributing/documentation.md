@@ -37,7 +37,7 @@ The English page is the canonical text, and `page.zh-TW.md` next to it is its Tr
 
 Rules for each pair:
 
-- The first line (after the frontmatter, if any) is the switch line. On the English page it is `**English** | [繁體中文](./page.zh-TW.md)`; on the zh-TW page it is `[English](./page.md) | **繁體中文**`.
+- The first line (after the frontmatter, if any) is the switch line. On the English page it is `**English** | [<zh-TW name>](./page.zh-TW.md)`; on the zh-TW page it is `[English](./page.md) | **<zh-TW name>**`, where `<zh-TW name>` is the name of the language, "Traditional Chinese", written in Traditional Chinese.
 - English pages link English pages; the switch line is the only exception. zh-TW pages link the `.zh-TW.md` page wherever one exists.
 - Both pages have the same structure: the same number of headings at each level, the same number of fenced code blocks, the same image targets, the same planned tags, and the same frontmatter `status` and `date`.
 - **Change both languages in the same change.** Editing one page without the other fails the check. Rename and delete the two files together.

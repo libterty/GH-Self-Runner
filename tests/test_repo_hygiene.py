@@ -1,4 +1,5 @@
-"""repo 慣例骨架：.gitignore、skill 清單、rulesync 產出、overview 必備章節。"""
+"""Repo convention skeleton: .gitignore, the skill list, rulesync output, required sections of
+overview."""
 
 from __future__ import annotations
 
@@ -76,7 +77,7 @@ def is_ignored(path: str) -> bool:
     ],
 )
 def test_gitignore_blocks_secrets_and_generated_files(path):
-    assert is_ignored(path), f"{path} 沒被 .gitignore 擋住"
+    assert is_ignored(path), f"{path} is not blocked by .gitignore"
 
 
 @pytest.mark.parametrize(
@@ -88,38 +89,43 @@ def test_gitignore_blocks_secrets_and_generated_files(path):
     ],
 )
 def test_gitignore_keeps_the_examples(path):
-    assert not is_ignored(path), f"{path} 被 .gitignore 擋住了，不會進版控"
+    assert not is_ignored(path), (
+        f"{path} is blocked by .gitignore and would not be version-controlled"
+    )
 
 
 def test_gitignore_blocks_only_the_bundle_output_not_the_bundle_role():
-    """打包的產出（根目錄的 bundle/）不進版控；roles/bundle 是 role，要進版控。"""
+    """Packaging output (bundle/ at the root) is not version-controlled; roles/bundle is a role and
+    must be."""
     assert is_ignored("bundle/images/x.tar")
     for path in (
         "roles/bundle/tasks/main.yml",
         "roles/bundle/defaults/main.yml",
         "bundle.yml",
     ):
-        assert not is_ignored(path), f"{path} 被 .gitignore 擋住了，role 不會進版控"
+        assert not is_ignored(path), (
+            f"{path} is blocked by .gitignore and the role would not be version-controlled"
+        )
 
 
 def test_excluded_skills_are_not_in_rulesync_or_generated_copies():
     found = []
     for base in (".rulesync/skills", ".claude/skills", ".cursor/skills"):
         present = skill_names(ROOT / base)
-        assert present, f"{base} 是空的"
+        assert present, f"{base} is empty"
         found += [f"{base}/{s}" for s in EXCLUDED_SKILLS & present]
     assert not found
 
 
 def test_required_skills_are_present():
     present = skill_names(ROOT / ".rulesync" / "skills")
-    assert present >= REQUIRED_SKILLS, f"缺 {sorted(REQUIRED_SKILLS - present)}"
+    assert present >= REQUIRED_SKILLS, f"missing {sorted(REQUIRED_SKILLS - present)}"
 
 
 def test_generated_claude_skills_match_rulesync_skills():
     source = skill_names(ROOT / ".rulesync" / "skills")
     generated = skill_names(ROOT / ".claude" / "skills")
-    print(f"來源 {len(source)} 支，產出 {len(generated)} 支")
+    print(f"{len(source)} sources, {len(generated)} outputs")
     assert source
     assert source == generated
 
@@ -127,7 +133,7 @@ def test_generated_claude_skills_match_rulesync_skills():
 def test_rulesync_outputs_exist_and_claude_md_is_generated_from_overview():
     claude_md = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
     assert GENERATED_MARKER in claude_md
-    # overview 是 root rule，產出成 CLAUDE.md；其餘的 rule 進 .claude/rules/。
+    # overview is the root rule and is generated as CLAUDE.md; the other rules go to .claude/rules/.
     assert (ROOT / ".claude" / "rules" / "working-agreements.md").is_file()
     assert (ROOT / ".cursor" / "rules").is_dir()
 
@@ -168,11 +174,12 @@ def test_overview_has_the_required_sections():
         "## Agent rules and skills",
         "## Doc map",
     ):
-        assert needed in text, f"overview.md 少了 {needed}"
+        assert needed in text, f"overview.md is missing {needed}"
 
 
 def test_release_workflow_points_at_the_release_runbook():
-    """只用 main：release.yml 在 main 的 HEAD 打 tag，步驟寫在 contributing/release.md。"""
+    """Only main: release.yml tags the HEAD of main, and the steps are in
+    contributing/release.md."""
     text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "docs/contributing/release.md" in text
     assert "ref: main" in text
@@ -181,14 +188,14 @@ def test_release_workflow_points_at_the_release_runbook():
 def test_release_runbook_is_the_main_only_version():
     text = (ROOT / "docs" / "contributing" / "release.md").read_text(encoding="utf-8")
     for needed in ("origin/main", "release.yml", "deploy.md"):
-        assert needed in text, f"release.md 少了 {needed}"
-    # 只用 main：沒有 dev → main 的 release PR
+        assert needed in text, f"release.md is missing {needed}"
+    # Only main: there is no dev -> main release PR
     assert "dev → main" not in text
 
 
 @pytest.mark.parametrize("name", ["LICENSE", "CODE_OF_CONDUCT.md", "SECURITY.md", "MAINTAINERS.md"])
 def test_open_source_files_exist_at_the_root(name):
-    assert (ROOT / name).is_file(), f"根目錄少了 {name}"
+    assert (ROOT / name).is_file(), f"the root is missing {name}"
 
 
 def test_license_is_mit_and_matches_pyproject():

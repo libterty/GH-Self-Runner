@@ -1,10 +1,13 @@
-"""roles/github_runner 與 deploy_runner.yml：k3s 裡 ci-runners 的共用池（listener 與 runner Pod）。
+"""roles/github_runner and deploy_runner.yml: the shared pool in ci-runners inside k3s (listener and
+runner Pods).
 
-規格見 docs/spec/ci-runner.md。這裡只做靜態檢查：render 每份 manifest 並解析、
-解析 task 的 YAML、用 jinja 求值 when 與 assert。listener 的接線（順序、PAT、ConfigMap）在
-test_ci_pool_wiring.py。
-刻意不測、只能在主機上驗的（docs/spec/ci-runner.md#verification-status）：
-kube-router 實際擋不擋得住私有網段與主機 IP、pause 的提示、GitHub API 的回應。
+The spec is docs/spec/ci-runner.md. Only static checks here: render every manifest and parse it,
+parse the task YAML, and evaluate when and assert with jinja. The listener wiring (order, PAT,
+ConfigMap) is in
+test_ci_pool_wiring.py.
+Deliberately not tested, only verifiable on the host (docs/spec/ci-runner.md#verification-status):
+whether kube-router really blocks private ranges and the host IP, the pause hint, and GitHub API
+responses.
 """
 
 from __future__ import annotations
@@ -48,7 +51,8 @@ IMAGE = "gh-self-runner-runner:2.338.2-0123456789ab"
 
 
 def _vars(**overrides: Any) -> dict[str, Any]:
-    """render 模板用的變數：group_vars 的 runner 設定、版本與共用值。"""
+    """Variables for rendering templates: the runner settings, versions and shared values from
+    group_vars."""
     values: dict[str, Any] = {
         **group_vars("main.yml"),
         **group_vars("versions.yml"),
@@ -62,7 +66,7 @@ def _vars(**overrides: Any) -> dict[str, Any]:
 
 def _named(path: Path, name: str) -> Task:
     matches = [t for t in tasks_in(path) if t["name"] == name]
-    assert len(matches) == 1, f"{path.name}: {name!r} 找到 {len(matches)} 個"
+    assert len(matches) == 1, f"{path.name}: {name!r} matched {len(matches)} times"
     return matches[0]
 
 
@@ -76,7 +80,7 @@ def _holds(expressions: list[str], **variables: Any) -> bool:
 
 
 def _docs(template: str, **overrides: Any) -> dict[str, dict[str, Any]]:
-    """render 一份模板，回傳 kind -> 物件（同一個 kind 只有一個時用）。"""
+    """Render a template and return kind -> object (for when a kind occurs only once)."""
     docs = render_docs("github_runner", template, **_vars(**overrides))
     kinds = [d["kind"] for d in docs]
     assert len(kinds) == len(set(kinds)), kinds
@@ -84,13 +88,14 @@ def _docs(template: str, **overrides: Any) -> dict[str, dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 設定
+# Configuration
 # ---------------------------------------------------------------------------
 
 
 def test_the_repos_share_one_pool_and_have_no_replica_count() -> None:
     values = group_vars("github_runner.yml")
-    # 服務的 repo 不進版控：清單在 host_vars，這裡的預設是空的
+    # Served repos are not version-controlled: the list is in host_vars, and the default here is
+    # empty
     assert values["github_runner_repos"] == []
     assert values["github_runner_max_runners"] == 20
     assert values["github_runner_namespace"] == "ci-runners"
@@ -103,7 +108,7 @@ def test_the_starting_resources_and_quota_match_the_spec() -> None:
     assert values["github_runner_quota_cpu_millicores"] == 40500
     assert values["github_runner_quota_memory_mib"] == 41472
     assert values["github_runner_quota_pods"] == 22
-    # 跟 ci-scheduler/internal/kube/pod.go 的暫定值一致（2Gi 與 25Gi）
+    # Matches the provisional values in ci-scheduler/internal/kube/pod.go (2Gi and 25Gi)
     assert values["github_runner_pod_resources"] == {
         "requests": {"cpu_millicores": 500, "memory_mib": 1024, "ephemeral_storage_mib": 2048},
         "limits": {"cpu_millicores": 2000, "memory_mib": 2048, "ephemeral_storage_mib": 25600},
@@ -113,7 +118,8 @@ def test_the_starting_resources_and_quota_match_the_spec() -> None:
 
 
 def test_the_ephemeral_storage_quota_is_exactly_the_sum_of_every_pod() -> None:
-    """20 個 runner、listener、探測各自的 ephemeral-storage 加起來剛好等於 quota。"""
+    """The ephemeral-storage of 20 runners, the listener and the probe adds up to exactly the
+    quota."""
     values = group_vars("github_runner.yml")
     runners = values["github_runner_max_runners"]
     for side, key in (("requests", "requests"), ("limits", "limits")):
@@ -128,7 +134,7 @@ def test_the_ephemeral_storage_quota_is_exactly_the_sum_of_every_pod() -> None:
 
 
 def test_the_pool_fits_in_the_quota() -> None:
-    """20 個 runner、listener、探測放得進 quota：cpu、記憶體、Pod 數。"""
+    """20 runners, the listener and the probe fit in the quota: cpu, memory, Pod count."""
     values = group_vars("github_runner.yml")
     runners = values["github_runner_max_runners"]
     for key, quota in (("cpu_millicores", "cpu_millicores"), ("memory_mib", "memory_mib")):
@@ -142,23 +148,24 @@ def test_the_pool_fits_in_the_quota() -> None:
 
 
 def _public_only_violations(addresses: list[str]) -> list[str]:
-    """不是公網位址的 nameserver：私有、本機、link-local、CGNAT 都算，或根本不是位址。"""
+    """A nameserver that is not a public address: private, local, link-local and CGNAT all count, or
+    not an address at all."""
     bad = []
     for address in addresses:
         try:
             ip = ipaddress.ip_address(str(address))
         except ValueError:
-            bad.append(f"{address}: 不是 IP 位址")
+            bad.append(f"{address}: not an IP address")
             continue
         denied = any(ip in ipaddress.ip_network(net) for net in SPEC_DENIED)
         if denied or not ip.is_global:
-            bad.append(f"{address}: 不是公網位址")
+            bad.append(f"{address}: not a public address")
     return bad
 
 
 def test_the_runner_nameservers_are_public_addresses() -> None:
     nameservers = group_vars("github_runner.yml")["github_runner_nameservers"]
-    print(f"runner 的 nameserver：{nameservers}")
+    print(f"runner nameservers: {nameservers}")
     assert nameservers == ["1.1.1.1", "8.8.8.8"]
     assert _public_only_violations(nameservers) == []
 
@@ -177,7 +184,8 @@ def test_the_runner_nameservers_are_public_addresses() -> None:
     ],
 )
 def test_the_nameserver_check_rejects_private_and_local_addresses(address: str) -> None:
-    """反例：主機的 stub、區網 DNS、文件範例位址、叢集 DNS、link-local、CGNAT 都會被擋下。"""
+    """Counterexamples: the host stub, LAN DNS, documentation example addresses, cluster DNS,
+    link-local and CGNAT are all rejected."""
     assert _public_only_violations(["1.1.1.1", address])
 
 
@@ -188,12 +196,12 @@ def test_the_denied_networks_are_the_spec_list_and_cover_the_cluster() -> None:
     for cidr in (main["k3s_cluster_cidr"], main["k3s_service_cidr"]):
         net = ipaddress.ip_network(cidr)
         assert any(net.subnet_of(ipaddress.ip_network(d)) for d in denied), cidr
-    # 叢集只有 IPv4，不列 IPv6
+    # The cluster is IPv4 only, so IPv6 is not listed
     assert all(ipaddress.ip_network(d).version == 4 for d in denied)
 
 
 # ---------------------------------------------------------------------------
-# namespace、ResourceQuota、ServiceAccount、NetworkPolicy
+# namespace, ResourceQuota, ServiceAccount, NetworkPolicy
 # ---------------------------------------------------------------------------
 
 
@@ -223,13 +231,14 @@ def test_the_priority_class_is_low_and_never_preempts() -> None:
     assert "namespace" not in priority["metadata"]
     assert priority["metadata"]["labels"]["gh-self-runner/managed-by"] == "gh-self-runner"
     assert priority["value"] == -100
-    assert priority["value"] < 0  # 比沒設 PriorityClass 的 Pod（0）低
+    assert priority["value"] < 0  # lower than a Pod with no PriorityClass (0)
     assert priority["preemptionPolicy"] == "Never"
     assert priority["globalDefault"] is False
 
 
 def test_the_namespace_stays_the_first_document() -> None:
-    """present.yml 先單獨套用第一份文件建 namespace，第一份一定要是 Namespace。"""
+    """present.yml first applies the first document alone to create the namespace, so the first one
+    must be a Namespace."""
     docs = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_vars())
     assert docs[0]["kind"] == "Namespace"
 
@@ -243,7 +252,8 @@ def test_the_runner_service_account_mounts_no_token() -> None:
 def test_the_network_policy_allows_only_public_egress_for_runner_pods() -> None:
     policy = _docs("ci-runner-namespace.yaml.j2")["NetworkPolicy"]
     spec = policy["spec"]
-    # 只選 runner Pod：之後加在這個 namespace、要連 k3s API 的 Pod 不能被選中
+    # Select only runner Pods: a Pod added to this namespace later that needs the k3s API must not
+    # be selected
     assert spec["podSelector"] == {
         "matchLabels": {
             "app.kubernetes.io/name": "ci-runner",
@@ -251,15 +261,18 @@ def test_the_network_policy_allows_only_public_egress_for_runner_pods() -> None:
         }
     }
     assert spec["policyTypes"] == ["Ingress", "Egress"]
-    assert "ingress" not in spec, "沒有 ingress 規則就是全擋；寫成空清單會讓重跑永遠有差異"
+    assert "ingress" not in spec, (
+        "no ingress rule means block everything; "
+        "writing an empty list would make every rerun show a diff"
+    )
     (rule,) = spec["egress"]
-    assert set(rule) == {"to"}, "不限 port，只限位址"
+    assert set(rule) == {"to"}, "no port restriction, only an address restriction"
     (peer,) = rule["to"]
     assert peer == {"ipBlock": {"cidr": "0.0.0.0/0", "except": SPEC_DENIED}}
 
 
 # ---------------------------------------------------------------------------
-# 設定檢查：repo 清單、private、資源總額
+# Config checks: repo list, private, resource totals
 # ---------------------------------------------------------------------------
 
 
@@ -307,7 +320,8 @@ def test_the_quota_check_counts_the_max_runners(runners: int, fits: bool) -> Non
 
 
 def test_the_quota_check_counts_the_listener_and_the_probe() -> None:
-    """只算 runner 看不出來：listener 或探測的 limits 超出剩下的預算時要放不下。"""
+    """Counting only runners is not enough: when the listener's or the probe's limits exceed the
+    remaining budget, they must not fit."""
     assert not _fits(github_runner_listener_resources=_resources(600, 256, 64, 128))
     assert not _fits(github_runner_listener_resources=_resources(200, 700, 64, 128))
     assert not _fits(github_runner_probe_resources=_resources(600, 256, 16, 64))
@@ -346,7 +360,8 @@ def test_the_repo_list_check(repo: dict[str, Any], valid: bool) -> None:
 
 
 def test_an_empty_repo_list_stops_the_deployment() -> None:
-    """group_vars 的清單是空的（repo 只在 host_vars）：沒設就在這裡停下，訊息指向 host_vars。"""
+    """The list in group_vars is empty (repos only in host_vars): when it is unset, stop here with a
+    message pointing to host_vars."""
     check = _validate("Check each repo in the list")
     env = jinja_env()
     assert not all(
@@ -380,7 +395,7 @@ def test_the_private_check_asks_the_api_without_credentials_before_anything_chan
     present = TASKS / "present.yml"
     lookup = _named(present, "Look up each repo on the GitHub API without credentials")
     uri = lookup["ansible.builtin.uri"]
-    assert set(uri["headers"]) == {"Accept"}, "不帶任何憑證"
+    assert set(uri["headers"]) == {"Accept"}, "no credentials at all"
     assert "url_username" not in uri and "force_basic_auth" not in uri
     assert lookup["check_mode"] is False
     url = render_string(uri["url"], item={"url": "https://github.com/example-org/demo-ci"})
@@ -400,7 +415,7 @@ def test_the_private_check_asks_the_api_without_credentials_before_anything_chan
         ([{"status": 404}], True),
         ([{"status": 200}], False),  # public
         ([{"status": 403}], False),  # rate limit
-        ([{"status": -1}], False),  # 連不上
+        ([{"status": -1}], False),  # unreachable
         ([{"msg": "timeout"}], False),
         ([{"status": 404}, {"status": 200}], False),
     ],
@@ -412,12 +427,13 @@ def test_only_a_404_counts_as_private(results: list[dict[str, Any]], passes: boo
 
 
 # ---------------------------------------------------------------------------
-# absent、main
+# absent, main
 # ---------------------------------------------------------------------------
 
 
 def test_absent_also_deletes_the_cluster_scoped_priority_class() -> None:
-    """PriorityClass 不在 namespace 裡，刪 namespace 不會帶走它。"""
+    """The PriorityClass is not inside the namespace, so deleting the namespace does not take it
+    away."""
     names = [t["name"] for t in tasks_in(TASKS / "absent.yml")]
     assert names.index("Delete the ci-runners namespace") < names.index(
         "Delete the runner PriorityClass"
@@ -441,7 +457,7 @@ def test_main_dispatches_on_the_state(state: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 映像與 playbook
+# Images and playbook
 # ---------------------------------------------------------------------------
 
 
@@ -531,7 +547,8 @@ def test_nothing_of_the_systemd_runner_is_left() -> None:
 
 
 def test_the_namespace_is_applied_on_its_own_before_the_namespaced_objects() -> None:
-    """kubectl diff 在 namespace 不存在時會失敗，所以 Namespace 要先單獨套用。"""
+    """kubectl diff fails when the namespace does not exist, so the Namespace must be applied alone
+    first."""
     tasks = yaml.safe_load((ROLE / "tasks" / "present.yml").read_text())
     names = [t.get("name", "") for t in tasks]
     first = names.index("Apply the namespace on its own first")
@@ -540,12 +557,12 @@ def test_the_namespace_is_applied_on_its_own_before_the_namespaced_objects() -> 
     manifest = tasks[first]["vars"]["kube_manifest"]
     rendered = _docs("ci-runner-namespace.yaml.j2")
     assert "Namespace" in rendered
-    assert "split('\n---\n'))[0]" in manifest  # YAML 的 \n 是真的換行
+    assert "split('\n---\n'))[0]" in manifest  # the \n in YAML is a real newline
 
 
 # ---------------------------------------------------------------------------
-# AppArmor：runner Pod 只用 seccomp RuntimeDefault（pod_test.go 與 admission 鎖住），
-# 部署不再碰 AppArmor；移除時清掉舊版留在主機上的設定檔
+# AppArmor: runner Pods use only seccomp RuntimeDefault (locked by pod_test.go and admission),
+# the deploy no longer touches AppArmor; removal cleans up the old profile files left on the host
 # ---------------------------------------------------------------------------
 
 
@@ -592,10 +609,16 @@ def _apparmor_state(file: bool, kernel: bool, loaded: str = "") -> dict[str, Any
 @pytest.mark.parametrize(
     ("file", "kernel", "loaded", "reads", "unloads"),
     [
-        (False, False, "", False, False),  # 乾淨的 OrbStack 機器：沒有檔案也沒有 AppArmor
-        (True, False, "", False, False),  # 有舊檔、核心沒有 AppArmor：只刪檔
-        (False, True, "", False, False),  # 核心有 AppArmor、從沒裝過
-        (True, True, "other (enforce)\n", True, False),  # 有舊檔但沒載入
+        (False, False, "", False, False),  # a clean OrbStack machine: no file and no AppArmor
+        (
+            True,
+            False,
+            "",
+            False,
+            False,
+        ),  # an old file, no AppArmor in the kernel: only delete the file
+        (False, True, "", False, False),  # AppArmor in the kernel, never installed
+        (True, True, "other (enforce)\n", True, False),  # an old file but not loaded
         (True, True, "x (enforce)\nci-runner (enforce)\n", True, True),
     ],
 )
@@ -610,7 +633,8 @@ def test_absent_only_touches_apparmor_when_the_old_profile_and_the_kernel_suppor
 
 
 def test_deploy_runner_pipelines_modules_so_the_pat_never_lands_in_a_temp_file() -> None:
-    """kubectl 的 stdin（PAT）是模組參數：沒開 pipelining 時會隨 AnsiballZ 寫進 ~/.ansible/tmp。"""
+    """kubectl's stdin (the PAT) is a module argument: without pipelining it is written to
+    ~/.ansible/tmp along with AnsiballZ."""
     (play,) = playbook_plays(DEPLOY_RUNNER)
     assert play["vars"]["ansible_pipelining"] is True
 
@@ -627,7 +651,8 @@ def _repo_caps_ok(**settings: Any) -> bool:
 
 def test_the_repo_cap_check_passes_for_the_defaults() -> None:
     assert _repo_caps_ok()
-    # repoMax 預設是空的；寫了一個 repo 的合法上限也要過（負面的案例只靠空的預設值測不出來）
+    # repoMax defaults to empty; a valid cap written for one repo must pass too (a negative case
+    # cannot be tested with only the empty default)
     assert _repo_caps_ok(repoMax={"example-org/example-repo": 2})
 
 
@@ -643,5 +668,6 @@ def test_the_repo_cap_check_passes_for_the_defaults() -> None:
     ],
 )
 def test_the_repo_cap_check_rejects_bad_caps(settings: dict[str, Any]) -> None:
-    """listener 啟動時也會擋（config.go），但部署前就停，不會留下一個起不來的 listener。"""
+    """The listener also rejects it at startup (config.go), but stopping before the deploy avoids
+    leaving a listener that cannot start."""
     assert not _repo_caps_ok(**settings)

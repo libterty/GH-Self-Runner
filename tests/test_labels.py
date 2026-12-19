@@ -1,9 +1,13 @@
-"""label gh-self-runner/managed-by：這個 repo 安裝的物件一律用 infra_managed_by，不寫死字串。
+"""The label gh-self-runner/managed-by: objects installed by this repo always use infra_managed_by,
+never a hardcoded string.
 
-觀測元件（monitoring 的 namespace、NetworkPolicy、sidecar 的 Role、Grafana 的 admin Secret）
-與共用池（ci-runners 的 namespace、quota、ServiceAccount、NetworkPolicy、PriorityClass、admission
-policy、listener 與探測的物件、兩把 PAT 的 Secret）都一樣。
-label 的前綴一律是 gh-self-runner/，跟 ci-scheduler/internal/kube/pod.go 給 runner Pod 的一致。
+This holds for the observability components (the monitoring namespace, NetworkPolicy, the sidecar
+Role, Grafana's admin Secret)
+and for the shared pool (the ci-runners namespace, quota, ServiceAccount, NetworkPolicy,
+PriorityClass, admission
+policy, the listener and probe objects, the Secrets of the two PATs) alike.
+The label prefix is always gh-self-runner/, matching what ci-scheduler/internal/kube/pod.go gives
+the runner Pod.
 """
 
 from __future__ import annotations
@@ -18,7 +22,8 @@ from helpers import ROLES, ROOT, group_vars, pool_vars, render_docs, render_stri
 
 LABEL = "gh-self-runner/managed-by"
 PREFIX = "gh-self-runner/"
-# label 的值是寫死的字串：YAML 的 `key: 值`（值不是 {{ 變數 }}），或 Jinja dict 的 `'key': '值'`
+# The label value is a hardcoded string: YAML `key: value` (where the value is not {{ a variable
+# }}), or a Jinja dict's `'key': 'value'`
 LITERAL_VALUE = re.compile(
     r"^\s*gh-self-runner/managed-by:\s*(?!\{\{)\S|['\"]gh-self-runner/managed-by['\"]\s*:\s*['\"]"
 )
@@ -75,9 +80,11 @@ def test_labels_use_variables_not_literals() -> None:
             sites += 1
             if LITERAL_VALUE.search(line):
                 literals.append(f"{path.relative_to(ROLES)}:{number}: {line.strip()}")
-    print(f"掃了 {len(files)} 個檔案，{sites} 處 label，寫死的 {len(literals)} 處")
+    print(f"scanned {len(files)} files, {sites} label sites, {len(literals)} hardcoded")
     assert len(files) >= 20
-    assert sites >= 20, "觀測元件與共用池的每個物件都要有"
+    assert sites >= 20, (
+        "every object of the observability components and the shared pool must have one"
+    )
     assert literals == []
 
 
@@ -89,9 +96,10 @@ def test_the_literal_pattern_catches_both_spellings() -> None:
 
 
 def test_every_custom_label_or_annotation_uses_the_repo_prefix() -> None:
-    """app.kubernetes.io/ 這類是 Kubernetes 的鍵；其他的一律 gh-self-runner/。
+    """Keys like app.kubernetes.io/ belong to Kubernetes; all others are always gh-self-runner/.
 
-    nvidia.com/gpu 是資源名稱，不是 label：admission 用它擋 listener 建要 GPU 的 Pod。
+    nvidia.com/gpu is a resource name, not a label: admission uses it to block the listener from
+    creating a Pod that needs a GPU.
     """
     key = re.compile(r"(?<![\w.-])([a-z0-9.-]+\.[a-z]{2,}/[A-Za-z0-9._-]+)\s*[:'\"]")
     allowed_domains = ("kubernetes.io/", "k8s.io/", "nvidia.com/")
@@ -101,21 +109,21 @@ def test_every_custom_label_or_annotation_uses_the_repo_prefix() -> None:
             name = match.group(1)
             if not any(name.split("/")[0].endswith(d.rstrip("/")) for d in allowed_domains):
                 found.append(f"{path.relative_to(ROLES)}: {name}")
-    print(f"其他網域的 label 或 annotation：{found}")
+    print(f"labels or annotations of other domains: {found}")
     assert found == []
     prefixed = sum(t.count(PREFIX) for t in (p.read_text(encoding="utf-8") for p in _role_files()))
     assert prefixed >= 20
 
 
 def test_the_prefix_scan_catches_a_foreign_prefix() -> None:
-    """負面對照：上面的掃描抓得到別的網域的 label。"""
+    """Negative control: the scan above catches a label of another domain."""
     key = re.compile(r"(?<![\w.-])([a-z0-9.-]+\.[a-z]{2,}/[A-Za-z0-9._-]+)\s*[:'\"]")
     assert key.findall("    example.gc/managed-by: x") == ["example.gc/managed-by"]
     assert key.findall("    gh-self-runner/managed-by: x") == []
 
 
 # ---------------------------------------------------------------------------
-# 觀測元件
+# Observability components
 # ---------------------------------------------------------------------------
 
 
@@ -156,7 +164,7 @@ def test_the_grafana_admin_secret_follows_infra_managed_by() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 共用池
+# Shared pool
 # ---------------------------------------------------------------------------
 
 

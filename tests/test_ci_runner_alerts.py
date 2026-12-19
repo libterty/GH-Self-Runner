@@ -1,11 +1,14 @@
-"""CI runner 的 Grafana 告警規則：檔案格式、provision 進 Grafana 的方式、查詢引用的事件。
+"""Grafana alert rules for the CI runner: file format, how they are provisioned into Grafana,
+and the events the queries reference.
 
-規格見 docs/spec/observability.md#ci-alerts-and-dashboard。
-規則在 roles/github_runner/templates/ci-runner-alerts.yaml.j2
-（Jinja 模板，repo 清單來自 github_runner_repos），由 github_runner role 放進帶 label 的
-ConfigMap，Grafana 的 alerts sidecar 收進 provisioning 目錄（ConfigMap 的模板、移除流程見
-test_ci_grafana.py）。UI 上改了存不回去。
-不設 contact point、不改 notification policy。
+The spec is docs/spec/observability.md#ci-alerts-and-dashboard.
+The rules are in roles/github_runner/templates/ci-runner-alerts.yaml.j2
+(a Jinja template; the repo list comes from github_runner_repos). The github_runner role puts them
+into a labeled
+ConfigMap, and Grafana's alerts sidecar loads them into the provisioning directory (for the
+ConfigMap template and the removal flow see
+test_ci_grafana.py). Edits made in the UI cannot be saved back.
+No contact point is set and the notification policy is not changed.
 """
 
 from __future__ import annotations
@@ -42,7 +45,8 @@ EXPECTED_UIDS = {
     "ci-runner-queue-slo",
     "ci-runner-pod-unschedulable",
 }
-# listener 印的事件：只從 listener container 讀，理由同探測（runner 的 stdout 是 job 的輸出）
+# Events printed by the listener: read only from the listener container, for the same reason as the
+# probe (the runner's stdout is the job's output)
 LISTENER_EVENTS = {"slot_repo_capped", "repo_slots", "pod_unschedulable"}
 PAUSED_UID = "ci-runner-queue-slo"
 
@@ -71,14 +75,14 @@ def _exprs(rule: dict[str, Any]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 檔案格式
+# File format
 # ---------------------------------------------------------------------------
 
 
 def test_the_file_is_a_grafana_file_provisioning_document_with_only_rule_groups() -> None:
     document = _load()
     assert document["apiVersion"] == 1
-    # 沒有 contact point、notification policy、mute timing、template
+    # No contact point, notification policy, mute timing or template
     assert set(document) == {"apiVersion", "groups"}
     assert document["groups"]
     for group in document["groups"]:
@@ -91,7 +95,7 @@ def test_the_file_is_a_grafana_file_provisioning_document_with_only_rule_groups(
 
 def test_the_rules_are_the_four_expected_ones_with_unique_uids() -> None:
     uids = [r["uid"] for r in _rules()]
-    print(f"規則 {len(uids)} 條：{uids}")
+    print(f"{len(uids)} rules: {uids}")
     assert len(uids) == len(set(uids))
     assert set(uids) == EXPECTED_UIDS
 
@@ -109,9 +113,11 @@ def test_the_rule_file_is_the_only_one_for_provisioning() -> None:
 
 @pytest.mark.parametrize("uid", sorted(EXPECTED_UIDS))
 def test_every_rule_turns_no_data_and_errors_into_alerting(uid: str) -> None:
-    """No Data 設成 Normal 的話，探測停了、log 沒進 Loki，告警都顯示正常，沒有任何東西報錯。
+    """If No Data is set to Normal, then when the probe stops and logs stop reaching Loki,
+    every alert shows normal and nothing reports an error.
 
-    暫停的那條不會評估，這兩個值暫時沒有作用，但仍寫成 Alerting，取消暫停時不會變成靜默。
+    A paused rule is not evaluated, so these two values have no effect for now, but they are still
+    written as Alerting so that unpausing does not turn them silent.
     """
     rule = _by_uid(uid)
     assert rule["noDataState"] == "Alerting"
@@ -129,7 +135,8 @@ def test_every_rule_has_the_fields_grafana_requires(uid: str) -> None:
 
 
 def test_only_the_queue_slo_and_job_stuck_rules_are_paused() -> None:
-    """job_stuck 還沒有程式印，先暫停，免得告警頁出現一條永遠 Normal、看起來健康的規則。"""
+    """No code prints job_stuck yet, so it is paused, to keep the alert page from showing a rule
+    that is always Normal and looks healthy."""
     paused = {r["uid"] for r in _rules() if r.get("isPaused") is True}
     assert paused == {PAUSED_UID, "ci-runner-job-stuck"}
     for rule in _rules():
@@ -156,7 +163,7 @@ def test_every_query_asks_loki_and_every_expression_chain_ends_at_the_condition(
 
 
 # ---------------------------------------------------------------------------
-# 查詢引用的事件名稱與欄位，都在合約裡
+# The event names and fields the queries reference are all in the contract
 # ---------------------------------------------------------------------------
 
 
@@ -174,12 +181,12 @@ def test_the_contract_checker_catches_a_misnamed_event_or_field() -> None:
     )
     assert contract_violations(good) == []
     misnamed = good.replace("probe_sample", "probe_samples")
-    assert "未知事件 probe_samples" in contract_violations(misnamed)
-    assert contract_violations(good.replace("by (repo)", "by (reop)")) == ["未知欄位 reop"]
-    # queue_seconds 是 job_queue_time 的欄位，job_stuck 沒有
+    assert "unknown event probe_samples" in contract_violations(misnamed)
+    assert contract_violations(good.replace("by (repo)", "by (reop)")) == ["unknown field reop"]
+    # queue_seconds is a field of job_queue_time, job_stuck does not have it
     assert contract_violations(
         '{namespace="ci-runners"} | json | event="job_stuck" | unwrap queue_seconds'
-    ) == ["未知欄位 queue_seconds"]
+    ) == ["unknown field queue_seconds"]
 
 
 def test_every_query_selects_the_ci_runners_namespace() -> None:
@@ -189,8 +196,9 @@ def test_every_query_selects_the_ci_runners_namespace() -> None:
 
 
 def test_the_probe_queries_read_the_probe_container() -> None:
-    """探測程式印的事件只從 probe container 讀：runner Pod 的 stdout 是 job 的輸出，
-    job 印一行假 JSON 就能觸發告警或汙染排隊時間。"""
+    """Probe events are read only from the probe container: the runner Pod's stdout is the job's
+    output,
+    and a job that prints one line of fake JSON could trigger an alert or pollute the queue time."""
     for uid in ("ci-runner-probe-failing", "ci-runner-probe-cycle-missing", "ci-runner-queue-slo"):
         for expr in _exprs(_by_uid(uid)):
             assert 'container="probe"' in expr, expr
@@ -207,7 +215,7 @@ def test_the_unschedulable_rule_fires_on_any_event_in_15_minutes_and_is_zero_oth
     rule = _by_uid("ci-runner-pod-unschedulable")
     (expr,) = _exprs(rule)
     assert 'event="pod_unschedulable"' in expr and "[15m]" in expr
-    assert expr.rstrip().endswith("or vector(0)"), "沒有事件時要是 0，不是 No Data"
+    assert expr.rstrip().endswith("or vector(0)"), "with no events it must be 0, not No Data"
     assert _threshold(rule) == {"type": "gt", "params": [0]}
 
 
@@ -215,14 +223,14 @@ HEALTHY = 'result=~"success|covered"'
 
 
 def test_the_probe_success_value_is_a_contract_result() -> None:
-    """covered：這一輪沒探測，因為真實 job 已經在共用池上跑過。"""
+    """covered: this round was not probed because a real job had already run on the shared pool."""
     assert {"success", "covered"} <= PROBE_RESULTS
     for expr in _exprs(_by_uid("ci-runner-probe-failing")):
         assert HEALTHY in expr or "result" not in fields_in(expr)
 
 
 # ---------------------------------------------------------------------------
-# 各條規則
+# Individual rules
 # ---------------------------------------------------------------------------
 
 
@@ -233,7 +241,8 @@ def _threshold(rule: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_the_probe_failing_rule_counts_successes_per_repo_over_three_rounds() -> None:
-    """探測每 5 分鐘一輪，3 輪 = 15 分鐘（暫定）。這段時間沒有任何 success 或 covered 就 Firing。"""
+    """The probe runs every 5 minutes, 3 rounds = 15 minutes (provisional). With no success or
+    covered during that time, it fires."""
     rule = _by_uid("ci-runner-probe-failing")
     (query,) = _queries(rule)
     expr = query["model"]["expr"]
@@ -246,7 +255,8 @@ def test_the_probe_failing_rule_counts_successes_per_repo_over_three_rounds() ->
     assert rule["for"] == "0s"
 
 
-# label_replace(vector(0), "repo", "<owner/name>", "", "")：每個該有探測的 repo 一條值為 0 的 series
+# label_replace(vector(0), "repo", "<owner/name>", "", ""): one series of value 0 for every repo
+# that should have a probe
 _ZERO_SERIES = re.compile(
     r'label_replace\(\s*vector\(0\)\s*,\s*"repo"\s*,\s*"([^"]+)"\s*,\s*""\s*,\s*""\s*\)'
 )
@@ -262,16 +272,18 @@ def _probe_failing_expr(repos: list[dict[str, str]] | None = None) -> str:
 
 
 def _owner_name(repos: list[dict[str, str]]) -> set[str]:
-    """探測樣本的 repo 欄位是 owner/name。
+    """The repo field of a probe sample is owner/name.
 
-    跟 ci-probe.yaml.j2 組 PROBE_REPOS 的算法一樣，從 url 取。
+    Taken from the url, with the same algorithm as ci-probe.yaml.j2 uses to build PROBE_REPOS.
     """
     return {re.sub(r"^https://github[.]com/", "", repo["url"]) for repo in repos}
 
 
 def _evaluate_probe_failing(expr: str, successes: dict[str, int]) -> dict[str, bool]:
-    """照 LogQL 的 `or` 語意算每個 repo 是否 Firing：左邊是有 success 的 repo 的計數，
-    右邊補上左邊沒有的 repo，值為 0。successes 裡次數為 0 的 repo 在 Loki 裡根本不會有 series。"""
+    """Compute, following LogQL's `or` semantics, whether each repo is Firing: the left side is the
+    counts of repos that have a success,
+    the right side adds the repos missing on the left, with value 0. A repo with count 0 in
+    successes never has a series in Loki at all."""
     series = {repo: float(n) for repo, n in successes.items() if n > 0}
     for repo in _ZERO_SERIES.findall(expr):
         series.setdefault(repo, 0.0)
@@ -280,20 +292,24 @@ def _evaluate_probe_failing(expr: str, successes: dict[str, int]) -> dict[str, b
 
 @pytest.mark.parametrize("count", [1, 2])
 def test_the_probe_failing_rule_has_a_zero_series_for_every_configured_repo(count: int) -> None:
-    """Grafana 的 No Data 要所有 series 都空才觸發。只靠 `sum by (repo)` 的話，一個 repo 不再產生
-    probe_sample（ci-probe.yml 不見、PROBE_REPOS 少了它）而其他 repo 正常時，那個 repo 的 series
-    直接消失，什麼都不會響。所以每個 repo 各補一條 0，清單由 github_runner_repos 渲染出來。"""
+    """Grafana's No Data fires only when every series is empty. With `sum by (repo)` alone, when one
+    repo stops producing
+    probe_sample (ci-probe.yml is gone, or PROBE_REPOS lost it) while the other repos are fine, that
+    repo's series
+    just disappears and nothing alerts. So each repo gets its own 0, and the list is rendered from
+    github_runner_repos."""
     repos = SAMPLE_REPOS[:count]
     expr = _probe_failing_expr(repos)
     found = _ZERO_SERIES.findall(expr)
-    print(f"規則裡的 repo {len(found)} 個：{sorted(found)}；github_runner_repos {count} 個")
-    print(f"渲染出的 expr：{expr}")
+    print(f"repos in the rule: {len(found)}: {sorted(found)}; github_runner_repos: {count}")
+    print(f"rendered expr: {expr}")
     assert len(found) == count
     assert set(found) == _owner_name(repos)
 
 
 def test_the_rendered_alerts_do_not_depend_on_a_hardcoded_repo() -> None:
-    """換一份清單，規則裡的 repo 就跟著換；清單是空的時候一條零 series 都沒有。"""
+    """Change the list and the repos in the rule change with it; when the list is empty there is not
+    a single zero series."""
     other = [{"name": "zzz", "url": "https://github.com/acme/zzz"}]
     assert _ZERO_SERIES.findall(_probe_failing_expr(other)) == ["acme/zzz"]
     assert _ZERO_SERIES.findall(_probe_failing_expr([])) == []
@@ -305,21 +321,23 @@ def test_a_repo_without_any_probe_sample_fires_while_the_others_are_healthy() ->
     repos = sorted(_owner_name(SAMPLE_REPOS))
     missing, *healthy = repos
     state = _evaluate_probe_failing(expr, {repo: 3 for repo in healthy})
-    print(f"評估 {len(state)} 個 repo，Firing：{sorted(r for r, f in state.items() if f)}")
+    print(f"evaluated {len(state)} repos, Firing: {sorted(r for r, f in state.items() if f)}")
     assert set(state) == set(repos)
     assert state[missing] is True
     assert not any(state[repo] for repo in healthy)
 
 
 def test_every_repo_fires_when_there_are_no_probe_samples_at_all() -> None:
-    """探測全停時查詢不是空的（每個 repo 都有 0），由門檻而不是 No Data 進入 Firing。"""
+    """When the probe is fully stopped the query is not empty (every repo has a 0), so the
+    threshold, not No Data, brings it to Firing."""
     state = _evaluate_probe_failing(_probe_failing_expr(SAMPLE_REPOS), {})
     assert set(state) == _owner_name(SAMPLE_REPOS)
     assert all(state.values())
 
 
 def test_the_zero_series_matcher_recognises_a_missing_repo() -> None:
-    """模型本身的檢查：沒有補 0 的 repo 不會出現在結果裡，上面的測試才有意義。"""
+    """A check of the model itself: a repo without the zero fill does not show up in the result,
+    which is what makes the tests above meaningful."""
     expr = 'sum by (repo) (count_over_time({namespace="ci-runners"} | json [15m]))'
     assert _evaluate_probe_failing(expr, {"o/a": 0, "o/b": 2}) == {"o/b": False}
     with_zero = expr + ' or label_replace(vector(0), "repo", "o/a", "", "")'
@@ -333,7 +351,8 @@ def test_the_probe_cycle_rule_fires_when_no_cycle_shows_up_in_20_minutes() -> No
     assert 'event="probe_cycle"' in expr
     assert "[20m]" in expr
     assert query["relativeTimeRange"]["from"] >= 20 * 60
-    # 一輪都沒有時查詢回空，由 No Data → Alerting 達成；有的話 >= 1 就是 Normal
+    # When there is no round at all the query returns empty, and No Data -> Alerting handles it;
+    # when there is, >= 1 is Normal
     assert _threshold(rule) == {"type": "lt", "params": [1]}
     assert rule["noDataState"] == "Alerting"
 
@@ -343,7 +362,8 @@ def test_the_job_stuck_rule_fires_on_the_job_stuck_event() -> None:
     (query,) = _queries(rule)
     expr = query["model"]["expr"]
     assert 'event="job_stuck"' in expr
-    # 沒有卡住的 job 時查詢仍要回 0，不然正常狀態會是 No Data → Alerting
+    # The query must still return 0 when no job is stuck, otherwise the normal state would be No
+    # Data -> Alerting
     assert "vector(0)" in expr
     assert _threshold(rule) == {"type": "gt", "params": [0]}
     assert "No code emits" in rule["annotations"]["description"]
@@ -365,7 +385,8 @@ def test_the_queue_slo_rule_is_paused_and_uses_p95_of_queue_seconds() -> None:
 
 
 # ---------------------------------------------------------------------------
-# provision 進 Grafana：Grafana 這一側只有 alerts sidecar，沒有任何規則在 chart 的 values 裡
+# Provisioned into Grafana: on Grafana's side there is only the alerts sidecar, and no rule is in
+# the chart's values
 # ---------------------------------------------------------------------------
 
 
@@ -389,7 +410,7 @@ def test_the_grafana_values_carry_no_rules_only_the_alerts_sidecar() -> None:
     assert sidecar["label"] == group_vars("lgtm.yml")["lgtm_grafana_alert_label"]
     assert sidecar["labelValue"] == "true"
     assert sidecar["resource"] == "configmap"
-    # 規則的內容不在 values 裡
+    # The rule content is not in the values
     assert "ci-runner" not in json.dumps(values["sidecar"]["alerts"]).replace("gh-self-runner", "")
 
 

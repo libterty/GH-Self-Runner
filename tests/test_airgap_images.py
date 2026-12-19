@@ -1,7 +1,8 @@
-"""airgap_images role：tarball 驗 sha256 後匯入 containerd，每個映像都確認 digest。
+"""airgap_images role: import tarballs into containerd after sha256 verification, and check the
+digest of every image.
 
-airgap_images_list 必填、檔案放 infra_deploy_dir。
-bundle 本身（skopeo、buildx、SHA256SUMS 的產生）的測試在 test_bundle.py。
+airgap_images_list is required, and the files live in infra_deploy_dir.
+Tests for the bundle itself (skopeo, buildx, SHA256SUMS generation) are in test_bundle.py.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ Task = dict[str, Any]
 
 def _named(tasks: list[Task], prefix: str) -> Task:
     matches = [t for t in tasks if t["name"].startswith(prefix)]
-    assert len(matches) == 1, f"{prefix!r} 找到 {len(matches)} 個"
+    assert len(matches) == 1, f"{prefix!r} matched {len(matches)} times"
     return matches[0]
 
 
@@ -38,7 +39,7 @@ def _names(tasks: list[Task]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 變數：清單必填
+# Variables: the list is required
 # ---------------------------------------------------------------------------
 
 
@@ -62,7 +63,8 @@ def test_a_missing_or_empty_list_stops_before_anything_is_read() -> None:
     assert not passes()
     assert not passes(airgap_images_list=[])
     assert not passes(airgap_images_list=[], airgap_images_built_records=[])
-    # 只匯入 bundle.yml 建的映像（CI runner）時，第三方清單可以是空的
+    # When only images built by bundle.yml (the CI runner) are imported, the third-party list may be
+    # empty
     assert passes(airgap_images_list=[], airgap_images_built_records=["ci-runner-image"])
     assert "airgap_images_list" in check["ansible.builtin.assert"]["fail_msg"]
 
@@ -86,7 +88,8 @@ def test_the_import_loop_is_the_third_party_list_then_the_built_images() -> None
 
 
 def test_the_built_images_come_from_their_record_files_and_are_off_by_default() -> None:
-    """紀錄檔是 bundle.yml 寫的「名稱:tag」；預設一個都不讀，只給第三方清單的呼叫端不受影響。"""
+    """The record file holds "name:tag" lines written by bundle.yml; by default none are read, so
+    callers passing only the third-party list are unaffected."""
     defaults = load_yaml(AIRGAP / "defaults" / "main.yml")
     assert defaults["airgap_images_built_records"] == []
     tasks = tasks_in(MAIN)
@@ -104,13 +107,13 @@ def test_the_built_images_come_from_their_record_files_and_are_off_by_default() 
         lookup=lambda kind, path: "gh-self-runner-runner:2.338.2-0123456789ab\n",
     )
     assert rendered == [{"ref": "docker.io/library/gh-self-runner-runner:2.338.2-0123456789ab"}]
-    # 這些映像沒有 digest：check_digest 只看 airgap_images_list
+    # These images have no digest: check_digest only looks at airgap_images_list
     check = next(t for t in tasks if "check_digest.yml" in dump(t))
     assert check["loop"] == "{{ airgap_images_list }}"
 
 
 # ---------------------------------------------------------------------------
-# 檔案放在 infra_deploy_dir
+# Files live in infra_deploy_dir
 # ---------------------------------------------------------------------------
 
 
@@ -134,7 +137,7 @@ def test_airgap_files_live_under_infra_deploy_dir() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 匯入與 digest 檢查
+# Import and digest check
 # ---------------------------------------------------------------------------
 
 
@@ -150,7 +153,8 @@ def test_import_verifies_sha256_before_importing_and_removes_the_tarball_last() 
     removing = first(r'"state": "absent"')
     assert check < importing < removing
     assert "-n k8s.io" in texts[importing] or "--namespace k8s.io" in texts[importing]
-    # digest 的檢查不在這裡：沒匯入的映像也要檢查，見 check_digest.yml
+    # The digest check is not here: images that were not imported must be checked too, see
+    # check_digest.yml
     assert not any(re.search(r"images (ls|list)", t) for t in texts)
 
 
@@ -172,7 +176,8 @@ def test_the_digest_is_checked_for_every_image_whether_or_not_it_was_imported() 
         < names.index(checking["name"])
     )
     assert listing["check_mode"] is False
-    # 匯入的 when 只在「還沒有這個 ref」時才跑；digest 檢查不能繼承這個條件：正式跑時每個映像都查
+    # The import's when only runs if the ref is not there yet; the digest check must not inherit
+    # that condition: on a real run every image is checked
     present = {"stdout_lines": ["docker.io/library/other:1"]}
     for ref in ("docker.io/library/other:1", "docker.io/library/new:1"):
         assert when_holds(
@@ -182,7 +187,7 @@ def test_the_digest_is_checked_for_every_image_whether_or_not_it_was_imported() 
             airgap_images_present=present,
             airgap_image={"ref": ref},
         ), ref
-    # 只查第三方映像（每一筆都有 digest），本機 build 的映像沒有 digest
+    # Only third-party images are checked (each has a digest); locally built images have none
     assert checking["loop"] == "{{ airgap_images_list }}"
 
 
@@ -210,7 +215,8 @@ def test_the_digest_comes_from_the_row_of_that_ref_not_from_a_substring() -> Non
     assert _actual_digest("docker.io/grafana/loki:3.6.0") == "sha256:aaaa"
     assert _actual_digest("docker.io/library/other:1") == "sha256:bbbb"
     assert _actual_digest("docker.io/library/missing:1") == ""
-    # 另一列的 digest 欄位剛好等於我們要的 digest：舊寫法（整份輸出含字串）會誤判為通過
+    # Another row's digest column happens to equal the digest we want: the old form (the whole
+    # output contains the string) would wrongly pass
     assert _actual_digest("docker.io/library/other:1") != "sha256:aaaa"
 
 
@@ -227,7 +233,7 @@ def test_a_digest_mismatch_removes_the_ref_and_then_fails() -> None:
                 airgap_images_actual_digest=actual,
                 airgap_image={"digest": "sha256:aaaa"},
             ) is (not expected_ok), (actual, task["name"])
-    # ref 已存在但 digest 不同：用 ref 刪掉，下一輪才會重新匯入
+    # The ref exists but the digest differs: delete it by ref so the next run re-imports it
     assert "{{ airgap_image.ref }}" in remove["ansible.builtin.command"]["argv"]
 
 
@@ -266,8 +272,9 @@ def test_bundle_dir_is_a_group_var() -> None:
 
 
 # ---------------------------------------------------------------------------
-# digest 名稱：ctr images import 只建 name:tag，Pod 寫 name:tag@sha256 時 CRI 要靠
-# name@sha256 這筆名稱才找得到映像，否則 ErrImageNeverPull（實際遇到過）
+# Digest name: ctr images import only creates name:tag, and when a Pod writes name:tag@sha256 the
+# CRI finds the image only through
+# the name@sha256 entry, otherwise ErrImageNeverPull (seen in practice)
 # ---------------------------------------------------------------------------
 
 
@@ -279,7 +286,8 @@ def test_each_image_gets_its_digest_name_after_the_digest_check() -> None:
     tasks = _digest_tasks()
     tag = _named(tasks, "Give the digest name to")
     stop = next(t for t in tasks if module_of(t) == "ansible.builtin.fail")
-    # digest 對了才補名稱：不能替一個內容不對的映像掛上釘的 digest
+    # Add the name only after the digest is right: never attach the pinned digest to an image with
+    # the wrong content
     assert _names(tasks).index(stop["name"]) < _names(tasks).index(tag["name"])
     argv = tag["ansible.builtin.command"]["argv"]
     assert argv[:6] == ["k3s", "ctr", "--namespace", "k8s.io", "images", "tag"]
@@ -306,7 +314,7 @@ def test_the_digest_name_is_repo_at_digest_and_found_by_exact_row() -> None:
     name, present = _digest_name("docker.io/library/other:1", "sha256:bbbb", SAMPLE_LS)
     assert name == "docker.io/library/other@sha256:bbbb"
     assert not present
-    # registry 帶 port 時只切最後一個冒號
+    # When the registry has a port, split only on the last colon
     name, _ = _digest_name("registry.local:5000/x/y:v1", "sha256:dddd", SAMPLE_LS)
     assert name == "registry.local:5000/x/y@sha256:dddd"
 
@@ -319,7 +327,8 @@ def test_the_digest_name_is_added_only_when_missing() -> None:
 
 
 # ---------------------------------------------------------------------------
-# --check：叢集讀不到時跳過 containerd 的讀取；這次才要匯入的映像不查 digest
+# --check: when the cluster cannot be read, skip reading containerd; images that will only be
+# imported this run get no digest check
 # ---------------------------------------------------------------------------
 
 
@@ -337,9 +346,11 @@ def test_containerd_is_read_only_when_the_cluster_can_be_read() -> None:
 
 
 def test_a_dry_run_without_a_cluster_treats_every_image_as_missing() -> None:
-    """乾淨主機的 --check：清單沒讀，每個映像都走 import.yml，digest 不查。
+    """--check on a clean host: the list is not read, every image goes through import.yml, and no
+    digest is checked.
 
-    複製 tarball 在 dry-run 會顯示 changed，看得出正式跑時要匯入哪些。
+    Copying the tarball shows changed in a dry run, so you can see which images a real run would
+    import.
     """
     tasks = tasks_in(MAIN)
     importing = next(t for t in tasks if "import.yml" in dump(t))
@@ -360,7 +371,8 @@ def test_a_dry_run_without_a_cluster_treats_every_image_as_missing() -> None:
 
 
 def test_a_dry_run_skips_the_digest_only_of_images_it_would_import() -> None:
-    """叢集在的 --check：匯入沒有真的跑，新映像查 digest 一定不符；本來就在的照查。"""
+    """--check with the cluster present: the import does not really run, so a new image's digest
+    check must mismatch; images already there are still checked."""
     checking = next(t for t in tasks_in(MAIN) if "check_digest.yml" in dump(t))
     present = {"stdout_lines": ["docker.io/library/other:1"]}
 
@@ -378,7 +390,8 @@ def test_a_dry_run_skips_the_digest_only_of_images_it_would_import() -> None:
 
 
 def test_the_import_names_the_image_platform() -> None:
-    """ctr 預設只匯入主機架構的映像；arm64 主機上的 amd64 單一平台 tarball 會被濾掉。"""
+    """ctr imports only the host architecture's images by default; an amd64 single-platform tarball
+    on an arm64 host is filtered out."""
     task = next(
         t
         for t in tasks_in(ROLES / "airgap_images" / "tasks" / "import.yml")

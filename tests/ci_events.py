@@ -1,15 +1,16 @@
-"""CI scheduler 的 stdout 事件合約：探測程式與 listener 印的 JSON 事件。
+"""Stdout event contract of the CI scheduler: the JSON events printed by the probe and the listener.
 
-Grafana 告警與 dashboard 依這些事件名稱與欄位查 Loki。
-來源是平行開發時共用的合約。程式實作之後，這裡要跟程式的輸出一起核對。
-`job_stuck` 還沒有程式印，欄位是暫定。
+Grafana alerts and dashboards query Loki by these event names and fields.
+The source is the contract shared during parallel development. Once the code exists, check this file
+against its output.
+No code prints `job_stuck` yet, so its fields are provisional.
 """
 
 from __future__ import annotations
 
 import re
 
-# 所有事件都有的欄位
+# Fields every event has
 COMMON_FIELDS = {"event", "ts"}
 EVENT_FIELDS: dict[str, set[str]] = {
     "probe_sample": {
@@ -46,18 +47,19 @@ EVENT_FIELDS: dict[str, set[str]] = {
         "reason",
     },
     "reconcile_gap": {"repo", "from", "to"},
-    # listener 印的（container listener）
-    # 名額上限有變時：usage_ok 是這次讀不讀得到節點使用率（false 時上限降到最小值）
+    # Printed by the listener (container listener)
+    # When the slot cap changes: usage_ok says whether node usage could be read this time (when
+    # false the cap drops to the minimum)
     "capacity_limit": {"from", "to", "usage_ok"},
     "slot_repo_capped": {"repo", "held", "cap"},
     "repo_slots": {"repo", "held", "cap", "limit"},
     "pod_unschedulable": {"scale_set", "pod", "pending_seconds"},
     "pod_unschedulable_released": {"scale_set", "pod"},
-    # 暫定：還沒有程式印這個事件
+    # Provisional: no code prints this event yet
     "job_stuck": {"repo", "run_id", "run_attempt", "job_id", "runner"},
 }
 PROBE_RESULTS = {"success", "covered", "timeout", "dispatch_failed", "poll_failed", "id_mismatch"}
-# Alloy 加在 log 上的 Loki label（不是事件裡的欄位）
+# Loki labels that Alloy adds to the log (not fields of the event)
 STREAM_LABELS = {"namespace", "container", "pod"}
 
 _EVENT = re.compile(r'\|\s*event\s*=\s*"([a-z_]+)"')
@@ -71,7 +73,7 @@ def events_in(expr: str) -> set[str]:
 
 
 def fields_in(expr: str) -> set[str]:
-    """LogQL 引用的事件欄位：`| field="..."` 的篩選、`unwrap` 與 `by (...)` 的 label。"""
+    """Event fields referenced by LogQL: `| field="..."` filters, `unwrap` and `by (...)` labels."""
     found = set(_FIELD_FILTER.findall(expr)) | set(_UNWRAP.findall(expr))
     for group in _BY.findall(expr):
         found |= {label.strip() for label in group.split(",") if label.strip()}
@@ -79,12 +81,14 @@ def fields_in(expr: str) -> set[str]:
 
 
 def contract_violations(expr: str) -> list[str]:
-    """表達式裡不在合約內的事件名稱或欄位。事件不明時回報事件本身。"""
+    """Event names or fields in the expression that are not in the contract. If the event is
+    unknown, report the event itself."""
     events = events_in(expr)
-    problems = [f"未知事件 {e}" for e in sorted(events - EVENT_FIELDS.keys())]
+    problems = [f"unknown event {e}" for e in sorted(events - EVENT_FIELDS.keys())]
     allowed: set[str] = set(COMMON_FIELDS)
     for event in events & EVENT_FIELDS.keys():
         allowed |= EVENT_FIELDS[event]
-    # 同一條表達式裡不同事件的欄位各自核對太細；用聯集，但每個事件至少要有一個
-    problems += [f"未知欄位 {f}" for f in sorted(fields_in(expr) - allowed)]
+    # Checking each event's fields separately within one expression is too fine-grained; use the
+    # union, but require each event to have at least one
+    problems += [f"unknown field {f}" for f in sorted(fields_in(expr) - allowed)]
     return problems

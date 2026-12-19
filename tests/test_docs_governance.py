@@ -1,6 +1,7 @@
-"""文件治理：.githooks/pre-commit 與 scripts/docs-governance-prd.sh 的檔名鎖。
+"""Docs governance: the file-name lock of .githooks/pre-commit and scripts/docs-governance-prd.sh.
 
-在 tmp_path 建一個 git repo，把 hook 與腳本複製進去再跑，不碰真正的 repo。
+Build a git repo in tmp_path, copy the hook and scripts into it and run them there, without touching
+the real repo.
 """
 
 from __future__ import annotations
@@ -16,9 +17,10 @@ PRD = "docs/prd/2026-01-01-sample.md"
 ARCHIVED = "docs/prd/__ARCHIVED__/2026-01-01-sample.md"
 PRD_README = "docs/prd/README.md"
 
-# 每行內容都不一樣，封存時整份換掉，git 的改名偵測就認不出來，會拆成 D＋A 兩筆。
-ORIGINAL = "".join(f"原始內容第 {i} 行\n" for i in range(40))
-REWRITTEN = "".join(f"封存時改寫的第 {i} 行\n" for i in range(40))
+# Every line's content differs, and when archiving replaces the whole file, git's rename detection
+# cannot recognize it and splits it into a D plus an A.
+ORIGINAL = "".join(f"original content line {i}\n" for i in range(40))
+REWRITTEN = "".join(f"line {i} rewritten at archive time\n" for i in range(40))
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -64,7 +66,7 @@ def _lock(repo: Path, *base: str) -> subprocess.CompletedProcess[str]:
 
 
 def _archive(repo: Path, dest: str, content: str) -> None:
-    """把 PRD 搬到 dest 並換成 content，全部暫存起來。"""
+    """Move the PRD to dest, replace it with content, and stage everything."""
     _git(repo, "rm", "-q", PRD)
     _write(repo, dest, content)
     _git(repo, "add", dest)
@@ -84,7 +86,7 @@ def _assert_lock(repo: Path, *, allowed: bool, expected_status: str) -> None:
 
 def test_pre_commit_refuses_when_readme_has_unstaged_changes(repo: Path):
     readme = repo / PRD_README
-    dirty = readme.read_text() + "\n使用者還沒暫存的改動\n"
+    dirty = readme.read_text() + "\nchanges the user has not staged yet\n"
     readme.write_text(dirty)
     _write(repo, "docs/prd/2026-02-02-other.md", ORIGINAL)
     _git(repo, "add", "docs/prd/2026-02-02-other.md")
@@ -149,9 +151,9 @@ def _switched(rel: str, text: str) -> str:
     zh = rel.endswith(".zh-TW.md")
     stem = rel.rsplit("/", 1)[-1].removesuffix(".zh-TW.md").removesuffix(".md")
     line = (
-        f"[English](./{stem}.md) | **繁體中文**"
+        f"[English](./{stem}.md) | **\u7e41\u9ad4\u4e2d\u6587**"
         if zh
-        else f"**English** | [繁體中文](./{stem}.zh-TW.md)"
+        else f"**English** | [\u7e41\u9ad4\u4e2d\u6587](./{stem}.zh-TW.md)"
     )
     if text.startswith("---\n"):
         head, sep, rest = text[4:].partition("\n---\n")
@@ -188,7 +190,11 @@ def _spec_repo(repo: Path, *, status: str = "confirmed") -> Path:
     """Spec dir with README, an English spec and its zh-TW twin, plus one PRD."""
     _write(repo, f"{D}/spec/README.md", _readme("SPEC"))
     _write(repo, f"{D}/spec/ci.md", f"# CI spec\n\n## Overview\n\nText {TAG}\n")
-    _write(repo, f"{D}/spec/ci.zh-TW.md", f"# CI 規格\n\n## 概觀\n\n文字 {TAG}\n")
+    _write(
+        repo,
+        f"{D}/spec/ci.zh-TW.md",
+        f"# CI \u898f\u683c\n\n## \u6982\u89c0\n\n\u6587\u5b57 {TAG}\n",
+    )
     _write(repo, PRD, _prd_text(status))
     return repo
 
@@ -201,7 +207,7 @@ def _adr_text(status: str = "accepted", *, title: str = "Title", notes: str = "n
 def _adr_repo(repo: Path) -> Path:
     _write(repo, f"{D}/adr/README.md", _readme("ADR"))
     _write(repo, f"{D}/adr/0001-first.md", _adr_text(title="First"))
-    _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text(title="第一份"))
+    _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text(title="\u7b2c\u4e00\u4efd"))
     _write(repo, f"{D}/adr/0002-second.md", _adr_text(title="Second"))
     return repo
 
@@ -219,7 +225,7 @@ def test_adr_zh_tw_file_is_not_a_duplicate_number(repo: Path):
 
 def test_adr_zh_tw_status_must_match_english(repo: Path):
     _adr_repo(repo)
-    _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text("proposed", title="第一份"))
+    _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text("proposed", title="\u7b2c\u4e00\u4efd"))
 
     result = _run(repo, "adr", "validate")
 
@@ -229,7 +235,7 @@ def test_adr_zh_tw_status_must_match_english(repo: Path):
 
 def test_adr_zh_tw_notes_must_not_be_empty(repo: Path):
     _adr_repo(repo)
-    _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text(title="第一份", notes=""))
+    _write(repo, f"{D}/adr/0001-first.zh-TW.md", _adr_text(title="\u7b2c\u4e00\u4efd", notes=""))
 
     result = _run(repo, "adr", "validate")
 
@@ -239,7 +245,7 @@ def test_adr_zh_tw_notes_must_not_be_empty(repo: Path):
 
 def test_adr_zh_tw_without_english_file_fails(repo: Path):
     _adr_repo(repo)
-    _write(repo, f"{D}/adr/0003-third.zh-TW.md", _adr_text(title="第三份"))
+    _write(repo, f"{D}/adr/0003-third.zh-TW.md", _adr_text(title="\u7b2c\u4e09\u4efd"))
 
     result = _run(repo, "adr", "validate")
 
@@ -249,7 +255,7 @@ def test_adr_zh_tw_without_english_file_fails(repo: Path):
 
 def test_adr_dashboard_is_written_to_both_readmes(repo: Path):
     _adr_repo(repo)
-    _write(repo, f"{D}/adr/README.zh-TW.md", _readme("ADR", "說明"))
+    _write(repo, f"{D}/adr/README.zh-TW.md", _readme("ADR", "\u8aaa\u660e"))
 
     result = _run(repo, "adr", "dashboard")
 
@@ -259,8 +265,11 @@ def test_adr_dashboard_is_written_to_both_readmes(repo: Path):
     assert "| ADR | Title | Status | Outcome | Consequences |" in en
     assert "[0001](./0001-first.md) | First |" in en
     assert "[0002](./0002-second.md) | Second |" in en
-    assert "| ADR | 標題 | 狀態 | 結論 | 影響與備註 |" in zh
-    assert "[0001](./0001-first.zh-TW.md) | 第一份 |" in zh
+    assert (
+        "| ADR | \u6a19\u984c | \u72c0\u614b | \u7d50\u8ad6 | \u5f71\u97ff\u8207\u5099\u8a3b |"
+        in zh
+    )
+    assert "[0001](./0001-first.zh-TW.md) | \u7b2c\u4e00\u4efd |" in zh
     # No zh-TW twin yet: fall back to the English file instead of a dead link.
     assert "[0002](./0002-second.md) | Second |" in zh
     assert _run(repo, "adr", "check").returncode == 0
@@ -268,10 +277,10 @@ def test_adr_dashboard_is_written_to_both_readmes(repo: Path):
 
 def test_adr_check_fails_when_zh_tw_dashboard_is_stale(repo: Path):
     _adr_repo(repo)
-    _write(repo, f"{D}/adr/README.zh-TW.md", _readme("ADR", "說明"))
+    _write(repo, f"{D}/adr/README.zh-TW.md", _readme("ADR", "\u8aaa\u660e"))
     _run(repo, "adr", "dashboard")
     zh = repo / f"{D}/adr/README.zh-TW.md"
-    zh.write_text(zh.read_text().replace("第一份", "舊標題"))
+    zh.write_text(zh.read_text().replace("\u7b2c\u4e00\u4efd", "\u820a\u6a19\u984c"))
 
     result = _run(repo, "adr", "check")
 
@@ -365,7 +374,7 @@ def test_spec_rejects_tag_in_heading(repo: Path):
     en = repo / f"{D}/spec/ci.md"
     en.write_text(en.read_text() + f"\n## Later {TAG}\n")
     zh = repo / f"{D}/spec/ci.zh-TW.md"
-    zh.write_text(zh.read_text() + f"\n## 之後 {TAG}\n")
+    zh.write_text(zh.read_text() + f"\n## \u4e4b\u5f8c {TAG}\n")
 
     result = _run(repo, "spec", "check")
 
@@ -376,7 +385,7 @@ def test_spec_rejects_tag_in_heading(repo: Path):
 def test_spec_rejects_leftover_old_style_tag(repo: Path):
     _spec_repo(repo)
     en = repo / f"{D}/spec/ci.md"
-    en.write_text(en.read_text() + "\nOld `[待實作: 2026-01-01-sample]`\n")
+    en.write_text(en.read_text() + "\nOld `[\u5f85\u5be6\u4f5c: 2026-01-01-sample]`\n")
 
     result = _run(repo, "spec", "check")
 
@@ -387,7 +396,7 @@ def test_spec_rejects_leftover_old_style_tag(repo: Path):
 def test_spec_rejects_malformed_planned_tag(repo: Path):
     _spec_repo(repo)
     en = repo / f"{D}/spec/ci.md"
-    en.write_text(en.read_text() + "\nBad `[planned：2026-01-01-sample]`\n")
+    en.write_text(en.read_text() + "\nBad `[planned\uff1a2026-01-01-sample]`\n")
 
     result = _run(repo, "spec", "check")
 
@@ -427,7 +436,7 @@ def test_spec_requires_h1(repo: Path):
 
 def test_spec_dashboard_is_written_to_both_readmes(repo: Path):
     _spec_repo(repo)
-    _write(repo, f"{D}/spec/README.zh-TW.md", _readme("SPEC", "規格"))
+    _write(repo, f"{D}/spec/README.zh-TW.md", _readme("SPEC", "\u898f\u683c"))
 
     result = _run(repo, "spec")
 
@@ -437,8 +446,8 @@ def test_spec_dashboard_is_written_to_both_readmes(repo: Path):
     assert "| Domain file | Title | PRDs in progress |" in en
     assert "[`ci.md`](./ci.md) | CI spec |" in en
     assert "ci.zh-TW.md`](./ci.zh-TW.md)" not in en
-    assert "| 領域檔案 | 標題 | 施工中的 PRD |" in zh
-    assert "[`ci.zh-TW.md`](./ci.zh-TW.md) | CI 規格 |" in zh
+    assert "| \u9818\u57df\u6a94\u6848 | \u6a19\u984c | \u65bd\u5de5\u4e2d\u7684 PRD |" in zh
+    assert "[`ci.zh-TW.md`](./ci.zh-TW.md) | CI \u898f\u683c |" in zh
     assert "2026-01-01-sample" in en
     assert "2026-01-01-sample" in zh
     assert _run(repo, "spec", "check").returncode == 0
@@ -447,14 +456,14 @@ def test_spec_dashboard_is_written_to_both_readmes(repo: Path):
 def test_spec_messages_are_english(repo: Path):
     _spec_repo(repo, status="withdrawn")
     en = repo / f"{D}/spec/ci.md"
-    en.write_text(en.read_text() + "\nOld `[待實作: x]`\n")
+    en.write_text(en.read_text() + "\nOld `[\u5f85\u5be6\u4f5c: x]`\n")
 
     result = _run(repo, "spec", "check")
 
     assert result.returncode != 0
     assert "[error]" in result.stdout
     # The leftover old-style tag is echoed back, so only look at our own sentences.
-    own = "\n".join(line for line in result.stdout.splitlines() if "待實作" not in line)
+    own = "\n".join(line for line in result.stdout.splitlines() if "\u5f85\u5be6\u4f5c" not in line)
     assert not HAN.search(own + result.stderr)
 
 
@@ -480,7 +489,7 @@ def test_prd_accepts_every_english_status(repo: Path, status: str):
 
 
 def test_prd_rejects_old_chinese_status(repo: Path):
-    result = _prd_validate(repo, _prd_text("已確認"))
+    result = _prd_validate(repo, _prd_text("\u5df2\u78ba\u8a8d"))
 
     assert result.returncode != 0
     assert "status" in result.stdout
@@ -521,8 +530,8 @@ def test_prd_validate_rejects_zh_tw_file(repo: Path):
 
 def test_prd_check_rejects_zh_tw_file_but_allows_readme_and_playbook(repo: Path):
     _write(repo, PRD, _prd_text())
-    _write(repo, f"{D}/prd/README.zh-TW.md", _readme("PRD", "需求"))
-    _write(repo, f"{D}/prd/playbook.zh-TW.md", "# 手冊\n")
+    _write(repo, f"{D}/prd/README.zh-TW.md", _readme("PRD", "\u9700\u6c42"))
+    _write(repo, f"{D}/prd/playbook.zh-TW.md", "# \u624b\u518a\n")
     _run(repo, "prd", "dashboard")
     assert _run(repo, "prd", "check").returncode == 0
 
@@ -536,7 +545,7 @@ def test_prd_check_rejects_zh_tw_file_but_allows_readme_and_playbook(repo: Path)
 
 def test_prd_dashboard_is_written_to_both_readmes(repo: Path):
     _write(repo, f"{D}/prd/README.md", _readme("PRD"))
-    _write(repo, f"{D}/prd/README.zh-TW.md", _readme("PRD", "需求"))
+    _write(repo, f"{D}/prd/README.zh-TW.md", _readme("PRD", "\u9700\u6c42"))
     _write(repo, PRD, _prd_text("partially-implemented"))
 
     result = _run(repo, "prd", "dashboard")
@@ -548,7 +557,7 @@ def test_prd_dashboard_is_written_to_both_readmes(repo: Path):
     assert "| Date | Title | File |" in en
     assert "| 2026-01-01 | Sample |" in en
     assert "### partially-implemented" in zh
-    assert "| 日期 | 標題 | 檔案 |" in zh
+    assert "| \u65e5\u671f | \u6a19\u984c | \u6a94\u6848 |" in zh
     assert _run(repo, "prd", "check").returncode == 0
 
 
@@ -613,7 +622,7 @@ def test_adr_template_is_valid_once_its_date_is_filled_in(repo: Path):
 
 def test_spec_template_is_valid_once_its_comments_are_removed(repo: Path):
     _write(repo, f"{D}/spec/sample.md", COMMENT.sub("", _template("spec")))
-    _write(repo, f"{D}/spec/sample.zh-TW.md", "# 範例\n")
+    _write(repo, f"{D}/spec/sample.zh-TW.md", "# \u7bc4\u4f8b\n")
     _run(repo, "spec")  # regenerate the dashboard so that only the template is under test
 
     result = _run(repo, "spec", "check")
@@ -634,11 +643,11 @@ def test_index_pages_have_dashboard_markers_and_switch_lines(kind: str):
     for text in (en, zh):
         assert f"<!-- BEGIN_{marker}_DASHBOARD -->" in text
         assert f"<!-- END_{marker}_DASHBOARD -->" in text
-    assert "**English** | [繁體中文](./README.zh-TW.md)" in en
-    assert "[English](./README.md) | **繁體中文**" in zh
+    assert "**English** | [\u7e41\u9ad4\u4e2d\u6587](./README.zh-TW.md)" in en
+    assert "[English](./README.md) | **\u7e41\u9ad4\u4e2d\u6587**" in zh
     # Page titles in the generated dashboard stay Chinese until their pages are translated.
     prose = re.sub(r"<!-- BEGIN_.*?<!-- END_\w+ -->", "", en, flags=re.DOTALL)
-    assert not HAN.search(prose.replace("[繁體中文]", ""))
+    assert not HAN.search(prose.replace("[\u7e41\u9ad4\u4e2d\u6587]", ""))
 
 
 # --- pre-commit hook ---
@@ -646,7 +655,7 @@ def test_index_pages_have_dashboard_markers_and_switch_lines(kind: str):
 
 def test_pre_commit_refuses_when_zh_tw_readme_has_unstaged_changes(repo: Path):
     zh = f"{D}/prd/README.zh-TW.md"
-    _write(repo, zh, _readme("PRD", "需求"))
+    _write(repo, zh, _readme("PRD", "\u9700\u6c42"))
     _git(repo, "add", zh)
     _git(repo, "commit", "-q", "-m", "zh readme")
     (repo / zh).write_text((repo / zh).read_text() + "\nunstaged\n")
@@ -663,7 +672,7 @@ def test_pre_commit_refuses_when_zh_tw_readme_has_unstaged_changes(repo: Path):
 
 def test_pre_commit_refuses_untracked_zh_tw_readme(repo: Path):
     zh = f"{D}/prd/README.zh-TW.md"
-    _write(repo, zh, _readme("PRD", "需求") + "\ndraft\n")
+    _write(repo, zh, _readme("PRD", "\u9700\u6c42") + "\ndraft\n")
     _write(repo, f"{D}/prd/2026-02-02-other.md", _prd_text())
     _git(repo, "add", f"{D}/prd/2026-02-02-other.md")
 
@@ -681,13 +690,15 @@ def test_pre_commit_stages_regenerated_zh_tw_readmes(repo: Path):
     for rel in (f"{D}/prd/README", f"{D}/spec/README", f"{D}/adr/README"):
         marker = rel.split("/")[1].upper()
         _write(repo, f"{rel}.md", _switched(f"{rel}.md", _readme(marker)))
-        _write(repo, f"{rel}.zh-TW.md", _switched(f"{rel}.zh-TW.md", _readme(marker, "說明")))
-    for rel, title in (("0001-first", "First"), ("0001-first.zh-TW", "第一份")):
+        _write(
+            repo, f"{rel}.zh-TW.md", _switched(f"{rel}.zh-TW.md", _readme(marker, "\u8aaa\u660e"))
+        )
+    for rel, title in (("0001-first", "First"), ("0001-first.zh-TW", "\u7b2c\u4e00\u4efd")):
         _write(repo, f"{D}/adr/{rel}.md", _switched(f"{rel}.md", _adr_text(title=title)))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "readmes", "--no-verify")
     _write(repo, f"{D}/prd/2026-02-02-other.md", _prd_text())
-    for rel, title in (("0002-second", "Second"), ("0002-second.zh-TW", "第二份")):
+    for rel, title in (("0002-second", "Second"), ("0002-second.zh-TW", "\u7b2c\u4e8c\u4efd")):
         _write(repo, f"{D}/adr/{rel}.md", _switched(f"{rel}.md", _adr_text(title=title)))
     _git(repo, "add", f"{D}/prd/2026-02-02-other.md", f"{D}/adr")
 
