@@ -1,62 +1,66 @@
-# PRD（需求文件）
+**English** | [繁體中文](./README.zh-TW.md)
 
-PRD 記錄**一次變更要做什麼、不做什麼、怎樣算做完**。它是一份需求提案，不描述系統現況：現況在 [`../spec/`](../spec/)，決策理由在 [`../adr/`](../adr/)。
+# PRD (product requirements)
 
-PRD 定案（「已確認」）之後不再改需求內容，需求變了就開一份新的 PRD。定案後只能改兩樣東西：frontmatter 的 status，以及 `align-spec` 收尾時註明哪些已完成、哪些還沒做。
+A PRD records **what one change will do, what it will not do, and what counts as done**. It is a requirements proposal, not a description of the current system: the current system is in [`../spec/`](../spec/), the reasons behind decisions are in [`../adr/`](../adr/).
 
-## 建檔
+PRDs are written in English only; there is no `.zh-TW.md` translation of a PRD. Only this README and the [playbook](./playbook.md) have a Traditional Chinese page.
 
-- 用 `create-prd` skill 建立，或複製 [`_template.md`](./_template.md)。提問清單與邊界審查見 [`playbook.md`](./playbook.md)。
-- 檔名 `YYYY-MM-DD-<kebab-case>.md`，日期是建檔日。**檔名是主鍵，建立後不能改名也不能刪除**：spec、ADR、其他 PRD 都用檔名指向它，改了不會報錯，只會留下死連結。寫錯要作廢就把 status 改成「已廢止」。
-- 送出前跑 `bash scripts/docs-governance-prd.sh validate <檔案>`。
+Once a PRD is confirmed, its requirements are not edited again. If the requirements change, open a new PRD. Only two things may change after confirmation: the frontmatter status, and the note `align-spec` adds at the end saying what is done and what is not.
 
-## 狀態
+## Adding a PRD
 
-status 寫在 frontmatter，只有五種值：
+- Create it with the `create-prd` skill, or copy [`_template.md`](./_template.md). The question list and the boundary review are in [`playbook.md`](./playbook.md).
+- File name `YYYY-MM-DD-<kebab-case>.md`, where the date is the day you create it. **The file name is the primary key; after creation it cannot be renamed or deleted.** Specs, ADRs and other PRDs point to it by file name, and a rename raises no error, it only leaves dead links. To retract a PRD, set its status to `withdrawn`.
+- Before you submit, run `bash scripts/docs-governance-prd.sh validate <file>`.
 
-| status | 意思 | 檔案在哪 |
+## Status
+
+The status lives in the frontmatter and has exactly five values:
+
+| status | Meaning | Where the file is |
 |---|---|---|
-| `草稿` | 還在釐清需求 | 根目錄 |
-| `已確認` | 需求提出者已定案，可以跑 `prd-to-spec` 把行為寫進 spec | 根目錄 |
-| `部分已實作` | 一部分上線、其餘的 spec 段落仍掛著施工標籤 | 根目錄 |
-| `已實作` | 全部 merge，驗收條件都驗過（包在功能開關後面的，在開關打開的環境驗過即可），`align-spec` 收尾時標記 | 同一次異動搬進 `__ARCHIVED__/` |
-| `已廢止` | 實作前就被取代或取消；在文件頂端寫明被哪份取代 | 不會再有人動它時搬進 `__ARCHIVED__/` |
+| `draft` | Requirements are still being clarified | Top level |
+| `confirmed` | The requester has signed off; `prd-to-spec` can write the behavior into a spec | Top level |
+| `partially-implemented` | Part of it is live and the remaining spec passages still carry planned tags | Top level |
+| `implemented` | Everything is merged and every acceptance criterion is verified (for work behind a feature switch, verified in an environment where the switch is on). Set by `align-spec` when it wraps up | Moved into `__ARCHIVED__/` in the same change |
+| `withdrawn` | Replaced or cancelled before it was built; say at the top which PRD replaced it | Moved into `__ARCHIVED__/` once nobody will touch it again |
 
-根目錄只放還沒結案的 PRD，所以根目錄的檔案清單就是待辦清單。
+Only PRDs that are not finished stay at the top level, so the file list there is the to-do list.
 
-## 搬進 `__ARCHIVED__/` 要順手做的事
+## What to do when you move a PRD into `__ARCHIVED__/`
 
-封存用 `git mv docs/prd/<名>.md docs/prd/__ARCHIVED__/<名>.md`，**檔名要一模一樣**。檔名鎖只放行「原檔名多一層 `__ARCHIVED__/`」這一種搬法，順手改名或搬到更深的目錄會被擋下。
+Archive with `git mv docs/prd/<name>.md docs/prd/__ARCHIVED__/<name>.md`, and **keep the file name exactly the same**. The filename lock allows only "the same name one level down in `__ARCHIVED__/`"; renaming while moving, or moving into a deeper directory, is blocked.
 
-搬一層之後，所有用路徑指向它的地方都要改：
+After the move one level down, update every place that points to it by path:
 
-| 引用來源 | 舊 | 新 |
+| Reference from | Old | New |
 |---|---|---|
-| `docs/` 底下其他目錄（`spec/`、`adr/`、`operations/`…） | `../prd/<名>.md` | `../prd/__ARCHIVED__/<名>.md` |
-| `docs/prd/` 根目錄的其他 PRD | `./<名>.md` | `./__ARCHIVED__/<名>.md` |
-| 程式碼註解、測試、腳本（從 repo 根算） | `docs/prd/<名>.md` | `docs/prd/__ARCHIVED__/<名>.md` |
-| 被搬的那份，指向 `docs/` 其他目錄 | `../spec/…` | `../../spec/…` |
-| 被搬的那份，指向仍在根目錄的 PRD | `./<名>.md` | `../<名>.md` |
-| 被搬的那份，指向已封存的 PRD | `./__ARCHIVED__/<名>.md` | `./<名>.md` |
-| 其他已封存的 PRD，指向被搬的這份 | `../<名>.md` | `./<名>.md` |
+| Other directories under `docs/` (`spec/`, `adr/`, `operations/`, ...) | `../prd/<name>.md` | `../prd/__ARCHIVED__/<name>.md` |
+| Other PRDs at the top level of `docs/prd/` | `./<name>.md` | `./__ARCHIVED__/<name>.md` |
+| Code comments, tests and scripts (from the repo root) | `docs/prd/<name>.md` | `docs/prd/__ARCHIVED__/<name>.md` |
+| The moved file, pointing into other `docs/` directories | `../spec/...` | `../../spec/...` |
+| The moved file, pointing to a PRD still at the top level | `./<name>.md` | `../<name>.md` |
+| The moved file, pointing to an already archived PRD | `./__ARCHIVED__/<name>.md` | `./<name>.md` |
+| Other archived PRDs, pointing to the moved one | `../<name>.md` | `./<name>.md` |
 
-改完用 `grep -rn "<名>" . --exclude-dir=.git` 確認只剩新路徑。**漏改的相對連結不會讓任何檢查失敗**，要等有人點下去才發現是死連結。
+When you are done, run `grep -rn "<name>" . --exclude-dir=.git` and confirm only the new path is left. **A relative link you missed does not fail any check**; it is found only when someone clicks it.
 
-## 需求看板
+## Requirements dashboard
 
-由 `scripts/docs-governance-prd.sh` 依每份 PRD 的 status 產生，不要手改。只掃根目錄。
+Generated by `scripts/docs-governance-prd.sh` from each PRD's status. Do not edit it by hand. It scans the top level only.
 
 <!-- BEGIN_PRD_DASHBOARD -->
 No PRDs in progress.
 <!-- END_PRD_DASHBOARD -->
 
-## 自動化治理
+## Automated governance
 
-`scripts/docs-governance-prd.sh` 由兩個地方呼叫：
+`scripts/docs-governance-prd.sh` is called from two places:
 
-| 時機 | 做什麼 |
+| When | What happens |
 |---|---|
-| commit 時（`.githooks/pre-commit`，`make install` 會啟用） | 檔名鎖、清掉範本的 `<!-- -->` 註解、驗證格式、重產看板並加進這次 commit |
-| CI（`make docs-check`） | 檔名鎖（對 PR 的 base 比）、驗證根目錄每份 PRD、看板是否最新；不改檔 |
+| On commit (`.githooks/pre-commit`, enabled by `make install`) | Filename lock, removal of the template's `<!-- -->` comments, format validation, dashboard regeneration added to the commit |
+| CI (`make docs-check`) | Filename lock (compared against the PR base), validation of every top-level PRD, English-only check, dashboard freshness; writes nothing |
 
-格式驗證檢查：五個必填區塊有內容、有 Given-When-Then 決策表、status 合法、驗收條件是 checkbox、範本的佔位文字已清掉、檔名格式正確。
+The format validation checks: the five required sections have content (Background and goals, Non-goals, Requirements, Scope of change, Acceptance criteria), a Given-When-Then decision table exists, the status is valid, acceptance criteria are checkboxes, no `TODO:` placeholder is left, and the file name has the right format.
