@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 文件治理的 pre-commit hook。`make install` 會設定 core.hooksPath=.githooks 讓它生效；
-# CI 另外跑 `make docs-check`，沒裝 hook 的人推上去一樣會被擋。
+# Pre-commit hook for the docs governance. `make install` sets core.hooksPath=.githooks to enable
+# it; CI also runs `make docs-check`, so a push without the hook installed is blocked as well.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -8,15 +8,26 @@ cd "$(git rev-parse --show-toplevel)"
 changed=$(git diff --cached --name-only)
 touches() { printf '%s\n' "$changed" | grep -qE "$1"; }
 
-# 看板重產完會整份 git add 進來。README 還有沒暫存的改動時，那些改動會被一起帶進 commit，
-# 使用者用 `git add -p` 只暫存一部分時就會被整檔帶進去。所以先全部檢查過，有一份不乾淨就
-# 停下來，任何看板都不重產、也不 git add。
+# Dashboards are regenerated and then `git add`ed as whole files. If a README still has unstaged
+# changes, those changes would be committed along with it (a user who staged only part of it with
+# `git add -p` would get the whole file committed). So check everything first; if any README is
+# not clean, stop before any dashboard is regenerated or added. Each README comes in two
+# languages (README.md and README.zh-TW.md); the zh-TW one may not exist yet.
 dirty=0
 require_clean() {
-    if ! git diff --quiet -- "$1"; then
-        echo "[錯誤] $1 還有沒暫存的改動。先 git add（或 stash）再 commit，hook 才能安全地重產看板。"
-        dirty=1
-    fi
+    local f
+    for f in "$1" "${1%.md}.zh-TW.md"; do
+        if ! git diff --quiet -- "$f"; then
+            echo "[error] $f has unstaged changes. git add (or stash) it before committing so the hook can regenerate the dashboard safely."
+            dirty=1
+        fi
+    done
+}
+add_readmes() {
+    local f
+    for f in "$1" "${1%.md}.zh-TW.md"; do
+        if [ -f "$f" ]; then git add "$f"; fi
+    done
 }
 if touches '^docs/PRD/'; then require_clean docs/PRD/README.md; fi
 if touches '^docs/(PRD|spec)/'; then require_clean docs/spec/README.md; fi
@@ -29,16 +40,16 @@ if touches '^docs/PRD/'; then
         [ -n "$f" ] && prd_files+=("$f")
     done < <(git diff --cached --name-only --diff-filter=ACMR -- 'docs/PRD/*.md')
     bash scripts/docs-governance-prd.sh ${prd_files[@]+"${prd_files[@]}"}
-    git add docs/PRD/README.md
+    add_readmes docs/PRD/README.md
 fi
 
 if touches '^docs/(PRD|spec)/'; then
-    # exit 3：有標籤被自動拔掉，要使用者確認後自己 git add，所以這次 commit 先停下來。
+    # exit 3: tags were removed automatically; the user must review and git add them, so this commit stops.
     bash scripts/docs-governance-spec.sh || exit $?
-    git add docs/spec/README.md
+    add_readmes docs/spec/README.md
 fi
 
 if touches '^docs/adr/'; then
     bash scripts/docs-governance-adr.sh
-    git add docs/adr/README.md
+    add_readmes docs/adr/README.md
 fi
