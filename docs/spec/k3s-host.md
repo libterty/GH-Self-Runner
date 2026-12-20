@@ -205,10 +205,12 @@ The host must also be in the group `<env>` (see [Preflight checks](#preflight-ch
 
 | Given | When | Then |
 |---|---|---|
-| `inventories/<env>/hosts.yml`, `group_vars/<env>.yml`, and the host under `all.children.<env>.hosts` | Any deploy with `ENV=<env>` | The environment checks pass |
-| `group_vars/<env>.yml` is missing | Any deploy | Stops; the message names the missing file and lists the valid environments found under `inventories/` |
-| The inventory file is outside `inventories/` of this repository (for example `ansible-playbook -i /tmp/x/hosts.yml`) | Any deploy | Stops; the message says the inventory must be `inventories/<env>/hosts.yml` in this repository |
-| The directory name breaks the pattern (for example `Prod-1`) | Any deploy | Stops; the message gives the pattern |
+| `inventories/<env>/hosts.yml`, `group_vars/<env>.yml`, and the host under `all.children.<env>.hosts` | `make deploy-site` or `make deploy-runner` with `ENV=<env>` | The environment checks pass |
+| `group_vars/<env>.yml` is missing | `site.yml` or `deploy_runner.yml` | Stops; the message names the missing file and lists the valid environments found under `inventories/` |
+| The inventory file is outside `inventories/` of this repository (for example `ansible-playbook -i /tmp/x/hosts.yml`) | `site.yml` or `deploy_runner.yml` | Stops; the message says the inventory must be `inventories/<env>/hosts.yml` in this repository |
+| The directory name breaks the pattern (for example `Prod-1`) | `site.yml` or `deploy_runner.yml` | Stops; the message gives the pattern |
+
+`deploy_k3s.yml` and `deploy_observability.yml` run on their own (`make deploy-k3s`, `make deploy-observability`) do not run these checks, as for the rest of preflight: an invalid environment can change the host through them. Only `make deploy-site` and `make deploy-runner` are guarded.
 
 The repository ships two tracked environments:
 

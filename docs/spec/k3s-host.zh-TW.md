@@ -205,10 +205,12 @@ preflight 只在 `site.yml` 跑。單獨跑 `deploy_k3s.yml` 時不核對架構�
 
 | 前提 | 動作 | 結果 |
 |---|---|---|
-| 有 `inventories/<環境>/hosts.yml`、`group_vars/<環境>.yml`，主機放在 `all.children.<環境>.hosts` | 用 `ENV=<環境>` 做任何部署 | 環境的檢查通過 |
-| 缺 `group_vars/<環境>.yml` | 任何部署 | 停；訊息寫出缺的檔案，並列出在 `inventories/` 底下找到的合法環境 |
-| inventory 檔不在這個 repo 的 `inventories/` 底下（例如 `ansible-playbook -i /tmp/x/hosts.yml`） | 任何部署 | 停；訊息說 inventory 必須是這個 repo 的 `inventories/<環境>/hosts.yml` |
-| 目錄名稱不符合規則（例如 `Prod-1`） | 任何部署 | 停；訊息寫出規則 |
+| 有 `inventories/<環境>/hosts.yml`、`group_vars/<環境>.yml`，主機放在 `all.children.<環境>.hosts` | 用 `ENV=<環境>` 跑 `make deploy-site` 或 `make deploy-runner` | 環境的檢查通過 |
+| 缺 `group_vars/<環境>.yml` | `site.yml` 或 `deploy_runner.yml` | 停；訊息寫出缺的檔案，並列出在 `inventories/` 底下找到的合法環境 |
+| inventory 檔不在這個 repo 的 `inventories/` 底下（例如 `ansible-playbook -i /tmp/x/hosts.yml`） | `site.yml` 或 `deploy_runner.yml` | 停；訊息說 inventory 必須是這個 repo 的 `inventories/<環境>/hosts.yml` |
+| 目錄名稱不符合規則（例如 `Prod-1`） | `site.yml` 或 `deploy_runner.yml` | 停；訊息寫出規則 |
+
+單獨跑 `deploy_k3s.yml` 與 `deploy_observability.yml`（`make deploy-k3s`、`make deploy-observability`）時不做這些檢查，跟 preflight 其他檢查一樣：不合法的環境還是可能透過它們改動主機。只有 `make deploy-site` 與 `make deploy-runner` 有這道檢查。
 
 repo 內建兩個進版控的環境：
 
