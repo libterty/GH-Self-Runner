@@ -82,6 +82,7 @@ What a new host needs is listed in [Add an environment](docs/operations/deploy.m
 
 No dates; each item has an issue.
 
+- The `server` example deployed on a clean native amd64 VM ([#61](https://github.com/libterty/GH-Self-Runner/issues/61))
 - Deploying from Linux or WSL2 ([#49](https://github.com/libterty/GH-Self-Runner/issues/49))
 - Runner isolation verified on a native amd64 host with AppArmor, including seccomp ([#50](https://github.com/libterty/GH-Self-Runner/issues/50))
 - A quick start a newcomer can finish on a clean VM, with measured time ([#51](https://github.com/libterty/GH-Self-Runner/issues/51))

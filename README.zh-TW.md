@@ -82,6 +82,7 @@ Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單�
 
 不寫日期，每一項都有對應的 issue。
 
+- 在乾淨的原生 amd64 VM 上部署 `server` 範例（[#61](https://github.com/libterty/GH-Self-Runner/issues/61)）
 - 從 Linux 或 WSL2 部署（[#49](https://github.com/libterty/GH-Self-Runner/issues/49)）
 - 在有 AppArmor 的原生 amd64 主機上驗證 runner 的隔離，包含 seccomp（[#50](https://github.com/libterty/GH-Self-Runner/issues/50)）
 - 新手在乾淨的 VM 上照著做得完的快速開始，時間實際量過（[#51](https://github.com/libterty/GH-Self-Runner/issues/51)）
