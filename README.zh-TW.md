@@ -6,6 +6,26 @@
 
 listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的 `actions/scaleset` client 替每個被服務的 repo 註冊兩個 scale set（`<repo>-push`、`<repo>-pr`），依節點使用率與每個 repo 的上限分名額。每個 job 有自己的 runner Pod，跑完那一個 job 就刪掉。目前服務的 repo 只有一個 private 的驗證 repo，部署的環境只有 `local`（Mac 上 OrbStack 的 arm64 機器），還沒有正式主機。這個 repo 的 Python 只有測試與工具，沒有應用程式。
 
+## 為什麼不用 actions-runner-controller？
+
+[actions-runner-controller](https://github.com/actions/actions-runner-controller)（ARC）是 GitHub 官方在 Kubernetes 上跑 self-hosted runner 的通用做法，也是 GitHub 有提供支援的做法。GH-Self-Runner 的範圍比較窄：一台不連 registry 的 Linux 主機，讓好幾個 repo 依先後順序共用一小批名額。
+
+| | ARC（runner scale set） | GH-Self-Runner |
+|---|---|---|
+| 跑在哪 | 你自己維運的 Kubernetes 叢集，用 Helm 安裝 | 一台 Linux 主機（amd64 或 arm64），Ansible 從 Mac 經 SSH 在主機上裝 k3s |
+| 映像 | chart 與映像從 `ghcr.io` 拉，映像可以複製到私有 registry | k3s、helm、chart 與映像在 Mac 上打包並驗過 checksum 再匯入，每個 Pod 都用 `imagePullPolicy: Never` |
+| 範圍 | repo、organization 或 enterprise 層級的 scale set，可以用 runner group | 只有 repo 層級，每個 repo 兩個 scale set（`<repo>-push`、`<repo>-pr`） |
+| 並行上限 | 每個 scale set 各自設 `minRunners`、`maxRunners`，文件沒有提到跨 scale set 的上限 | 整池一個硬上限（預設 20），加上每個 repo 的上限（`perRepoMax`，預設 3） |
+| job 的先後 | 文件沒有提到 scale set 之間的優先順序 | push 與 `workflow_dispatch` 的 job 先於 PR 的 job；PR 的 job 排隊超過 `maxWait`（15 分鐘）就先跑 |
+| 容量依據 | 排隊中的 job | 排隊中的 job，名額上限每 30 秒依節點的記憶體與 CPU 使用率調整 |
+| runner Pod | 用完即丟；`container:` 與 `services:` 的 job 要用 `dind`（privileged）或 `kubernetes` 模式 | 一個 Pod 只跑一個 job；非 root、沒有 capability、沒有 Kubernetes 憑證、只能連公網；**沒有 docker**，所以 `container:` 與 `services:` 的 job 留在 GitHub-hosted runner |
+| GitHub 憑證 | GitHub App、classic PAT 或 fine-grained PAT，存在 Kubernetes Secret | 兩個 fine-grained PAT，在管理者的 Mac 上用 ansible-vault 加密，部署時經 SSH 送過去 |
+| 監控 | controller 與 listener 輸出 Prometheus metrics，dashboard 與告警要自己做 | 每 5 分鐘一次的探測、存進 Loki 的 JSON 事件，以及跟著共用池一起部署的 Grafana dashboard 與告警規則 |
+| 退回 GitHub-hosted | 不在 ARC 的範圍內 | 設定 repo 變數 `CI_SELF_HOSTED`，不用開 PR，也不用動叢集 |
+| 支援與授權 | GitHub 支援最新版的 runner scale set；Apache-2.0 | 社群專案；MIT |
+
+已經有 Kubernetes 叢集、需要 organization 或 enterprise 層級的 scale set、需要 docker 或 `container:`、`services:` 的 job，或要 GitHub Support 涵蓋的架構，就改用 ARC。ARC 這一欄依據 2026-12-20 的 GitHub 文件：[Actions Runner Controller](https://docs.github.com/en/actions/concepts/runners/actions-runner-controller)、[Deploying runner scale sets](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/deploy-runner-scale-sets)、[Authenticating ARC to the GitHub API](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/authenticate-to-the-api) 與 [Support for ARC](https://docs.github.com/en/actions/concepts/runners/support-for-arc)。這個專案為什麼自己寫 listener，見 [`docs/adr/0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md`](docs/adr/0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md)。
+
 ## 功能
 
 - **好幾個 repo 共用一個池。** 所有被服務的 repo 共用同一批名額。push 的 job 先於 PR 的 job，PR 也不會一直等下去，每個 repo 最多只能用到自己的上限。
