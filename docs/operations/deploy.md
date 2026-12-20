@@ -298,7 +298,7 @@ Both end with `failed=0`. When preflight stops at one of the environment checks,
 
 ### Step 6 — Decide whether to commit it
 
-`hosts.yml`, `host_vars/<host>.yml` and `ci-runner.vault` are never committed. Committing `group_vars/<env>.yml` and the example files is your choice. `make check` only considers environments tracked by git, so an untracked environment does not affect it. To commit one, also add its name to `EXPECTED_ENVIRONMENTS` and its machine size to `MACHINES` in `tests/test_inventories.py`; the tests then check its quota sums, Pod count, `perRepoMax`, memory and disk, and fail until both are added.
+`hosts.yml`, `host_vars/<host>.yml` and `ci-runner.vault` are never committed. Committing `group_vars/<env>.yml` and the example files is your choice. The environment tests of `make check` only consider environments tracked by git, so an untracked environment is not sized or compared with `EXPECTED_ENVIRONMENTS`. `make check` still parses every YAML file under `inventories/` and runs `ansible-check` on every `hosts.example.yml` it finds, so a broken file in an untracked environment can still fail it. To commit one, also add its name to `EXPECTED_ENVIRONMENTS` and its machine size to `MACHINES` in `tests/test_inventories.py`; the tests then check its quota sums, Pod count, `perRepoMax`, memory and disk, and fail until both are added.
 
 ## Command reference
 

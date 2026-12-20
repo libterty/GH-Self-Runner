@@ -298,7 +298,7 @@ make deploy-site ENV="$NEW_ENV"
 
 ### Step 6 — 決定要不要 commit
 
-`hosts.yml`、`host_vars/<主機>.yml` 與 `ci-runner.vault` 一律不 commit。`group_vars/<環境>.yml` 與範例檔要不要 commit 由你決定。`make check` 只看進版控的環境，所以沒進版控的環境不影響它。要 commit 的話，也要在 `tests/test_inventories.py` 的 `EXPECTED_ENVIRONMENTS` 加上名稱、在 `MACHINES` 加上機器規格；之後測試會檢查它的 quota 加總、Pod 數、`perRepoMax`、記憶體與磁碟，兩者沒加齊之前測試會失敗。
+`hosts.yml`、`host_vars/<主機>.yml` 與 `ci-runner.vault` 一律不 commit。`group_vars/<環境>.yml` 與範例檔要不要 commit 由你決定。`make check` 裡跟環境有關的測試只看進版控的環境，所以沒進版控的環境不會被拿來檢查尺寸，也不會跟 `EXPECTED_ENVIRONMENTS` 比對。不過 `make check` 仍會解析 `inventories/` 底下每個 YAML 檔，`ansible-check` 也會對找得到的每個 `hosts.example.yml` 跑，所以沒進版控的環境裡有壞掉的檔案時，`make check` 還是會失敗。要 commit 的話，也要在 `tests/test_inventories.py` 的 `EXPECTED_ENVIRONMENTS` 加上名稱、在 `MACHINES` 加上機器規格；之後測試會檢查它的 quota 加總、Pod 數、`perRepoMax`、記憶體與磁碟，兩者沒加齊之前測試會失敗。
 
 ## 指令速查
 

@@ -221,7 +221,7 @@ repo 內建兩個進版控的環境：
 
 `server` 其他設定都用預設值：`host_arch` 是 `amd64`，`github_runner_listener_settings`（`perRepoMax` 3、`capacityMin` 2）、`lgtm_resources`、`lgtm_disk`（PVC 合計 12 GiB）與 `lgtm_min_free_gb`（25）都不覆寫。它的記憶體分配寫在 `inventories/server/group_vars/server.yml` 的註解：系統與 k3s 約 1536 MiB、觀測元件 2432 MiB、listener 與探測 512 MiB、4 個 runner 各 2048 MiB，剩約 3712 MiB。範例檔是 `inventories/server/hosts.example.yml`（一台主機 `gh-self-runner-server`，位址在 `192.0.2.0/24`，`ansible_user` 是佔位值）與 `inventories/server/host_vars/gh-self-runner-server.example.yml`。`server` 還沒有部署到任何主機。
 
-測試只把 git 有追蹤的目錄當成環境（`git ls-files inventories/`），所以管理者自己不進版控的 `inventories/<環境>/` 不會讓 `make check` 失敗，也不會改變它的結果。每個進版控的環境都會檢查 `validate.yml` 的 quota 加總、`github_runner_max_runners + 2` 放得進 `github_runner_quota_pods`，以及 `perRepoMax` 不超過 `github_runner_max_runners`。失敗時會寫出是哪個環境、哪個值放不下。
+環境相關的測試只把有 git 追蹤檔案的目錄當成環境（`git ls-files inventories/`），所以管理者自己不進版控的 `inventories/<環境>/` 不會被拿來檢查尺寸，也不會跟預期的清單比對。但 `make check` 不是完全看不到它：YAML 解析測試與 `ansible-check` 仍會讀 `inventories/` 底下找得到的每個檔案。進版控卻缺 `group_vars/<環境>.yml` 的目錄會讓測試失敗。每個進版控的環境都會檢查 `validate.yml` 的 quota 加總、`github_runner_max_runners + 2` 放得進 `github_runner_quota_pods`，以及 `perRepoMax` 不超過 `github_runner_max_runners`。失敗時會寫出是哪個環境、哪個值放不下。
 
 ### inventory 的值放哪裡
 
