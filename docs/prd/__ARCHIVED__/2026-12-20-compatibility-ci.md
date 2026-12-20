@@ -1,5 +1,5 @@
 ---
-status: "confirmed"
+status: "implemented"
 ---
 
 # PRD: Compatibility CI that deploys to a fresh Linux host

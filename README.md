@@ -65,7 +65,7 @@ Ansible runs at the version pinned in the Makefile through `uvx`; do not install
 | Environment | Status |
 |---|---|
 | Linux host, arm64, cgroup v2: the `local` environment, an OrbStack machine on a Mac running amd64 images through Rosetta | Verified end to end on 2026-12-18: deploy from scratch, jobs on the pool, the probe, dashboard and alerts, the isolation self-test, and removal. Details are in [Verification status](docs/spec/ci-runner.md#verification-status) |
-| Linux host, amd64, native | The playbooks default to amd64 and the example environment `server` is sized for such a host, but no amd64 host has been deployed yet |
+| Linux host, amd64, native | k3s and the observability stack are deployed from scratch on a GitHub-hosted `ubuntu-24.04` runner by `compatibility.yml` on every relevant change, including a second run with no changes. The shared pool itself has not been deployed on such a host yet |
 | `server`: example environment for a native amd64 host with 8 vCPU, 16 GiB and 100 GB of disk | Example provided, not deployed yet. Copy it for your own host as in [Add an environment](docs/operations/deploy.md#add-an-environment) |
 | Kernel with AppArmor, for example recent Ubuntu | Not yet verified: containerd's default profile may stop jobs from killing child processes ([#50](https://github.com/libterty/GH-Self-Runner/issues/50)) |
 | Deploying from Linux or WSL2 instead of a Mac | Not yet verified ([#49](https://github.com/libterty/GH-Self-Runner/issues/49)) |

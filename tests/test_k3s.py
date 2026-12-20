@@ -183,7 +183,8 @@ def test_k3s_files_live_under_infra_deploy_dir() -> None:
 
 def test_the_scratch_copy_for_the_diff_never_counts_as_a_change() -> None:
     """On a fresh host the first run skips the scratch copy (no current file), so writing it on the
-    second run must not report changed, or a second deploy is never changed=0 (compatibility.yml)."""
+    second run must not report changed, or a second deploy is never changed=0
+    (compatibility.yml)."""
     backup = tasks_in(K3S / "tasks" / "backup_config.yml")
     assert named(backup, "Render the new content aside")["changed_when"] is False
 
