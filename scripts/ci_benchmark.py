@@ -9,6 +9,11 @@ pr), using the same rules as the listener and the probe (docs/spec/ci-runner.md)
 - push and workflow_dispatch are the push class (priority 0); every other event is the pr class.
 - Queue time is created_at to started_at of the job; duration is started_at to completed_at.
   Waiting on `needs` and on concurrency is not part of either.
+- A runner took a job only when started_at and created_at are set, the job names a runner, and its
+  status is in_progress or completed: GitHub fills started_at on queued jobs too
+  (ghrest.Job.RunnerTook).
+- A run's path may end in @<ref>; it is cut off before matching an excluded workflow
+  (ghrest.Run.IsProbe).
 
 Jobs that cannot be measured are counted, not dropped: skipped, cancelled before they started, and
 not finished yet. Runs of the excluded workflows (by default ci-probe.yml, whose jobs are synthetic)
@@ -73,6 +78,20 @@ def _time(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
 
+def runner_took(job: dict) -> bool:
+    """Same as ghrest.Job.RunnerTook in ci-scheduler."""
+    if not job.get("started_at") or not job.get("created_at"):
+        return False
+    if not job.get("runner_id") and not job.get("runner_name"):
+        return False
+    return job.get("status") in ("in_progress", "completed")
+
+
+def workflow_file(path: str) -> str:
+    """The workflow's file name, without the @<ref> GitHub may append to a run's path."""
+    return os.path.basename(path.split("@", 1)[0])
+
+
 def job_sample(job: dict, run: dict, repo: str, prefix: str) -> JobSample:
     created, started, completed = (
         _time(job.get(k)) for k in ("created_at", "started_at", "completed_at")
@@ -81,14 +100,13 @@ def job_sample(job: dict, run: dict, repo: str, prefix: str) -> JobSample:
     queue = duration = None
     if conclusion == "skipped":
         outcome = "skipped"
-    elif started is None and conclusion == "cancelled":
-        outcome = "cancelled_before_start"
+    elif not runner_took(job):
+        outcome = "cancelled_before_start" if conclusion == "cancelled" else "incomplete"
     else:
-        if started and created:
-            queue = (started - created).total_seconds()
-        if started and completed:
+        queue = (started - created).total_seconds()
+        if completed:
             duration = (completed - started).total_seconds()
-        outcome = "measured" if queue is not None and duration is not None else "incomplete"
+        outcome = "measured" if duration is not None else "incomplete"
     return JobSample(
         kind=runner_kind(job.get("labels") or [], repo, prefix),
         klass=event_class(run.get("event", "")),
@@ -120,7 +138,7 @@ def summarize(
     samples: list[JobSample] = []
     excluded = 0
     for run, jobs in runs:
-        if os.path.basename(run.get("path", "")) in exclude:
+        if workflow_file(run.get("path", "")) in exclude:
             excluded += 1
             continue
         samples += [job_sample(job, run, repo, prefix) for job in jobs]

@@ -138,7 +138,7 @@
 
 ## 量排隊時間與 job 執行時間
 
-`scripts/ci_benchmark.py` 從 GitHub REST API 讀一個 repo 的 run 與 job，依 runner（共用池或 GitHub-hosted）與事件類別（push，包含 `workflow_dispatch`；或 pr）分開，印出排隊時間與 job 執行時間的 p50、p95 與樣本數。判斷規則跟探測一樣：job 唯一的 label 是 `<repo>-push` 或 `<repo>-pr` 才算跑在共用池，排隊時間是 job 的 `created_at` 到 `started_at`。在 Mac 上跑：
+`scripts/ci_benchmark.py` 從 GitHub REST API 讀一個 repo 的 run 與 job，依 runner（共用池或 GitHub-hosted）與事件類別（push，包含 `workflow_dispatch`；或 pr）分開，印出排隊時間與 job 執行時間的 p50、p95 與樣本數。判斷規則跟探測一樣：job 唯一的 label 是 `<repo>-push` 或 `<repo>-pr` 才算跑在共用池，排隊時間是 job 的 `created_at` 到 `started_at`，而且要有 runner 接手才算開始（排隊中的 job，GitHub 也會填 `started_at`）。在 Mac 上跑：
 
 ```bash
 GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \

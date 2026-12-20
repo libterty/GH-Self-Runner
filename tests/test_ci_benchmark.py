@@ -38,6 +38,7 @@ def _job(
     completed: str | None = "2026-12-19T10:02:00Z",
     conclusion: str | None = "success",
     runner: str | None = "runner-1",
+    status: str | None = None,
 ) -> dict[str, Any]:
     return {
         "id": 1,
@@ -45,7 +46,7 @@ def _job(
         "created_at": created,
         "started_at": started,
         "completed_at": completed,
-        "status": "completed" if completed else "in_progress",
+        "status": status or ("completed" if completed else "in_progress"),
         "conclusion": conclusion,
         "runner_name": runner,
     }
@@ -113,6 +114,49 @@ def test_jobs_without_both_timings_are_counted_not_measured(job, outcome):
     sample = bench.job_sample(job, _run("pull_request"), REPO, prefix="")
     assert sample.outcome == outcome
     assert sample.duration_seconds is None
+
+
+@pytest.mark.parametrize(
+    ("job", "outcome"),
+    [
+        # GitHub fills started_at on jobs no runner took (ghrest.Job.RunnerTook)
+        (_job(["demo-pr"], conclusion="cancelled", runner=None), "cancelled_before_start"),
+        (
+            _job(["demo-pr"], completed=None, conclusion=None, runner=None, status="queued"),
+            "incomplete",
+        ),
+        (_job(["demo-pr"], completed=None, conclusion=None, status="queued"), "incomplete"),
+    ],
+)
+def test_a_timestamp_alone_does_not_mean_a_runner_took_the_job(job, outcome):
+    sample = bench.job_sample(job, _run("pull_request"), REPO, prefix="")
+    assert sample.outcome == outcome
+    assert sample.queue_seconds is None
+    assert sample.duration_seconds is None
+
+
+def test_a_job_cancelled_after_a_runner_took_it_is_measured():
+    sample = bench.job_sample(
+        _job(["demo-pr"], conclusion="cancelled"), _run("pull_request"), REPO, prefix=""
+    )
+    assert sample.outcome == "measured"
+    assert sample.duration_seconds == 90
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".github/workflows/ci-probe.yml", ".github/workflows/ci-probe.yml@refs/heads/main"],
+)
+def test_probe_runs_are_excluded_with_or_without_a_ref_in_the_path(path):
+    """GitHub may append @<ref> to a run's path (ghrest.Run.IsProbe strips it)."""
+    summary = bench.summarize(
+        [(_run("workflow_dispatch", path=path), [_job(["demo-push"])])],
+        REPO,
+        prefix="",
+        exclude=frozenset({"ci-probe.yml"}),
+    )
+    assert summary["excluded_runs"] == 1
+    assert summary["jobs"] == 0
 
 
 def test_percentiles_use_the_nearest_rank_and_report_the_count():

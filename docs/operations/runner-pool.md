@@ -138,7 +138,7 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
 
 ## Measure queue time and job duration
 
-`scripts/ci_benchmark.py` reads one repository's runs and jobs from the GitHub REST API and prints queue time and job duration as p50, p95 and sample count, split by runner (the pool or GitHub-hosted) and by event class (push, which includes `workflow_dispatch`, or pr). It uses the same rules as the probe: a job ran on the pool when its only label is `<repo>-push` or `<repo>-pr`, and queue time is the job's `created_at` to `started_at`. Run it on the Mac:
+`scripts/ci_benchmark.py` reads one repository's runs and jobs from the GitHub REST API and prints queue time and job duration as p50, p95 and sample count, split by runner (the pool or GitHub-hosted) and by event class (push, which includes `workflow_dispatch`, or pr). It uses the same rules as the probe: a job ran on the pool when its only label is `<repo>-push` or `<repo>-pr`, queue time is the job's `created_at` to `started_at`, and a job counts as started only when a runner took it (GitHub also fills `started_at` on queued jobs). Run it on the Mac:
 
 ```bash
 GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \
