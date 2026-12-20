@@ -304,3 +304,33 @@ def test_ci_runner_dashboard_shows_the_slots_of_every_repo() -> None:
     assert capped
     for expr in slots + capped:
         assert 'container="listener"' in expr and "by (repo)" in expr, expr
+
+
+def _is_seconds(expr: str) -> bool:
+    return "unwrap queue_seconds" in expr
+
+
+def test_only_queue_time_values_are_drawn_in_seconds() -> None:
+    """A value is shown in seconds only when its query unwraps queue_seconds. Slots, caps and counts
+    are plain numbers: with unit "s" a cap of 2 reads "2 s" and a held value of 1 reads "1 s"."""
+    checked = 0
+    for panel in _panels(_ci_runner()):
+        targets = panel.get("targets", [])
+        if not targets:
+            continue
+        default = panel.get("fieldConfig", {}).get("defaults", {}).get("unit")
+        seconds = {t["refId"] for t in targets if _is_seconds(str(t["expr"]))}
+        if seconds == {t["refId"] for t in targets}:
+            assert default == "s", panel["title"]
+        else:
+            assert default != "s", panel["title"]
+            overrides = {
+                o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
+                for o in panel["fieldConfig"].get("overrides", [])
+                if o["matcher"]["id"] == "byName"
+            }
+            for ref in seconds:
+                assert overrides.get(f"Value #{ref}", {}).get("unit") == "s", (panel["title"], ref)
+        checked += 1
+    print(f"checked the unit of {checked} panels with queries")
+    assert checked >= 10
