@@ -218,6 +218,7 @@ The repository ships two tracked environments:
 |---|---|---|---|
 | `local` | arm64 OrbStack machine on a Mac: 8 cores, about 8 GiB, about 17 GiB free disk; amd64 images through Rosetta | 2 | 4500m, 4608Mi, 4, 4176Mi, 51392Mi |
 | `server` | native amd64 Linux host: 8 vCPU, 16 GiB, 100 GB disk | 4 | 8500m, 8704Mi, 6, 8272Mi, 102592Mi |
+| `ci` `[planned: 2026-12-20-compatibility-ci]` | GitHub-hosted `ubuntu-24.04` runner of a public repository: 4 vCPU, 16 GiB; the runner is both control machine and host (`ansible_connection: local`) | 2 | 4500m, 4608Mi, 4, 4176Mi, 51392Mi |
 
 `server` keeps every other default: `host_arch` `amd64`, `github_runner_listener_settings` (`perRepoMax` 3, `capacityMin` 2), `lgtm_resources`, `lgtm_disk` (PVCs 12 GiB in total) and `lgtm_min_free_gb` (25). Its memory budget, written as comments in `inventories/server/group_vars/server.yml`: about 1536 MiB for the system and k3s, 2432 MiB for the observability stack, 512 MiB for the listener and the probe, 4 runners at 2048 MiB, about 3712 MiB left. Its example files are `inventories/server/hosts.example.yml` (one host `gh-self-runner-server`, an address in `192.0.2.0/24`, a placeholder `ansible_user`) and `inventories/server/host_vars/gh-self-runner-server.example.yml`. `server` has not been deployed to a host.
 
@@ -295,3 +296,16 @@ A dry-run on a host without k3s still needs a built `bundle/`. `tests/test_check
 - **Verified on `local` through Ansible (2026-12-19)**: three `monitoring` objects put back into the client-side state (`kubectl apply` without `--server-side`) were migrated by the next `make deploy-observability ENV=local` (`changed=3`, one per manifest; annotation removed, managedFields only `gh-self-runner/Apply`), and the run after it reported `changed=0`. Removing a label from a template removed it from the live object on the next run, so no field stays co-owned after the migration.
 - **Verified on `local` (2026-12-19)**: Memory QoS. The kubelet's configz on the host showed `memoryThrottlingFactor: 0.9`, read from `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf` (cgroup v2, systemd cgroup driver). A Burstable Pod created after the restart (the probe Pod: requests 64Mi, limits 256Mi) got container `memory.high` = 248299520 bytes (236.8Mi = 64 + 0.9 x (256 - 64)) and `memory.max` = 256Mi; the pod-level cgroup keeps `memory.high=max`. A runner Pod itself was not caught because it lives only a few seconds, but the same formula applies to it (about 1.9Gi for requests 1Gi, limits 2Gi).
 - **Not yet verified**: the observability Pods' `.status.qosClass` being `Guaranteed`; any deployment on a native amd64 host.
+
+### Compatibility workflow
+
+`[planned: 2026-12-20-compatibility-ci]`
+
+`.github/workflows/compatibility.yml` deploys to a fresh native amd64 host on every relevant change. It runs on pull requests that are not drafts, pushes to `main` and `workflow_dispatch`, only when a path under `roles/`, `group_vars/`, `inventories/`, `images/`, `ci-scheduler/` or `scripts/`, a playbook at the root, the `Makefile` or the workflow itself changed. A newer push to the same ref cancels the older run. It uses no secret and has only `contents: read`.
+
+| Job | Runner | What it checks |
+|---|---|---|
+| Linux | `ubuntu-24.04`, `timeout-minutes: 60` | Frees disk by removing preinstalled toolsets, records kernel, AppArmor, cgroup version, CPU, memory and free disk in the job summary, then with `ENV=ci`: `make deploy-bundle`, `make deploy-k3s`, `make deploy-observability`; both deploys again with `changed=0`; every Pod in `monitoring` `Ready` with `.status.qosClass` `Guaranteed`; `make deploy-runner-check` with no PAT |
+| macOS | `macos-latest`, `timeout-minutes: 30` | `make test` with `CI` unset (tests that need docker are skipped and listed, as on a Mac without docker), then `make ansible-check` |
+
+It does not deploy the shared pool for real, run `runner-selftest.yml`, or test Windows, WSL2 or arm64 Linux.

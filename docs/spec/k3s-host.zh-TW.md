@@ -218,6 +218,7 @@ repo 內建兩個進版控的環境：
 |---|---|---|---|
 | `local` | Mac 上 OrbStack 的 arm64 機器：8 核、約 8 GiB、約 17 GiB 可用磁碟；amd64 映像透過 Rosetta 執行 | 2 | 4500m、4608Mi、4、4176Mi、51392Mi |
 | `server` | 原生 amd64 的 Linux 主機：8 vCPU、16 GiB、100 GB 磁碟 | 4 | 8500m、8704Mi、6、8272Mi、102592Mi |
+| `ci` `[planned: 2026-12-20-compatibility-ci]` | public repo 的 GitHub-hosted `ubuntu-24.04` runner：4 vCPU、16 GiB；runner 同時是控制機與主機（`ansible_connection: local`） | 2 | 4500m、4608Mi、4、4176Mi、51392Mi |
 
 `server` 其他設定都用預設值：`host_arch` 是 `amd64`，`github_runner_listener_settings`（`perRepoMax` 3、`capacityMin` 2）、`lgtm_resources`、`lgtm_disk`（PVC 合計 12 GiB）與 `lgtm_min_free_gb`（25）都不覆寫。它的記憶體分配寫在 `inventories/server/group_vars/server.yml` 的註解：系統與 k3s 約 1536 MiB、觀測元件 2432 MiB、listener 與探測 512 MiB、4 個 runner 各 2048 MiB，剩約 3712 MiB。範例檔是 `inventories/server/hosts.example.yml`（一台主機 `gh-self-runner-server`，位址在 `192.0.2.0/24`，`ansible_user` 是佔位值）與 `inventories/server/host_vars/gh-self-runner-server.example.yml`。`server` 還沒有部署到任何主機。
 
@@ -295,3 +296,16 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 - **已在 `local` 經 Ansible 驗證（2026-12-19）**：把 `monitoring` 的三個物件改回 client-side 狀態（不帶 `--server-side` 的 `kubectl apply`）後，下一次 `make deploy-observability ENV=local` 完成遷移（`changed=3`，每份 manifest 一次；annotation 移除，managedFields 只剩 `gh-self-runner/Apply`），再下一次回報 `changed=0`。從模板拿掉一個 label 後，下一次 run 也從線上物件刪掉了它，遷移後沒有欄位被共同持有。
 - **在 `local` 驗過的（2026-12-19）**：Memory QoS。主機上 kubelet 的 configz 是 `memoryThrottlingFactor: 0.9`，來自 `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`（cgroup v2，cgroup driver 是 systemd）。重啟後新建的 Burstable Pod（探測的 Pod：requests 64Mi、limits 256Mi），容器的 `memory.high` 是 248299520 bytes（236.8Mi = 64 + 0.9 x (256 - 64)），`memory.max` 是 256Mi；Pod 那一層的 cgroup 仍是 `memory.high=max`。runner Pod 只活幾秒，沒抓到它本身，但套的是同一條公式（requests 1Gi、limits 2Gi 約 1.9Gi）。
 - **還沒驗的**：觀測元件 Pod 的 `.status.qosClass` 是 `Guaranteed`；在原生 amd64 主機上的任何部署。
+
+### 相容性 workflow
+
+`[planned: 2026-12-20-compatibility-ci]`
+
+`.github/workflows/compatibility.yml` 在相關檔案改動時，部署到一台全新的原生 amd64 主機。它在非草稿的 PR、push 到 `main` 與 `workflow_dispatch` 時跑，而且只有 `roles/`、`group_vars/`、`inventories/`、`images/`、`ci-scheduler/`、`scripts/` 底下的路徑、根目錄的 playbook、`Makefile` 或這個 workflow 本身有改才跑。同一個 ref 有新的 push 時，會取消舊的 run。它不用任何 secret，權限只有 `contents: read`。
+
+| job | runner | 檢查什麼 |
+|---|---|---|
+| Linux | `ubuntu-24.04`，`timeout-minutes: 60` | 先刪掉預裝的工具騰出磁碟，把核心、AppArmor、cgroup 版本、CPU、記憶體與可用磁碟寫進 job 摘要，接著用 `ENV=ci`：`make deploy-bundle`、`make deploy-k3s`、`make deploy-observability`；兩個部署再跑一次要 `changed=0`；`monitoring` 的每個 Pod 都 `Ready`，`.status.qosClass` 是 `Guaranteed`；不給 PAT 跑 `make deploy-runner-check` |
+| macOS | `macos-latest`，`timeout-minutes: 30` | 把 `CI` 清掉跑 `make test`（需要 docker 的測試會跳過並列出來，跟沒裝 docker 的 Mac 一樣），再跑 `make ansible-check` |
+
+它不會真的部署共用池、不跑 `runner-selftest.yml`，也不測 Windows、WSL2 或 arm64 Linux。
