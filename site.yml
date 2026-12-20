@@ -1,5 +1,5 @@
 # Entry point for the whole deployment: run preflight first (before touching any host, check that the
-# inventory is an allowed environment, the required values are set, and the data disk has enough free
+# inventory is a valid environment, the required values are set, and the data disk has enough free
 # space), then import deploy_k3s.yml, deploy_observability.yml and deploy_runner.yml in that order.
 # The order is the install order, with no claim or host lock: k3s and helm first, then Loki, Grafana
 # and Alloy, and the shared pool last (its alerts and dashboard need Grafana to exist).

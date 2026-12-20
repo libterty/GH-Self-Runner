@@ -81,8 +81,17 @@ def pool_vars() -> dict[str, Any]:
 
 
 def environments() -> list[str]:
-    """The environments under inventories/."""
-    return sorted(p.name for p in INVENTORIES.iterdir() if p.is_dir())
+    """The environments tracked by git: every directory inventories/<env>/ with a tracked file.
+
+    A tracked directory without group_vars/<env>.yml is still returned, so the tests that check
+    each environment fail on it instead of skipping it. An administrator's untracked
+    inventories/<env>/ is not returned.
+    """
+    result = git("ls-files", "inventories")
+    assert result.returncode == 0, result.stderr
+    found = sorted({p.split("/")[1] for p in result.stdout.split() if p.count("/") >= 2})
+    assert found, "git tracks no environment under inventories/"
+    return found
 
 
 def flatten(tasks: list[Task] | None) -> Iterator[Task]:

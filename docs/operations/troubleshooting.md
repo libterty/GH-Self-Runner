@@ -34,8 +34,10 @@ The second command shows why the previous listener ended, when it has restarted.
 
 | Symptom | Cause | How to confirm and fix |
 | --- | --- | --- |
-| Stops at `Check that this inventory is an environment GH-Self-Runner deploys to` | The directory `ENV` names is not in `github_runner_environments` | Check that `ENV=` is spelled right. A new environment has to be added to the list through a merged PR first |
-| Stops at `Check that the host is in the group named after its environment` | The host in `hosts.yml` sits directly under `all.hosts` or in another group, so `group_vars/<env>.yml` is not loaded | Move the host under `all.children.<env>.hosts`, as in `hosts.example.yml` |
+| Stops at `Check that the inventory is inventories/<env>/ of this repository` | The inventory file is not directly under `inventories/<env>/` of this clone: `ansible-playbook -i` pointed at a copy elsewhere, or `inventories/<env>` is a symlink to another directory | Run through `make deploy-* ENV=<env>`, which uses `inventories/<env>/hosts.yml`. The message ends with `Valid environments here:` and the environments it found |
+| Stops at `Check that the environment name can be a group name` | The directory name does not match `^[a-z][a-z0-9_]*$`, for example it has a hyphen or a capital letter | Rename the directory and its `group_vars/<env>.yml` to a name of lowercase letters, digits and `_` that starts with a letter, and rename the group in `hosts.yml` to match |
+| Stops at `Check that the environment has its group_vars file` | `inventories/<env>/group_vars/<env>.yml` is missing: the file in a copied environment still has the old name (such as `server.yml`), or `ansible-playbook -i` named a directory without it. A misspelled `ENV=` stops earlier, in the Makefile | Compare the directory with `Valid environments here:` in the message. For a new environment, follow [Add an environment](deploy.md#add-an-environment) |
+| Stops at `Check that the host is in the group named after its environment` | The host in `hosts.yml` sits directly under `all.hosts` or in another group (for example still `server` in a copied environment), so `group_vars/<env>.yml` is not loaded | Move the host under `all.children.<env>.hosts`, as in `hosts.example.yml` |
 | `deploy_runner.yml` stops at `Check each repo in the list` | `github_runner_repos` is empty (the default in `group_vars/all/github_runner.yml` is `[]`), or an entry has a bad `name` or `url`. The list is only set in the untracked `inventories/<env>/host_vars/<host>.yml` | Add the served repositories to that file as in [the repository list](../configuration/inventory.md#the-repository-list) |
 | Stops at `Check the values every host must set` | `host_arch` is not in `bundle_host_archs`, `image_arch` is not `amd64` or `arm64`, or `lgtm_min_free_gb` is not a number | Look at `group_vars/<env>.yml`, `host_vars` and any value passed with `-e` |
 | Stops at `Check that the host has the CPU architecture host_arch says` | The host's real architecture does not match `host_arch`: `group_vars/<env>.yml` is wrong, or you connected to another host | Run `uname -m` on the host (`aarch64` is arm64, `x86_64` is amd64) and compare it with `host_arch` in the message |
@@ -133,7 +135,7 @@ A first `deploy-site` or `deploy-observability` after the server-side apply chan
 
 Stop and do not work around it when:
 
-- Someone wants to deploy to a host outside `github_runner_environments`, or to skip preflight.
+- Someone wants to skip preflight or its environment checks, or to deploy to a production host without the maintainer's approval.
 - `inventories/*/ci-runner.vault`, `hosts.yml` or `host_vars/<host>.yml` shows up as staged in `git status`, or someone wants to `git add -f` the vault file.
 - A second `make deploy-site` reports unexpected `changed`, and you cannot tell who changed what.
 - Someone wants to remove a namespace finalizer by hand, edit the admission rules by hand, or delete a Secret in the cluster just to get a deploy through.

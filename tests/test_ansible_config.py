@@ -7,6 +7,7 @@ import configparser
 import fnmatch
 import posixpath
 import re
+from pathlib import Path
 
 import pytest
 from helpers import (
@@ -88,16 +89,35 @@ def test_site_preflight_asserts_inventory_before_any_change():
         {"name": "observability_fs", "tasks_from": "disk.yml", "apply": {"become": True}},
     ], "the inventory assert comes first, the data disk check after it"
     assert len(play_tasks(preflight)) == len(tasks)
-    # The preflight role contains only asserts; it must not change anything
+    # The preflight role changes nothing: main.yml imports the environment checks first,
+    # then only asserts
     role_tasks = list(flatten(load_yaml(PREFLIGHT)))
-    assert {module_of(t) for t in role_tasks} == {"ansible.builtin.assert"}
+    assert role_tasks[0] == {
+        "name": "Check that the inventory is a valid environment",
+        "ansible.builtin.import_tasks": "environment.yml",
+    }
+    assert {module_of(t) for t in role_tasks[1:]} == {"ansible.builtin.assert"}
+    # environment.yml: one read-only find on the control node, then only asserts
+    environment = list(flatten(load_yaml(PREFLIGHT.parent / "environment.yml")))
+    find, *asserts = environment
+    assert module_of(find) == "ansible.builtin.find"
+    assert find["delegate_to"] == "localhost" and find["become"] is False
+    assert find["check_mode"] is False and find["run_once"] is True
+    assert {module_of(t) for t in asserts} == {"ansible.builtin.assert"}
+
+
+def _asserts(path: Path) -> list[dict]:
+    return [t for t in flatten(load_yaml(path)) if module_of(t) == "ansible.builtin.assert"]
 
 
 def test_preflight_asserts_cover_the_environment_and_required_values():
-    tasks = list(flatten(load_yaml(PREFLIGHT)))
+    tasks = _asserts(PREFLIGHT) + _asserts(PREFLIGHT.parent / "environment.yml")
     conditions = " ".join(" ".join(t["ansible.builtin.assert"]["that"]) for t in tasks)
+    assert "github_runner_environments" not in conditions
     for key in (
-        "github_runner_environments",
+        "playbook_dir | realpath",
+        "is match('^[a-z][a-z0-9_]*$')",
+        "is file",
         "group_names",
         "host_arch",
         "image_arch",
@@ -110,7 +130,7 @@ def test_preflight_asserts_cover_the_environment_and_required_values():
 def _preflight_holds(**variables) -> bool:
     env = jinja_env()
     env.filters["basename"] = posixpath.basename
-    tasks = list(flatten(load_yaml(PREFLIGHT)))
+    tasks = _asserts(PREFLIGHT)
     return all(
         env.from_string("{{ (" + condition + ") | bool }}").render(**variables) == "True"
         for task in tasks
@@ -122,7 +142,6 @@ GOOD = {
     "inventory_dir": "/repo/inventories/local",
     "inventory_hostname": "gh-self-runner-local",
     "group_names": ["local"],
-    "github_runner_environments": ["local"],
     "bundle_host_archs": ["amd64", "arm64"],
     "host_arch": "arm64",
     "image_arch": "amd64",
@@ -142,10 +161,8 @@ GOOD = {
         # A value passed from the command line with -e is a string
         ({"lgtm_min_free_gb": "0"}, True),
         ({"lgtm_min_free_gb": 12.5}, True),
-        ({"inventory_dir": "/repo/inventories/other"}, False),
-        # The host is not in the environment's group: group_vars/<env>.yml is not loaded
-        ({"group_names": []}, False),
-        ({"group_names": ["other"]}, False),
+        # The environment checks (inventory path, name, group_vars, group) are in
+        # environment.yml, run by a real ansible-core in test_preflight_environment.py
         # The configured architecture differs from the host's real one (for example a local override
         # was not loaded and host_arch stayed at the default amd64)
         ({"host_arch": "amd64"}, False),

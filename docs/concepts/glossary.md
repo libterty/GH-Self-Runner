@@ -10,7 +10,7 @@ This page lists only the terms that get misused or are ambiguous. Each term has 
 
 ### Host
 
-One Linux machine managed by Ansible, with an entry in `inventories/<env>/hosts.yml`. The environments are `local` (an arm64 OrbStack machine on a Mac) and, later, new hosts. k3s and the shared pool run on the host.
+One Linux machine managed by Ansible, with an entry in `inventories/<env>/hosts.yml`. Each environment is a directory under `inventories/`: the repository ships `local` (an arm64 OrbStack machine on a Mac) and the example `server` (a native amd64 host, not deployed yet), and [Add an environment](../operations/deploy.md#add-an-environment) adds more. k3s and the shared pool run on the host.
 
 zh-TW: 主機
 
@@ -193,7 +193,7 @@ The Chinese name to use for each term in `.zh-TW.md` pages. Terms marked "kept i
 | skip window | 略過窗口 | `github_runner_probe_skip_window_minutes` |
 | switch | 切換開關 | `CI_SELF_HOSTED` |
 | repository list | repo 清單 | `github_runner_repos` |
-| allowed environments | 允許的環境 | `github_runner_environments` |
+| valid environment | 合法的環境 | `roles/preflight/tasks/environment.yml` |
 | JIT config | JIT 設定 | |
 | PAT | PAT | Kept in English. [PAT](#pat) |
 | listener PAT, probe PAT | listener 的 PAT、探測的 PAT | |
@@ -211,4 +211,4 @@ The Chinese name to use for each term in `.zh-TW.md` pages. Terms marked "kept i
 | alert rules | 告警規則 | |
 | repository admin | repo admin | [Repository admin](#repository-admin) |
 | administrator | 管理者 | [Administrator and root](#administrator-and-root) |
-| environment | 環境 | `local`, `<env>` |
+| environment | 環境 | `local`, `server`, `<env>` |

@@ -27,7 +27,7 @@
 
 | 動作 | 要誰 | 細節 |
 | --- | --- | --- |
-| 部署到正式主機 | 正式主機還沒到，規則等主機到了再定 | `deploy_runner.yml` 遇到 `github_runner_environments` 以外的環境會停下（目前只有 `local`） |
+| 部署到正式主機 | 正式主機還沒到，規則等主機到了再定 | 目前只部署過 `local`；新主機照[加一個環境](deploy.zh-TW.md#加一個環境)建自己的環境 |
 | 改 `CI_SELF_HOSTED`、建或改 PAT | 被服務 repo 的 admin | [換 PAT](#換-pat)、[回退到 GitHub-hosted](#回退到-github-hosted) |
 | 把共用池服務的 repo 改成 public | 先從共用池拿掉那個 repo | [遇到這些情況請停止操作](troubleshooting.zh-TW.md#遇到這些情況請停止操作) |
 
@@ -57,7 +57,7 @@
    | diff 裡有 ConfigMap `ci-listener-config` 或 Deployment `ci-listener` 的變更 | 正式跑會重建 listener（見下面） |
    | 停在 `Stop when a repo is public or its visibility is unknown` | 某個 repo 不是 private，或不帶憑證查 GitHub API 沒回 404 |
    | 停在 `Stop when the pool does not fit in the quota` 或 `Stop when the pool exceeds the Pod count of the quota` | 硬上限加 listener 與探測放不進 quota |
-   | 停在 `Stop when this inventory is not an allowed environment` | `ENV` 不在 `github_runner_environments` |
+   | 停在環境的檢查之一，例如 `Check that the environment has its group_vars file` | `ENV` 指的不是合法的環境，見 [preflight](troubleshooting.zh-TW.md#preflight) |
 
    停下來時照訊息處理，不要繞過。
 4. 正式跑：`make deploy-runner ENV=local`（PAT 怎麼來見下面）。結尾 `failed=0`。

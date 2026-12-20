@@ -4,32 +4,11 @@
 # The free space of the data disk is measured by site.yml right after, by including disk.yml of
 # observability_fs, not in this role.
 
-# The directory name under inventories/<env>/ must be in github_runner_environments. deploy_runner.yml
-# also blocks this itself; blocking here makes site.yml stop before installing k3s, so k3s and the
-# observability stack are not installed on the wrong host
-- name: Check that this inventory is an environment GH-Self-Runner deploys to
-  ansible.builtin.assert:
-    that:
-      - inventory_dir | basename in github_runner_environments
-    fail_msg: >-
-      GH-Self-Runner is only deployed to {{ github_runner_environments | join(', ') }}
-      (github_runner_environments in group_vars/all/github_runner.yml), but this inventory is
-      {{ inventory_dir | basename }}.
-    quiet: true
-
-# Per-environment overrides live in inventories/<env>/group_vars/<env>.yml and only apply to hosts in the <env> group.
-# hosts.yml is not version-controlled and is copied from the example: when a host is not in that group, the whole override file is not loaded, with
-# no warning at all
-- name: Check that the host is in the group named after its environment
-  ansible.builtin.assert:
-    that:
-      - inventory_dir | basename in group_names
-    fail_msg: >-
-      Host {{ inventory_hostname }} is not in the group {{ inventory_dir | basename }} (it is in
-      {{ group_names | join(', ') or 'no group' }}), so the settings in
-      inventories/{{ inventory_dir | basename }}/group_vars/ are not loaded. Put the host under
-      all.children.{{ inventory_dir | basename }}.hosts, as in hosts.example.yml.
-    quiet: true
+# Whether this inventory is a valid environment (the inventory path, the name, group_vars/<env>.yml and the
+# host's group). deploy_runner.yml includes the same file; checking here makes site.yml stop before installing
+# k3s, so k3s and the observability stack are not installed on the wrong host
+- name: Check that the inventory is a valid environment
+  ansible.builtin.import_tasks: environment.yml
 
 - name: Check the values every host must set
   ansible.builtin.assert:

@@ -10,7 +10,7 @@ GH-Self-Runner 是 GitHub Actions 的 self-hosted runner 共用池：用 Ansible
 
 ### 主機
 
-一台被 Ansible 管的 Linux 機器，在 `inventories/<環境>/hosts.yml` 裡有一筆。環境有 `local`（Mac 上 OrbStack 的 arm64 機器）與之後的新主機。k3s 與共用池都跑在主機上。
+一台被 Ansible 管的 Linux 機器，在 `inventories/<環境>/hosts.yml` 裡有一筆。每個環境是 `inventories/` 底下的一個目錄：repo 內建 `local`（Mac 上 OrbStack 的 arm64 機器）與範例 `server`（原生 amd64 主機，還沒部署過），要再加照[加一個環境](../operations/deploy.zh-TW.md#加一個環境)做。k3s 與共用池都跑在主機上。
 
 English: host
 
@@ -193,7 +193,7 @@ _Avoid_：「admin」單獨使用（分不清是管理者還是 Kubernetes 的 c
 | skip window | 略過窗口 | `github_runner_probe_skip_window_minutes` |
 | switch | 切換開關 | `CI_SELF_HOSTED` |
 | repository list | repo 清單 | `github_runner_repos` |
-| allowed environments | 允許的環境 | `github_runner_environments` |
+| valid environment | 合法的環境 | `roles/preflight/tasks/environment.yml` |
 | JIT config | JIT 設定 | |
 | PAT | PAT | 中文也寫英文。[PAT](#pat) |
 | listener PAT, probe PAT | listener 的 PAT、探測的 PAT | |
@@ -211,4 +211,4 @@ _Avoid_：「admin」單獨使用（分不清是管理者還是 Kubernetes 的 c
 | alert rules | 告警規則 | |
 | repository admin | repo admin | [repo admin](#repo-admin) |
 | administrator | 管理者 | [管理者與 root](#管理者與-root) |
-| environment | 環境 | `local`、`<環境>` |
+| environment | 環境 | `local`、`server`、`<環境>` |

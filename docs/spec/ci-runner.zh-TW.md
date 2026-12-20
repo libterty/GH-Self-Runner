@@ -2,7 +2,7 @@
 
 # CI 的 self-hosted runner 共用池
 
-這份文件負責共用池本身：k3s 裡 namespace `ci-runners` 的 listener、依需求建出來的 runner Pod 與探測 CronJob。內容包括部署、job 怎麼排程與佔用名額、權限、隔離、伸縮、升版、回退與移除；被服務的 repo 怎麼在共用池與 GitHub-hosted runner 之間切換；listener 與探測的 PAT 怎麼加密放在管理者的 Mac、怎麼交給部署。目前服務的 repo 只有一個 private 的驗證 repo，環境只有 `local`。目標行為：repo 也內建範例環境 `server`，還沒部署過（[合法的環境](k3s-host.zh-TW.md#怎樣算合法的環境)）。`[planned: 2026-12-20-environments-beyond-local]`
+這份文件負責共用池本身：k3s 裡 namespace `ci-runners` 的 listener、依需求建出來的 runner Pod 與探測 CronJob。內容包括部署、job 怎麼排程與佔用名額、權限、隔離、伸縮、升版、回退與移除；被服務的 repo 怎麼在共用池與 GitHub-hosted runner 之間切換；listener 與探測的 PAT 怎麼加密放在管理者的 Mac、怎麼交給部署。目前服務的 repo 只有一個 private 的驗證 repo，部署過的環境只有 `local`。repo 也內建範例環境 `server`，還沒部署過（[合法的環境](k3s-host.zh-TW.md#怎樣算合法的環境)）。
 
 主機、k3s、kubelet 的 Memory QoS、打包與 airgap 匯入映像見 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md)。Alloy、Loki、Grafana，以及 CI 的告警規則與 dashboard（由 `github_runner` role 部署與移除）見 [`observability.zh-TW.md`](observability.zh-TW.md#ci-的告警與-dashboard)，以及 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)。操作步驟見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md) 與 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；設計的理由見 [`../adr/`](../adr/README.zh-TW.md)。給被服務的 repo 用的 workflow 範本在 [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.zh-TW.md)。
 
@@ -28,7 +28,7 @@ runner Pod 以非 root 執行、沒有任何 capability、沒有 Kubernetes 憑�
 | 名額 | 共用池裡的一個 runner 位置。listener 分給某個 scale set 的那一刻開始佔用，runner Pod 從 API server 消失之後才釋放。 |
 | 優先級（job 的） | listener 分名額用的兩級：push 優先於 PR。job 屬於哪一級由 workflow 的 `runs-on` 選哪個 scale set 決定：`push` 與 `workflow_dispatch` 進 `<repo>-push`，其他事件（`pull_request`、`schedule`）進 `<repo>-pr`。跟 Kubernetes 的 PriorityClass 無關。 |
 | repo 清單 | `github_runner_repos`，每個環境設在不進版控的 `inventories/<環境>/host_vars/<主機>.yml`；`group_vars/all/github_runner.yml` 的預設值是空清單。每筆有 `name`（跟 GitHub 上的 repo 名稱相同，小寫）與 `url`。沒有 Pod 數：同時幾個 runner 由硬上限與名額上限決定。 |
-| 允許的環境 | `group_vars/all/github_runner.yml` 的 `github_runner_environments`：inventory 目錄名稱，目前只有 `local`。其他 inventory，`deploy_runner.yml` 與 `site.yml` 的 preflight 都會停下。目標行為：拿掉這份清單，兩者都接受任何[合法的環境](k3s-host.zh-TW.md#怎樣算合法的環境)。`[planned: 2026-12-20-environments-beyond-local]` |
+| 合法的環境 | 通過[怎樣算合法的環境](k3s-host.zh-TW.md#怎樣算合法的環境)規則的 inventory 目錄 `inventories/<環境>/`。沒有允許環境的清單。其他 inventory，`deploy_runner.yml` 與 `site.yml` 的 preflight 都會停下。 |
 | 切換開關 | `CI_SELF_HOSTED`，被服務的 repo 自己的 repo variable。值是 `true` 時，那個 repo 的 job 跑在共用池；其他值或沒設時全部跑在 `ubuntu-latest`。 |
 | repo admin | 在 GitHub 上對某個 repo 有 admin 權限的人，能改 repo variable、管理 scale set。跟「管理者」（在 Mac 上跑 playbook、在主機上有 sudo 的人）不同。 |
 | listener 的 PAT | listener 用的 GitHub 憑證，放在 Secret `ci-listener-pat`。fine-grained PAT，只涵蓋被服務的 repo：Administration 寫入（建 scale set、開 session、發 JIT 設定）與 Actions 讀取（用 REST 查排隊中的 job）。 |
@@ -71,7 +71,7 @@ listener 建 runner Pod 時，把 runner 映像的名稱加 tag 寫進環境變�
 
 ### 部署與註冊
 
-共用池由 `deploy_runner.yml`（`roles/github_runner`）部署，`site.yml` 最後一段也 import 它。入口都在管理者的 Mac 上跑：`make deploy-runner ENV=local`、`make deploy-runner-check ENV=local`，或整套的 `make deploy-site ENV=local`；Ansible 從 Mac 經 SSH 連主機。inventory 的目錄名稱不在 `github_runner_environments` 就停下。叢集裡不裝 Actions Runner Controller（ARC）。目標行為：inventory 不是[合法的環境](k3s-host.zh-TW.md#怎樣算合法的環境)就停下。`[planned: 2026-12-20-environments-beyond-local]`
+共用池由 `deploy_runner.yml`（`roles/github_runner`）部署，`site.yml` 最後一段也 import 它。入口都在管理者的 Mac 上跑：`make deploy-runner ENV=local`、`make deploy-runner-check ENV=local`，或整套的 `make deploy-site ENV=local`；Ansible 從 Mac 經 SSH 連主機。inventory 不是[合法的環境](k3s-host.zh-TW.md#怎樣算合法的環境)就停下。叢集裡不裝 Actions Runner Controller（ARC）。
 
 GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deploy-runner ENV=local`，THEN 依序：
 
@@ -485,7 +485,6 @@ GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。
 
 | 變數 | 預設值 | 管什麼 |
 |---|---|---|
-| `github_runner_environments` | `[local]` | `deploy_runner.yml` 接受的 inventory。目標行為：拿掉，改見[合法的環境](k3s-host.zh-TW.md#怎樣算合法的環境) `[planned: 2026-12-20-environments-beyond-local]` |
 | `github_runner_repos` | `[]` | 被服務的 repo（`name`、`url`）；空的時候部署停下 |
 | `github_runner_max_runners` | `20` | 硬上限（`hardMax`） |
 | `github_runner_listener_settings` | 見[共用一池與 listener](#共用一池與-listener) | `capacityMin` 2、`memAvailableMinPercent` 15、`cpuMaxPercent` 80、`capacityStep` 1、`demandInterval` 15s、`usageInterval` 30s、`maxWait` 15m、`perRepoMax` 3、`repoMax` `{}`、`scaleSetPrefix` `""` |
@@ -575,7 +574,7 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 
 - `ci-scheduler` 的 Go 測試鎖住 listener 的挑選、名額、repo 上限、Pending 的處理、對帳、事件與 runner Pod 的範本（含隨機事件下每個 repo 被指派的 job 不超過上限的 property test、`runner-pod.golden.json`），以及探測的略過、刪除、殘留 run 的掃描取消與對帳。
 - `tests/` 用 jinja2 render 模板、求值條件式，鎖住 quota 與 `validate.yml` 的加總（`tests/test_github_runner.py`）、admission 規則的 CEL（`tests/test_runner_admission.py`、`tests/test_listener_secret_admission.py`）、listener 與探測的模板、PAT 的讀法與 `make ci-pat-store`（`tests/test_ci_pat_vault.py`）、workflow 的護欄（`tests/test_ci_workflow.py`）。
-- `make ansible-check` 對範例 inventory 跑 syntax-check 與 ansible-lint（production profile）。目標行為：對每個進版控環境的範例 inventory（`local` 與 `server`）都跑。`[planned: 2026-12-20-environments-beyond-local]`
+- `make ansible-check` 對每個環境（`local` 與 `server`）的範例 inventory 跑 syntax-check 與 ansible-lint（production profile）。
 
 ### 在 `local` 實際驗證過的
 

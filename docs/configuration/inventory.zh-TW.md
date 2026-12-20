@@ -8,12 +8,12 @@
 
 ## 一個環境的檔案
 
-每個環境是 `inventories/` 底下的一個目錄，目錄名稱就是每個 `make deploy-*` 都要給的 `ENV`。目前只有 `local`（Mac 上 OrbStack 的 arm64 機器）。
+每個環境是 `inventories/` 底下的一個目錄，目錄名稱就是每個 `make deploy-*` 都要給的 `ENV`。符合[合法環境規則](../spec/k3s-host.zh-TW.md#怎樣算合法的環境)的目錄就是環境：名稱符合 `^[a-z][a-z0-9_]*$`、有 `group_vars/<環境>.yml`、主機在 `<環境>` 這個 group 裡。repo 內建 `local`（Mac 上 OrbStack 的 arm64 機器，目前唯一部署過的）與 `server`（原生 amd64 主機的範例，還沒部署過）。加環境的步驟見[加一個環境](../operations/deploy.zh-TW.md#加一個環境)。
 
 | 檔案 | 進版控 | 放什麼 |
 |---|---|---|
 | `inventories/<環境>/hosts.example.yml` | 是 | inventory 範例。複製成 `hosts.yml` 再填連線資訊 |
-| `inventories/<環境>/hosts.yml` | 否 | 實際的 inventory：主機名稱、`ansible_host`、`ansible_user`。主機必須放在 `<環境>` 這個 group 底下，不然 `group_vars/<環境>.yml` 不會套用；`site.yml` 的 preflight 檢查到就停 |
+| `inventories/<環境>/hosts.yml` | 否 | 實際的 inventory：主機名稱、`ansible_host`、`ansible_user`。主機必須放在 `<環境>` 這個 group 底下，不然 `group_vars/<環境>.yml` 不會套用；`site.yml` 的 preflight 與 `deploy_runner.yml` 檢查到就停 |
 | `inventories/<環境>/host_vars/<主機>.example.yml` | 是 | host_vars 範例，複製成 `<主機>.yml`。檔名故意跟主機名稱不同，Ansible 才不會把它當成真的 host_vars 載入 |
 | `inventories/<環境>/host_vars/<主機>.yml` | 否 | 只屬於這台主機、不該公開的值，包括 repo 清單（`github_runner_repos`） |
 | `inventories/<環境>/group_vars/<環境>.yml` | 是 | 整個環境共用的設定（主機架構、資源），不放主機位址與使用者名稱 |

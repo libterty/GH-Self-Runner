@@ -1,5 +1,5 @@
 ---
-status: "confirmed"
+status: "implemented"
 ---
 
 # PRD: Environments beyond local, with an amd64 server example

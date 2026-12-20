@@ -100,7 +100,7 @@ def test_the_repos_share_one_pool_and_have_no_replica_count() -> None:
     assert values["github_runner_max_runners"] == 20
     assert values["github_runner_namespace"] == "ci-runners"
     assert values["github_runner_state"] == "present"
-    assert values["github_runner_environments"] == ["local"]
+    assert "github_runner_environments" not in values
 
 
 def test_the_starting_resources_and_quota_match_the_spec() -> None:
@@ -495,43 +495,13 @@ def test_deploy_runner_is_a_single_play_that_only_includes_the_runner_role() -> 
     assert roles == ["github_runner"]
 
 
-@pytest.mark.parametrize(
-    ("inventory_dir", "allowed"),
-    [
-        ("/home/alice/work/GH-Self-Runner/inventories/local", True),
-        ("/home/alice/work/GH-Self-Runner/inventories/staging", False),
-        ("/tmp/x/inventories/local-copy", False),
-    ],
-)
-def test_deploy_runner_stops_on_any_environment_not_in_the_list(
-    inventory_dir: str, allowed: bool
-) -> None:
+def test_deploy_runner_runs_the_shared_environment_checks_before_anything_else() -> None:
+    """The same task file as the preflight of site.yml, so deploy_runner.yml alone stops on the same
+    rules (docs/spec/k3s-host.md, "What makes an environment valid")."""
     (play,) = playbook_plays(DEPLOY_RUNNER)
-    (guard,) = [t for t in play["pre_tasks"] if module_of(t) == "ansible.builtin.assert"]
-    env = jinja_env()
-    env.filters["basename"] = lambda value: Path(str(value)).name
-    variables = {**_vars(), "inventory_dir": inventory_dir}
-    held = all(
-        bool(env.compile_expression(c)(**variables))
-        for c in guard["ansible.builtin.assert"]["that"]
-    )
-    assert held is allowed
-
-
-def test_a_second_environment_is_allowed_once_it_is_listed() -> None:
-    (play,) = playbook_plays(DEPLOY_RUNNER)
-    (guard,) = [t for t in play["pre_tasks"] if module_of(t) == "ansible.builtin.assert"]
-    env = jinja_env()
-    env.filters["basename"] = lambda value: Path(str(value)).name
-    variables = {
-        **_vars(),
-        "inventory_dir": "/w/inventories/prod",
-        "github_runner_environments": ["local", "prod"],
-    }
-    assert all(
-        bool(env.compile_expression(c)(**variables))
-        for c in guard["ansible.builtin.assert"]["that"]
-    )
+    first, *_ = play["pre_tasks"]
+    assert include_role_args(first) == {"name": "preflight", "tasks_from": "environment.yml"}
+    assert not [t for t in play["pre_tasks"] if module_of(t) == "ansible.builtin.assert"]
 
 
 def test_nothing_of_the_systemd_runner_is_left() -> None:

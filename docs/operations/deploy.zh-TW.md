@@ -4,9 +4,9 @@
 
 適用對象：要從 Mac 部署、更新或移除 GH-Self-Runner 的管理者。會用終端機、SSH、sudo 與 kubectl，Mac 上有這個 repo 的 clone。
 
-這份文件涵蓋合併後重新部署、只重跑其中一段、確認部署已生效、kubelet 的 Memory QoS、移除，以及換環境。第一次部署新主機（工具、OrbStack 的機器、inventory、存 PAT）見[快速上手](../getting-started/quick-start.zh-TW.md)。共用池的日常操作（PAT、並行數、回退）見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)，症狀與修法見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md)。系統怎麼運作見 [`../spec/k3s-host.zh-TW.md`](../spec/k3s-host.zh-TW.md)、[`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)、[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+這份文件涵蓋合併後重新部署、只重跑其中一段、確認部署已生效、kubelet 的 Memory QoS、移除，以及加一個環境。第一次部署新主機（工具、OrbStack 的機器、inventory、存 PAT）見[快速上手](../getting-started/quick-start.zh-TW.md)。共用池的日常操作（PAT、並行數、回退）見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)，症狀與修法見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md)。系統怎麼運作見 [`../spec/k3s-host.zh-TW.md`](../spec/k3s-host.zh-TW.md)、[`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)、[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
-**目前只有 `local` 環境（Mac 上 OrbStack 的 arm64 機器）。** 2026-12-18 在乾淨的機器上跑 `make deploy-site ENV=local` 到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（見[主機與 k3s 的驗證狀態](../spec/k3s-host.zh-TW.md#驗證到哪裡)）。還沒驗證的：在原生 amd64 主機上的任何部署。正式主機還沒到，到了再補它的環境。
+**目前部署過的環境只有 `local`（Mac 上 OrbStack 的 arm64 機器），下面的指令都用它。** 2026-12-18 在乾淨的機器上跑 `make deploy-site ENV=local` 到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（見[主機與 k3s 的驗證狀態](../spec/k3s-host.zh-TW.md#驗證到哪裡)）。還沒驗證的：在原生 amd64 主機上的任何部署。repo 也內建這類主機的範例環境 `server`，還沒部署過；替自己的主機加環境見[加一個環境](#加一個環境)。
 
 ## 開始之前
 
@@ -65,7 +65,7 @@ make deploy-site ENV=local
 
 - `inventories/local/ci-runner.vault` 存在時，make 會加 `--ask-vault-pass`，playbook 一開始就問 `Vault password:`，不會等到 k3s 與觀測元件裝完才問。
 - 沒有加密檔時，共用池那一段讀 `CI_LISTENER_PAT`、`CI_PROBE_PAT` 或提示輸入。沒有 listener 的 PAT 就停在那裡，前面裝好的 k3s 與觀測元件不受影響，補上 PAT 後跑 `make deploy-runner ENV=local`。
-- 順序是 preflight → `deploy_k3s.yml` → `deploy_observability.yml` → `deploy_runner.yml`。preflight 只做檢查：inventory 不在 `github_runner_environments`、主機不在環境的 group、`host_arch` 跟主機實際的架構不符、`lgtm_min_free_gb` 不是數字、資料磁碟剩不到 `lgtm_min_free_gb` 時，在動主機之前就停。單獨跑 `make deploy-k3s` 沒有 preflight，不會核對架構，所以第一次部署一律用 `make deploy-site`。
+- 順序是 preflight → `deploy_k3s.yml` → `deploy_observability.yml` → `deploy_runner.yml`。preflight 只做檢查：inventory 不是[合法的環境](#加一個環境)、主機不在環境的 group、`host_arch` 跟主機實際的架構不符、`lgtm_min_free_gb` 不是數字、資料磁碟剩不到 `lgtm_min_free_gb` 時，在動主機之前就停。單獨跑 `make deploy-k3s` 沒有 preflight，不會核對架構，所以第一次部署一律用 `make deploy-site`。
 
 結尾 `failed=0`。
 
@@ -221,19 +221,84 @@ orb delete gh-self-runner-arm64
 
 不能刪機器的主機（例如之後的正式主機），k3s 安裝時留了 `/usr/local/bin/k3s-uninstall.sh`，跑它會停掉 k3s 並刪掉 `/var/lib/rancher/k3s`（未在這個 repo 實測）；之後再刪 `/var/lib/gh-self-runner` 與 `/var/lib/gh-self-runner-lgtm`。
 
-## 換環境要換什麼
+## 加一個環境
 
-正式主機還沒到。到了之後要加的東西：
+環境就是這個 repo 的一個目錄 `inventories/<環境>/`，不需要加進任何清單。目錄名稱符合 `^[a-z][a-z0-9_]*$`、`inventories/<環境>/group_vars/<環境>.yml` 存在、主機在 `<環境>` 這個 group 裡，`make deploy-site` 的 preflight 與 `make deploy-runner` 一開始的檢查就會接受它（見[怎樣算合法的環境](../spec/k3s-host.zh-TW.md#怎樣算合法的環境)）。加環境不會改到 `inventories/<環境>/` 以外任何進版控的檔案。
 
-| 值 | `local` | 正式主機 |
+repo 內建兩個環境：
+
+| 環境 | 機器 | 部署過 |
 | --- | --- | --- |
-| `ENV=` | `local` | 新的環境名稱（`inventories/<環境>/` 的目錄名稱） |
-| inventory | `inventories/local/hosts.yml`，`ansible_host: orb` | 新目錄，從 `local` 的範例複製，`ansible_host` 換成主機名稱或 IP |
-| 允許部署的環境 | `group_vars/all/github_runner.yml` 的 `github_runner_environments` 有 `local` | 把新環境加進去，不然 preflight 與 `deploy_runner.yml` 都會停 |
-| 主機架構 | `inventories/local/group_vars/local.yml` 的 `host_arch: arm64`（amd64 映像靠 Rosetta 跑） | 預期 amd64，就是預設值；不是的話在新環境的 `group_vars/<環境>.yml` 覆寫 |
-| 資源與 quota | `inventories/local/group_vars/local.yml`：2 個 runner、quota 照 2 個重算、觀測元件的記憶體與 PVC 縮小、`lgtm_min_free_gb: 10` | 依主機的 CPU 與記憶體重算 `github_runner_max_runners` 與 `github_runner_quota_*`，寫在新環境的 `group_vars/<環境>.yml` |
-| PAT 加密檔 | `inventories/local/ci-runner.vault` | 用 `make ci-pat-store FOR=both ENV=<環境>` 另存一份 |
-| 部署前同意 | 不用 | 規則等主機到了再定 |
+| `local` | Mac 上 OrbStack 的 arm64 機器，2 個 runner | 有，也是唯一在真實機器上驗證過的環境 |
+| `server` | 原生 amd64 主機的範例：8 vCPU、16 GiB 記憶體、100 GB 磁碟，4 個 runner | 沒有，還沒部署到任何主機 |
+
+Linux 主機從 `server` 開始複製。下面的步驟用 `NEW_ENV` 代表新環境的名稱，先設好，例如 `NEW_ENV=build1`。名稱開頭是小寫字母，後面只能是小寫字母、數字或 `_`，不能有連字號。
+
+注意：部署到正式主機前要先取得維護者同意，規則等那台主機到了再定。自己的測試機不需要。
+
+### Step 1 — 複製範例環境
+
+```bash
+cp -R inventories/server "inventories/$NEW_ENV"
+mv "inventories/$NEW_ENV/group_vars/server.yml" "inventories/$NEW_ENV/group_vars/$NEW_ENV.yml"
+ls -R "inventories/$NEW_ENV"
+```
+
+列出來有 `hosts.example.yml`、`group_vars/<環境>.yml` 與 `host_vars/gh-self-runner-server.example.yml`。如果你自己的 `inventories/server/` 有 `hosts.yml`、`host_vars/*.yml` 或 `ci-runner.vault`，也會一起被複製過來；從新目錄刪掉它們，只留範例檔與 `group_vars/<環境>.yml`。
+
+### Step 2 — 填主機資料
+
+1. 把 `inventories/<環境>/hosts.example.yml` 裡 `children:` 底下的 group `server:` 改成 `<環境>:`。如果把主機 `gh-self-runner-server` 改名，`host_vars/` 的範例檔也要跟著改名。
+2. 把範例複製成 Ansible 讀的檔案（兩個都不進版控）。下面的指令沿用主機名稱 `gh-self-runner-server`；主機改過名的話，兩個 `host_vars/` 檔名都換成新名稱：
+
+   ```bash
+   cp "inventories/$NEW_ENV/hosts.example.yml" "inventories/$NEW_ENV/hosts.yml"
+   cp "inventories/$NEW_ENV/host_vars/gh-self-runner-server.example.yml" "inventories/$NEW_ENV/host_vars/gh-self-runner-server.yml"
+   ```
+
+3. 在 `hosts.yml` 把 `ansible_host` 換成主機名稱或 IP，`ansible_user` 換成有 sudo 的管理帳號。
+4. 在 `host_vars/<主機>.yml` 的 `github_runner_repos` 列出共用池要服務的 repo（見 [repo 清單](../configuration/inventory.zh-TW.md#repo-清單)）。
+
+### Step 3 — 依機器大小設定共用池
+
+從 `server` 複製來的 `group_vars/<環境>.yml` 是照 8 vCPU、16 GiB、100 GB 算的。機器大小不同時，先決定 runner 數 `N`，再重算下表每個值。每個 runner 的 limits 是 2 CPU、2048 MiB。
+
+| `group_vars/<環境>.yml` 的值 | 公式 | `server`（N = 4） |
+| --- | --- | --- |
+| `github_runner_max_runners` | N | 4 |
+| `github_runner_quota_cpu_millicores` | N x 2000 + 200 + 300 | 8500 |
+| `github_runner_quota_memory_mib` | N x 2048 + 256 + 256 | 8704 |
+| `github_runner_quota_pods` | N + 2 | 6 |
+| `github_runner_quota_ephemeral_storage_requests_mib` | N x 2048 + 64 + 16 | 8272 |
+| `github_runner_quota_ephemeral_storage_limits_mib` | N x 25600 + 128 + 64 | 102592 |
+
+- 記憶體：系統與 k3s 約 1536 MiB，加上預設值下觀測元件的 2432 MiB、listener 與探測的 512 MiB、N x 2048 MiB，總和要放得進主機的記憶體，還要留一些餘裕。`server` 合計約 12672 MiB，主機有 16384。
+- `perRepoMax`（預設 3）不能大於 N。N 比較小時，把 `group_vars/all/github_runner.yml` 的整個 `github_runner_listener_settings` 複製到 `group_vars/<環境>.yml`，在那裡調低 `perRepoMax`（Ansible 不會合併 dict；`inventories/local/group_vars/local.yml` 就是這樣做）。
+- arm64 主機要設 `host_arch: arm64`；預設是 amd64。
+- 檔案開頭說明機器大小的註解，也改成這台機器的數字。
+
+`validate.yml` 在動任何東西之前會用同樣的公式檢查，放不下時停在 `Stop when the pool does not fit in the quota`、`Stop when the pool exceeds the Pod count of the quota` 或 `Check the per-repo slot caps`。
+
+### Step 4 — 存 PAT
+
+```bash
+make ci-pat-store FOR=both ENV="$NEW_ENV"
+```
+
+它會不回顯地問每把 PAT 與 vault 密碼，寫進 `inventories/<環境>/ci-runner.vault`。這個檔案不進版控，要另外備份。每把 PAT 要的權限見[兩把 PAT 的權限](runner-pool.zh-TW.md#兩把-pat-的權限)。
+
+### Step 5 — 先 dry run，再部署
+
+```bash
+make deploy-site-check ENV="$NEW_ENV"
+make deploy-site ENV="$NEW_ENV"
+```
+
+兩個都以 `failed=0` 結尾。preflight 停在環境的檢查時，訊息最後是 `Valid environments here:` 加上它找到的環境，修法見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#preflight)。接著照[確認已生效](#確認已生效)檢查。
+
+### Step 6 — 決定要不要 commit
+
+`hosts.yml`、`host_vars/<主機>.yml` 與 `ci-runner.vault` 一律不 commit。`group_vars/<環境>.yml` 與範例檔要不要 commit 由你決定。`make check` 裡跟環境有關的測試只看進版控的環境，所以沒進版控的環境不會被拿來檢查尺寸，也不會跟 `EXPECTED_ENVIRONMENTS` 比對。不過 `make check` 仍會解析 `inventories/` 底下每個 YAML 檔，`ansible-check` 也會對找得到的每個 `hosts.example.yml` 跑，所以沒進版控的環境裡有壞掉的檔案時，`make check` 還是會失敗。要 commit 的話，也要在 `tests/test_inventories.py` 的 `EXPECTED_ENVIRONMENTS` 加上名稱、在 `MACHINES` 加上機器規格；之後測試會檢查它的 quota 加總、Pod 數、`perRepoMax`、記憶體與磁碟，兩者沒加齊之前測試會失敗。
 
 ## 指令速查
 
