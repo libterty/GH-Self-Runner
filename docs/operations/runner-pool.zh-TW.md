@@ -136,6 +136,27 @@
 
    閒置時 `total_count` 是 0；有 job 在跑時，列出的 runner 名稱跟主機上的 runner Pod 一一對上。出現不是 `<repo>-push-<5 碼>` 或 `<repo>-pr-<5 碼>` 的名稱就要停下來，見[遇到這些情況請停止操作](troubleshooting.zh-TW.md#遇到這些情況請停止操作)。
 
+## 量排隊時間與 job 執行時間
+
+`scripts/ci_benchmark.py` 從 GitHub REST API 讀一個 repo 的 run 與 job，依 runner（共用池或 GitHub-hosted）與事件類別（push，包含 `workflow_dispatch`；或 pr）分開，印出排隊時間與 job 執行時間的 p50、p95 與樣本數。判斷規則跟探測一樣：job 唯一的 label 是 `<repo>-push` 或 `<repo>-pr` 才算跑在共用池，排隊時間是 job 的 `created_at` 到 `started_at`。在 Mac 上跑：
+
+```bash
+GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \
+  --since 2026-12-01 --until 2026-12-14 --label example/repo --json bench.json
+```
+
+- 輸出不會出現 repo 名稱，只印 `--label` 的值，所以表格可以直接公開。
+- 被略過的 job、開始前就取消的 job、還沒跑完的 job 各有一欄計數，不會被丟掉。`ci-probe.yml` 的 run 不算進去，另外計數。
+- 每個 run 只讀最新一次 attempt。一個時間範圍最多回傳 1000 個 run，超過時腳本會警告，請把範圍切小。
+- 分鐘數是每個 job 的執行時間無條件進位到整分鐘，跟 GitHub 計算 hosted job 費用的方式相同。共用池那一列代表同樣的執行時間放在 GitHub-hosted 上會算多少分鐘，不是實測的 hosted 執行時間。
+- `local` 量到的數字只能證明腳本能跑：那邊的 job 透過 Rosetta 執行。
+
+探測沒能對帳的時段，REST API 看不到。用同一個時間範圍在 Grafana 的 Explore 數：
+
+```logql
+sum(count_over_time({namespace="ci-runners", container="probe"} | json | event="reconcile_gap" [$__range]))
+```
+
 ## 調整並行數
 
 並行數由三個數字決定：
