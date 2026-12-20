@@ -145,9 +145,25 @@ CORE_VERSION = re.search(
 )
 
 
+def isolated_inventory(env: str, tmp_path: Path) -> Path:
+    """Copy the example inventory and the environment's group_vars into tmp_path/inventory and
+    return the copied hosts.example.yml.
+
+    Ansible loads host_vars/<host> from the directory of the inventory file, and the example uses
+    the same host name as the real inventory. Running the example in place would also load the
+    administrator's untracked host_vars, which may override the values under test, so host_vars is
+    left out of the copy.
+    """
+    source = INVENTORIES / env
+    dest = tmp_path / "inventory"
+    dest.mkdir()
+    shutil.copytree(source / "group_vars", dest / "group_vars")
+    return Path(shutil.copy2(source / "hosts.example.yml", dest / "hosts.example.yml"))
+
+
 def resolved_vars(env: str, names: list[str], tmp_path: Path) -> dict[str, Any]:
-    """Run ansible-playbook once with the example inventory and return the values the host ends up
-    with.
+    """Run ansible-playbook once with a copy of the example inventory (see isolated_inventory) and
+    return the values the host ends up with.
 
     The playbook sits in a temp directory, with a group_vars next to it linked to the repo's
     group_vars, equivalent to site.yml's location.
@@ -196,7 +212,7 @@ def resolved_vars(env: str, names: list[str], tmp_path: Path) -> dict[str, Any]:
             f"ansible-core=={CORE_VERSION.group(1)}",
             "ansible-playbook",
             "--inventory",
-            str(INVENTORIES / env / "hosts.example.yml"),
+            str(isolated_inventory(env, tmp_path)),
             str(playbook),
         ],
         capture_output=True,
@@ -214,6 +230,18 @@ def resolved_vars(env: str, names: list[str], tmp_path: Path) -> dict[str, Any]:
     values = json.loads(payload)
     assert isinstance(values, dict)
     return values
+
+
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_the_inventory_copy_leaves_out_the_untracked_host_vars(env, tmp_path: Path):
+    copy = isolated_inventory(env, tmp_path)
+    assert copy.parent == tmp_path / "inventory"
+    assert copy.read_bytes() == (INVENTORIES / env / "hosts.example.yml").read_bytes()
+    assert not (copy.parent / "host_vars").exists()
+    source = sorted(p.name for p in (INVENTORIES / env / "group_vars").iterdir())
+    copied = sorted(p.name for p in (copy.parent / "group_vars").iterdir())
+    print(f"{env}: copied {len(copied)} of {len(source)} group_vars files")
+    assert source and copied == source
 
 
 def test_the_local_group_vars_win_over_the_playbook_defaults(tmp_path: Path):
