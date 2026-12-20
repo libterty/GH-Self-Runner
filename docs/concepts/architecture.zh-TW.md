@@ -110,7 +110,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 
 ## 改這些圖
 
-圖的原始檔是 [`ci-runner-architecture/`](../images/ci-runner-architecture/) 底下的 `.excalidraw`，這份文件引用同名的 `.svg`。兩種語言共用同一批圖，圖裡的文字是英文。改圖時在 [excalidraw.com](https://excalidraw.com) 打開 `.excalidraw`，改完存回原檔，再用 Export image 匯出 SVG（勾 Background、關 Dark mode）覆蓋同名檔，兩個檔一起 commit。README 的架構圖在 `docs/images/`，改法相同。圖裡的名稱與數字以 spec 為準，spec 改了要一起改圖。
+圖的原始檔是 [`ci-runner-architecture/`](../images/ci-runner-architecture/) 底下的 `.excalidraw`，這份文件引用同名的 `.svg`。兩種語言共用同一批圖，圖裡的文字是英文。改圖時在 [excalidraw.com](https://excalidraw.com) 打開 `.excalidraw`，改完存回原檔，再用 Export image 匯出 SVG（勾 Background、關 Dark mode）覆蓋同名檔，兩個檔一起 commit。README 的架構圖在 `docs/images/`，改法相同。README 的 dashboard 截圖 `docs/images/dashboard.png` 不是畫的，是在 `local` 上用 Grafana 淺色主題截下 `CI runner` dashboard 的四個面板（job 排隊時間 p95、每個 repo 的名額、探測成功率、探測的排隊秒數），截圖前先在頁面上把 repo 名稱換掉，再裁掉時間選擇器。檔案要小於 300 KB，這幾個面板改了就重截一次。圖裡的名稱與數字以 spec 為準，spec 改了要一起改圖。
 
 ## 延伸閱讀
 
