@@ -75,7 +75,7 @@ jobs:
             echo "| skopeo | $(skopeo --version) |"
             echo "| helm | $(helm version --short) |"
             echo "| docker | $(docker version --format '{{.Server.Version}}') |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prepare the ci inventory
         run: |
           cp inventories/ci/hosts.example.yml inventories/ci/hosts.yml
