@@ -43,8 +43,8 @@ spec 同時寫已上線的行為與已定案、還沒做的行為。還沒做的
 <!-- BEGIN_SPEC_DASHBOARD -->
 | 領域檔案 | 標題 | 施工中的 PRD |
 |---|---|---|
-| [`ci-runner.zh-TW.md`](./ci-runner.zh-TW.md) | CI 的 self-hosted runner 共用池 | 無 |
-| [`k3s-host.zh-TW.md`](./k3s-host.zh-TW.md) | 主機與 k3s | 無 |
+| [`ci-runner.zh-TW.md`](./ci-runner.zh-TW.md) | CI 的 self-hosted runner 共用池 | [`2026-12-20-environments-beyond-local`](../prd/2026-12-20-environments-beyond-local.md) |
+| [`k3s-host.zh-TW.md`](./k3s-host.zh-TW.md) | 主機與 k3s | [`2026-12-20-environments-beyond-local`](../prd/2026-12-20-environments-beyond-local.md) |
 | [`observability.zh-TW.md`](./observability.zh-TW.md) | 觀測元件 | 無 |
 <!-- END_SPEC_DASHBOARD -->
 

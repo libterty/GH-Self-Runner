@@ -2,7 +2,7 @@
 
 # Shared pool of self-hosted CI runners
 
-This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one private validation repository, in one environment, `local`.
+This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one private validation repository, in one environment, `local`. Target behavior: the repository also ships the example environment `server`, which has not been deployed ([valid environments](k3s-host.md#what-makes-an-environment-valid)). `[planned: 2026-12-20-environments-beyond-local]`
 
 The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [`k3s-host.md`](k3s-host.md). Alloy, Loki, Grafana, and the CI alert rules and dashboard (deployed and removed by the `github_runner` role) are in [`observability.md`](observability.md#ci-alerts-and-dashboard), together with [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content). Operating steps are in [`../operations/runner-pool.md`](../operations/runner-pool.md) and [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); the reasons behind the design are in [`../adr/`](../adr/). Workflow templates for served repositories are in [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md).
 
@@ -28,7 +28,7 @@ Runner Pods run as non-root with no capabilities, no Kubernetes credentials and 
 | Slot | One runner place in the pool. It is taken the moment the listener grants it to a scale set and released only after the runner Pod is gone from the API server. |
 | Priority class (of a job) | The two classes the listener uses to hand out slots: push before PR. The class is decided by which scale set the workflow's `runs-on` picks: `push` and `workflow_dispatch` go to `<repo>-push`, every other event (`pull_request`, `schedule`) goes to `<repo>-pr`. Unrelated to the Kubernetes PriorityClass. |
 | Repository list | `github_runner_repos`, set per environment in the untracked `inventories/<env>/host_vars/<host>.yml`; the default in `group_vars/all/github_runner.yml` is an empty list. Each entry has `name` (the repository name on GitHub, lowercase) and `url`. There is no Pod count: how many runners run at once is decided by the hard max and the slot limit. |
-| Allowed environments | `github_runner_environments` in `group_vars/all/github_runner.yml`: inventory directory names, today only `local`. For any other inventory, both `deploy_runner.yml` and the preflight of `site.yml` stop. |
+| Allowed environments | `github_runner_environments` in `group_vars/all/github_runner.yml`: inventory directory names, today only `local`. For any other inventory, both `deploy_runner.yml` and the preflight of `site.yml` stop. Target behavior: the list is removed; both accept any [valid environment](k3s-host.md#what-makes-an-environment-valid). `[planned: 2026-12-20-environments-beyond-local]` |
 | Switch | `CI_SELF_HOSTED`, a repository variable of the served repository. When it is `true`, that repository's jobs run on the shared pool; with any other value, or unset, they all run on `ubuntu-latest`. |
 | Repository admin | Someone with admin permission on a repository on GitHub: they can change repository variables and manage scale sets. Not the same as the administrator (the person who runs playbooks on the Mac and has sudo on the host). |
 | Listener PAT | The GitHub credential the listener uses, in the Secret `ci-listener-pat`. A fine-grained PAT covering only the served repositories: Administration write (create scale sets, open sessions, issue JIT configs) and Actions read (query queued jobs through REST). |
@@ -71,7 +71,7 @@ When the listener creates a runner Pod, it puts the runner image name and tag in
 
 ### Deployment and registration
 
-The pool is deployed by `deploy_runner.yml` (`roles/github_runner`), which the last part of `site.yml` also imports. The entry points run on the administrator's Mac: `make deploy-runner ENV=local`, `make deploy-runner-check ENV=local`, or the whole stack with `make deploy-site ENV=local`; Ansible connects from the Mac to the host over SSH. If the inventory directory name is not in `github_runner_environments`, the run stops. Actions Runner Controller (ARC) is not installed in the cluster.
+The pool is deployed by `deploy_runner.yml` (`roles/github_runner`), which the last part of `site.yml` also imports. The entry points run on the administrator's Mac: `make deploy-runner ENV=local`, `make deploy-runner-check ENV=local`, or the whole stack with `make deploy-site ENV=local`; Ansible connects from the Mac to the host over SSH. If the inventory directory name is not in `github_runner_environments`, the run stops. Actions Runner Controller (ARC) is not installed in the cluster. Target behavior: the run stops unless the inventory is a [valid environment](k3s-host.md#what-makes-an-environment-valid). `[planned: 2026-12-20-environments-beyond-local]`
 
 GIVEN `bundle/` holds the runner image and the tools image, WHEN the administrator runs `make deploy-runner ENV=local`, THEN in order:
 
@@ -485,7 +485,7 @@ The values that shape the pool live in `group_vars/all/github_runner.yml` (defau
 
 | Variable | Default | What it controls |
 |---|---|---|
-| `github_runner_environments` | `[local]` | Inventories `deploy_runner.yml` accepts |
+| `github_runner_environments` | `[local]` | Inventories `deploy_runner.yml` accepts. Target behavior: removed; see [valid environments](k3s-host.md#what-makes-an-environment-valid) `[planned: 2026-12-20-environments-beyond-local]` |
 | `github_runner_repos` | `[]` | Served repositories (`name`, `url`); deployment stops while empty |
 | `github_runner_max_runners` | `20` | Hard max (`hardMax`) |
 | `github_runner_listener_settings` | see [Shared pool and listener](#shared-pool-and-listener) | `capacityMin` 2, `memAvailableMinPercent` 15, `cpuMaxPercent` 80, `capacityStep` 1, `demandInterval` 15s, `usageInterval` 30s, `maxWait` 15m, `perRepoMax` 3, `repoMax` `{}`, `scaleSetPrefix` `""` |
@@ -575,7 +575,7 @@ The pool was deployed once from scratch on `local` (an arm64 OrbStack machine on
 
 - The Go tests of `ci-scheduler` lock the listener's selection, slots, per-repository cap, Pending handling, reconciliation, events and the runner Pod template (including a property test that no repository is assigned more jobs than its cap under random events, and `runner-pod.golden.json`), plus the probe's skipping, deleting, sweeping and cancelling of leftover runs, and reconciliation.
 - `tests/` renders the templates with jinja2 and evaluates conditions, locking the quota and the `validate.yml` sums (`tests/test_github_runner.py`), the CEL of the admission rules (`tests/test_runner_admission.py`, `tests/test_listener_secret_admission.py`), the listener and probe templates, how PATs are read and `make ci-pat-store` (`tests/test_ci_pat_vault.py`), and the workflow guard rails (`tests/test_ci_workflow.py`).
-- `make ansible-check` runs syntax-check and ansible-lint (production profile) against the example inventory.
+- `make ansible-check` runs syntax-check and ansible-lint (production profile) against the example inventory. Target behavior: it runs against the example inventory of every tracked environment (`local` and `server`). `[planned: 2026-12-20-environments-beyond-local]`
 
 ### Verified on `local`
 
