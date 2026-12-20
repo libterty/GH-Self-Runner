@@ -25,7 +25,7 @@
 
 | Page | When to use it |
 | --- | --- |
-| [`deploy.md`](deploy.md) | Deploying the host from a Mac (only `local` today): redeploy after a merge, rerun one part, verify, Memory QoS, removal, moving to another environment |
+| [`deploy.md`](deploy.md) | Deploying the host from a Mac: redeploy after a merge, rerun one part, verify, Memory QoS, removal, adding an environment |
 | [`runner-pool.md`](runner-pool.md) | The shared pool: deploy and upgrade, check health, change concurrency, store and replace PATs, the isolation self-test, fallback, removing everything |
 | [`troubleshooting.md`](troubleshooting.md) | Symptoms, causes and fixes for deployment and the shared pool, and when to stop |
 

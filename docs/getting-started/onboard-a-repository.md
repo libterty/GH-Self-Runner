@@ -4,7 +4,7 @@
 
 Move another repository's CI onto the shared pool, or take a repository off it. This is for the pool's administrator; you need `make`, `kubectl` and `gh`, and changing the repository variable and the PATs' repository access needs an admin of that repository. Deploying, the PATs, routine checks and troubleshooting are in [`../operations/runner-pool.md`](../operations/runner-pool.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md); the workflow templates for served repositories are in [`../../examples/consumer-workflows/`](../../examples/consumer-workflows/README.md).
 
-**Deploying needs approval first.** The only environment today is `local` (an OrbStack machine on the Mac); the rules for a production host will be set when it arrives.
+**Deploying needs approval first.** The only environment deployed so far is `local` (an OrbStack machine on the Mac); the rules for a production host will be set when it arrives.
 
 ## Before you start
 

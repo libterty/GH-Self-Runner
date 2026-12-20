@@ -26,7 +26,7 @@ make doctor
 
 ## 主機
 
-目前唯一的環境是 `local`：Mac 上 OrbStack 的 arm64 機器，跑 Ubuntu 24.04（`ubuntu:noble`），用 Rosetta 跑 amd64 的 runner、工具與觀測元件映像。正式主機還沒部署過；換成新主機要改什麼見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#換環境要換什麼)。
+目前部署過的環境只有 `local`：Mac 上 OrbStack 的 arm64 機器，跑 Ubuntu 24.04（`ubuntu:noble`），用 Rosetta 跑 amd64 的 runner、工具與觀測元件映像。repo 也內建 `server`，是原生 amd64 主機（8 vCPU、16 GiB 記憶體、100 GB 磁碟）的範例環境，還沒部署過。正式主機還沒部署過；替新主機加環境見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#加一個環境)。
 
 | 項目 | 為什麼要 | 少了會怎樣 |
 |---|---|---|

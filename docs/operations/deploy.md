@@ -4,9 +4,9 @@
 
 For administrators who deploy, update or remove GH-Self-Runner from a Mac. You use a terminal, SSH, sudo and kubectl, and you have a clone of this repository on the Mac.
 
-This page covers redeploying after a merge, rerunning one part, checking that a deployment took effect, kubelet Memory QoS, removal, and moving to another environment. The first deployment of a new host (tools, the OrbStack machine, the inventory, storing the PATs) is in the [quick start](../getting-started/quick-start.md). Day-to-day work on the shared pool (PATs, concurrency, fallback) is in [`runner-pool.md`](runner-pool.md), and symptoms and fixes are in [`troubleshooting.md`](troubleshooting.md). How the system works is in [`../spec/k3s-host.md`](../spec/k3s-host.md), [`../spec/observability.md`](../spec/observability.md) and [`../spec/ci-runner.md`](../spec/ci-runner.md).
+This page covers redeploying after a merge, rerunning one part, checking that a deployment took effect, kubelet Memory QoS, removal, and adding an environment. The first deployment of a new host (tools, the OrbStack machine, the inventory, storing the PATs) is in the [quick start](../getting-started/quick-start.md). Day-to-day work on the shared pool (PATs, concurrency, fallback) is in [`runner-pool.md`](runner-pool.md), and symptoms and fixes are in [`troubleshooting.md`](troubleshooting.md). How the system works is in [`../spec/k3s-host.md`](../spec/k3s-host.md), [`../spec/observability.md`](../spec/observability.md) and [`../spec/ci-runner.md`](../spec/ci-runner.md).
 
-**There is only the `local` environment (an arm64 OrbStack machine on a Mac).** On 2026-12-18 `make deploy-site ENV=local` ran on a clean machine to `failed=0`, and a second run changed only the two PAT Secrets (see [the k3s host verification status](../spec/k3s-host.md#verification-status)). Not verified yet: any deployment on a native amd64 host. The production host has not arrived; its environment will be added when it does.
+**`local` (an arm64 OrbStack machine on a Mac) is the only environment deployed so far; the commands below use it.** On 2026-12-18 `make deploy-site ENV=local` ran on a clean machine to `failed=0`, and a second run changed only the two PAT Secrets (see [the k3s host verification status](../spec/k3s-host.md#verification-status)). Not verified yet: any deployment on a native amd64 host. The repository also ships the example environment `server` for such a host, which has not been deployed; how to add an environment for your own host is in [Add an environment](#add-an-environment).
 
 ## Before you start
 
@@ -65,7 +65,7 @@ make deploy-site ENV=local
 
 - When `inventories/local/ci-runner.vault` exists, make adds `--ask-vault-pass`, so the playbook asks `Vault password:` at the start, not after k3s and the observability stack are installed.
 - Without the encrypted file, the shared pool part reads `CI_LISTENER_PAT` and `CI_PROBE_PAT` or prompts. Without a listener PAT it stops there; k3s and the observability stack installed before it are not affected. Add the PAT and run `make deploy-runner ENV=local`.
-- The order is preflight, `deploy_k3s.yml`, `deploy_observability.yml`, `deploy_runner.yml`. Preflight only checks, and stops before touching the host when the inventory is not in `github_runner_environments`, the host is not in its environment's group, `host_arch` does not match the host's real architecture, `lgtm_min_free_gb` is not a number, or the data disk has less than `lgtm_min_free_gb` free. `make deploy-k3s` on its own has no preflight and does not check the architecture, so a first deployment always uses `make deploy-site`.
+- The order is preflight, `deploy_k3s.yml`, `deploy_observability.yml`, `deploy_runner.yml`. Preflight only checks, and stops before touching the host when the inventory is not a [valid environment](#add-an-environment), the host is not in its environment's group, `host_arch` does not match the host's real architecture, `lgtm_min_free_gb` is not a number, or the data disk has less than `lgtm_min_free_gb` free. `make deploy-k3s` on its own has no preflight and does not check the architecture, so a first deployment always uses `make deploy-site`.
 
 It ends with `failed=0`.
 
@@ -221,19 +221,84 @@ Before that, do the GitHub steps of [removing the shared pool](runner-pool.md#re
 
 On a host you cannot delete (such as a future production host), the k3s install left `/usr/local/bin/k3s-uninstall.sh`, which stops k3s and deletes `/var/lib/rancher/k3s` (not tested in this repository). Then delete `/var/lib/gh-self-runner` and `/var/lib/gh-self-runner-lgtm`.
 
-## Move to another environment
+## Add an environment
 
-The production host has not arrived. When it does, add:
+An environment is a directory `inventories/<env>/` of this repository. There is no list to add it to: preflight of `make deploy-site` and the start of `make deploy-runner` accept the directory when its name matches `^[a-z][a-z0-9_]*$`, `inventories/<env>/group_vars/<env>.yml` exists, and the host is in the group `<env>` (see [What makes an environment valid](../spec/k3s-host.md#what-makes-an-environment-valid)). Adding one changes no tracked file outside `inventories/<env>/`.
 
-| Value | `local` | Production host |
+The repository ships two environments:
+
+| Environment | Machine | Deployed |
 | --- | --- | --- |
-| `ENV=` | `local` | The new environment name (the directory name under `inventories/<env>/`) |
-| Inventory | `inventories/local/hosts.yml`, `ansible_host: orb` | A new directory copied from the `local` examples, with `ansible_host` set to the host name or IP |
-| Allowed environments | `github_runner_environments` in `group_vars/all/github_runner.yml` lists `local` | Add the new environment, or preflight and `deploy_runner.yml` stop |
-| Host architecture | `host_arch: arm64` in `inventories/local/group_vars/local.yml` (amd64 images run through Rosetta) | Expected amd64, which is the default; otherwise override it in the new environment's `group_vars/<env>.yml` |
-| Resources and quota | `inventories/local/group_vars/local.yml`: 2 runners, the quota recalculated for 2, smaller observability memory and PVCs, `lgtm_min_free_gb: 10` | Recalculate `github_runner_max_runners` and `github_runner_quota_*` from the host's CPU and memory, in the new environment's `group_vars/<env>.yml` |
-| Encrypted PAT file | `inventories/local/ci-runner.vault` | Store a separate one with `make ci-pat-store FOR=both ENV=<env>` |
-| Approval before deploying | Not needed | Rules to be set when the host arrives |
+| `local` | arm64 OrbStack machine on a Mac, 2 runners | Yes, the only environment verified on a real machine |
+| `server` | Example for a native amd64 host with 8 vCPU, 16 GiB of memory and 100 GB of disk, 4 runners | No, not deployed to any host yet |
+
+Start from `server` for a Linux host. The steps below use `NEW_ENV` for the new environment's name; set it first, for example `NEW_ENV=build1`. The name starts with a lowercase letter, then lowercase letters, digits or `_`; a hyphen is not allowed.
+
+Note: deploying to a production host needs the maintainer's approval first; the rules will be set when that host arrives. A test machine of your own does not need it.
+
+### Step 1 — Copy the example environment
+
+```bash
+cp -R inventories/server "inventories/$NEW_ENV"
+mv "inventories/$NEW_ENV/group_vars/server.yml" "inventories/$NEW_ENV/group_vars/$NEW_ENV.yml"
+ls -R "inventories/$NEW_ENV"
+```
+
+The listing shows `hosts.example.yml`, `group_vars/<env>.yml` and `host_vars/gh-self-runner-server.example.yml`. If your own `inventories/server/` had a `hosts.yml`, `host_vars/*.yml` or `ci-runner.vault`, they were copied too; delete them from the new directory and keep only the example files and `group_vars/<env>.yml`.
+
+### Step 2 — Fill in the host
+
+1. In `inventories/<env>/hosts.example.yml`, rename the group `server:` under `children:` to `<env>:`. When you rename the host `gh-self-runner-server`, rename the `host_vars/` example file to match.
+2. Copy the examples to the files Ansible reads (neither is tracked by git). The commands keep the host name `gh-self-runner-server`; if you renamed the host, use the new name in both `host_vars/` file names:
+
+   ```bash
+   cp "inventories/$NEW_ENV/hosts.example.yml" "inventories/$NEW_ENV/hosts.yml"
+   cp "inventories/$NEW_ENV/host_vars/gh-self-runner-server.example.yml" "inventories/$NEW_ENV/host_vars/gh-self-runner-server.yml"
+   ```
+
+3. In `hosts.yml`, set `ansible_host` to the host name or IP and `ansible_user` to an admin user with sudo.
+4. In `host_vars/<host>.yml`, list the repositories the pool serves in `github_runner_repos` (see [the repository list](../configuration/inventory.md#the-repository-list)).
+
+### Step 3 — Size the pool for the machine
+
+`group_vars/<env>.yml` copied from `server` is sized for 8 vCPU, 16 GiB and 100 GB. For any other size, choose the runner count `N` and recalculate every value below. Each runner has limits of 2 CPU and 2048 MiB.
+
+| Value in `group_vars/<env>.yml` | Formula | `server` (N = 4) |
+| --- | --- | --- |
+| `github_runner_max_runners` | N | 4 |
+| `github_runner_quota_cpu_millicores` | N x 2000 + 200 + 300 | 8500 |
+| `github_runner_quota_memory_mib` | N x 2048 + 256 + 256 | 8704 |
+| `github_runner_quota_pods` | N + 2 | 6 |
+| `github_runner_quota_ephemeral_storage_requests_mib` | N x 2048 + 64 + 16 | 8272 |
+| `github_runner_quota_ephemeral_storage_limits_mib` | N x 25600 + 128 + 64 | 102592 |
+
+- Memory: about 1536 MiB for the system and k3s, plus 2432 MiB for the observability stack at the defaults, plus 512 MiB for the listener and the probe, plus N x 2048 MiB must fit in the host's memory with some headroom. `server` totals about 12672 MiB of 16384.
+- `perRepoMax` (default 3) must be at most N. When N is smaller, copy the whole `github_runner_listener_settings` from `group_vars/all/github_runner.yml` into `group_vars/<env>.yml` and lower `perRepoMax` there (Ansible does not merge dicts; `inventories/local/group_vars/local.yml` does this).
+- An arm64 host needs `host_arch: arm64`; amd64 is the default.
+- Update the sizing comments at the top of the file so they describe this machine.
+
+`validate.yml` checks the same sums before it changes anything, and stops at `Stop when the pool does not fit in the quota`, `Stop when the pool exceeds the Pod count of the quota` or `Check the per-repo slot caps` when a value does not fit.
+
+### Step 4 — Store the PATs
+
+```bash
+make ci-pat-store FOR=both ENV="$NEW_ENV"
+```
+
+It asks for each PAT and the vault password without echo, and writes `inventories/<env>/ci-runner.vault`. The file is not tracked by git; back it up separately. The permissions each PAT needs are in [Permissions of the two PATs](runner-pool.md#permissions-of-the-two-pats).
+
+### Step 5 — Dry run, then deploy
+
+```bash
+make deploy-site-check ENV="$NEW_ENV"
+make deploy-site ENV="$NEW_ENV"
+```
+
+Both end with `failed=0`. When preflight stops at one of the environment checks, the message ends with `Valid environments here:` and the environments it found; the fixes are in [`troubleshooting.md`](troubleshooting.md#preflight). Then [verify the deployment](#verify-the-deployment).
+
+### Step 6 — Decide whether to commit it
+
+`hosts.yml`, `host_vars/<host>.yml` and `ci-runner.vault` are never committed. Committing `group_vars/<env>.yml` and the example files is your choice. `make check` only considers environments tracked by git, so an untracked environment does not affect it. To commit one, also add its name to `EXPECTED_ENVIRONMENTS` and its machine size to `MACHINES` in `tests/test_inventories.py`; the tests then check its quota sums, Pod count, `perRepoMax`, memory and disk, and fail until both are added.
 
 ## Command reference
 

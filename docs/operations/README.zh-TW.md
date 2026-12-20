@@ -25,7 +25,7 @@
 
 | 文件 | 什麼時候用 |
 | --- | --- |
-| [`deploy.zh-TW.md`](deploy.zh-TW.md) | 從 Mac 部署主機（目前只有 `local`）：合併後重新部署、只重跑其中一段、確認已生效、Memory QoS、移除、換環境 |
+| [`deploy.zh-TW.md`](deploy.zh-TW.md) | 從 Mac 部署主機：合併後重新部署、只重跑其中一段、確認已生效、Memory QoS、移除、加一個環境 |
 | [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md) | 共用池：部署與升版、確認健康、調整並行數、存與換 PAT、隔離的自我檢查、回退、全部移除 |
 | [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md) | 部署與共用池的症狀、原因與修法，以及什麼時候要停下來 |
 

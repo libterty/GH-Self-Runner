@@ -34,8 +34,10 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
-| 停在 `Check that this inventory is an environment GH-Self-Runner deploys to` | `ENV` 指的目錄名稱不在 `github_runner_environments` | 確認 `ENV=` 打對。新環境要先開 PR 加進清單、合併 |
-| 停在 `Check that the host is in the group named after its environment` | `hosts.yml` 的主機直接放在 `all.hosts`，或放在別的 group，所以 `group_vars/<環境>.yml` 沒有載入 | 照 `hosts.example.yml` 把主機移到 `all.children.<環境>.hosts` 底下 |
+| 停在 `Check that the inventory is inventories/<env>/ of this repository` | inventory 檔案不在這個 clone 的 `inventories/<環境>/` 底下：`ansible-playbook -i` 指到別處的複本，或 `inventories/<環境>` 是指向別的目錄的 symlink | 用 `make deploy-* ENV=<環境>` 跑，它用的是 `inventories/<環境>/hosts.yml`。訊息最後的 `Valid environments here:` 會列出找到的環境 |
+| 停在 `Check that the environment name can be a group name` | 目錄名稱不符合 `^[a-z][a-z0-9_]*$`，例如有連字號或大寫字母 | 把目錄與它的 `group_vars/<環境>.yml` 改成以字母開頭、只有小寫字母、數字與 `_` 的名稱，`hosts.yml` 的 group 也跟著改 |
+| 停在 `Check that the environment has its group_vars file` | 缺 `inventories/<環境>/group_vars/<環境>.yml`：複製來的環境裡這個檔案還是舊名稱（例如 `server.yml`），或 `ansible-playbook -i` 指到沒有這個檔案的目錄。`ENV=` 打錯會更早在 Makefile 就停下 | 拿這個目錄跟訊息裡的 `Valid environments here:` 對照。新環境照[加一個環境](deploy.zh-TW.md#加一個環境)做 |
+| 停在 `Check that the host is in the group named after its environment` | `hosts.yml` 的主機直接放在 `all.hosts`，或放在別的 group（例如複製來的環境還是 `server`），所以 `group_vars/<環境>.yml` 沒有載入 | 照 `hosts.example.yml` 把主機移到 `all.children.<環境>.hosts` 底下 |
 | `deploy_runner.yml` 停在 `Check each repo in the list` | `github_runner_repos` 是空的（`group_vars/all/github_runner.yml` 的預設值是 `[]`），或有一筆的 `name`、`url` 不合格。清單只設在不進版控的 `inventories/<環境>/host_vars/<主機>.yml` | 照 [repo 清單](../configuration/inventory.zh-TW.md#repo-清單) 把被服務的 repo 加進那個檔案 |
 | 停在 `Check the values every host must set` | `host_arch` 不是 `bundle_host_archs` 裡的值、`image_arch` 不是 `amd64` 或 `arm64`，或 `lgtm_min_free_gb` 不是數字 | 看 `group_vars/<環境>.yml`、`host_vars` 與 `-e` 傳的值 |
 | 停在 `Check that the host has the CPU architecture host_arch says` | 主機實際的架構跟 `host_arch` 不符：`group_vars/<環境>.yml` 寫錯，或連到了別台主機 | 在主機上跑 `uname -m`（`aarch64` 是 arm64、`x86_64` 是 amd64），跟訊息裡的 `host_arch` 比 |
@@ -133,7 +135,7 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 
 碰到下面任何一種，停下來，不要繞過：
 
-- 要部署到 `github_runner_environments` 以外的主機，或有人要求跳過 preflight。
+- 有人要求跳過 preflight 或其中環境的檢查，或沒有維護者同意就要部署到正式主機。
 - `inventories/*/ci-runner.vault`、`hosts.yml`、`host_vars/<主機>.yml` 出現在 `git status` 的待 commit 清單，或有人要把加密檔 `git add -f` 進來。
 - 第二次 `make deploy-site` 有預期以外的 `changed`，而且看不出是誰改的。
 - 有人要手動拿掉 namespace 的 finalizer、手動改 admission 規則，或為了讓部署過而刪掉叢集裡的 Secret。

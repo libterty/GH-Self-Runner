@@ -22,7 +22,8 @@ from helpers import INVENTORIES, ROOT, environments, git, group_vars, load_yaml
 
 # Ansible automatically loads host_vars/<host> plus these extensions (or a directory with that name)
 HOST_VARS_SUFFIXES = ("", ".yml", ".yaml", ".json")
-EXPECTED_ENVIRONMENTS = {"local"}
+EXPECTED_ENVIRONMENTS = {"local", "server"}
+ENVIRONMENT_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # Reserved addresses for documentation (RFC 5737): if an example writes an IP, it may only use this
 # range
 DOCUMENTATION_NETWORK = ipaddress.ip_network("192.0.2.0/24")
@@ -38,12 +39,14 @@ def host_vars_example(env: str, host: str) -> Path:
     return INVENTORIES / env / "host_vars" / f"{host}.example.yml"
 
 
-def test_environments_match_the_allowed_list():
+def test_the_tracked_environments_are_valid_environments():
+    """There is no list of allowed environments (roles/preflight/tasks/environment.yml): every
+    tracked environment must pass the same rules a deploy checks."""
     assert set(environments()) == EXPECTED_ENVIRONMENTS
-    # The preflight of deploy_runner.yml and site.yml accepts only the environments in this list
-    assert set(group_vars("github_runner.yml")["github_runner_environments"]) == (
-        EXPECTED_ENVIRONMENTS
-    )
+    for env in environments():
+        assert ENVIRONMENT_NAME.match(env), env
+        assert (INVENTORIES / env / "group_vars" / f"{env}.yml").is_file(), env
+    assert "github_runner_environments" not in group_vars("github_runner.yml")
 
 
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
@@ -114,7 +117,11 @@ def test_inventory_group_vars_are_one_file_per_environment_named_after_it():
     group_vars/all.yml has lower precedence than group_vars/all/ next to the playbook, so values
     written there are overridden by the defaults.
     """
-    found = sorted(str(p.relative_to(INVENTORIES)) for p in INVENTORIES.glob("*/group_vars/*"))
+    found = sorted(
+        str(p.relative_to(INVENTORIES))
+        for env in environments()
+        for p in (INVENTORIES / env).glob("group_vars/*")
+    )
     expected = sorted(f"{env}/group_vars/{env}.yml" for env in environments())
     print(f"{len(found)} inventory group_vars: {found}")
     assert found == expected
@@ -244,18 +251,18 @@ def test_the_inventory_copy_leaves_out_the_untracked_host_vars(env, tmp_path: Pa
     assert source and copied == source
 
 
-def test_the_local_group_vars_win_over_the_playbook_defaults(tmp_path: Path):
-    overrides = load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml")
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_the_environment_group_vars_win_over_the_playbook_defaults(env, tmp_path: Path):
+    overrides = load_yaml(INVENTORIES / env / "group_vars" / f"{env}.yml")
     names = sorted(overrides)
     defaults: dict[str, Any] = {}
     for path in (ROOT / "group_vars" / "all").glob("*.yml"):
         defaults.update(load_yaml(path))
     changed = [n for n in names if defaults[n] != overrides[n]]
-    print(f"local overrides {len(names)} values, of which {len(changed)} differ from the defaults")
+    print(f"{env} overrides {len(names)} values, of which {len(changed)} differ from the defaults")
     assert changed, "no override differs from the defaults, so this test cannot tell which one wins"
-    resolved = resolved_vars("local", names, tmp_path)
+    resolved = resolved_vars(env, names, tmp_path)
     assert resolved == {n: overrides[n] for n in names}
-    assert resolved["host_arch"] == "arm64"
 
 
 def test_group_vars_main_has_the_planned_paths_and_owner():
@@ -290,34 +297,47 @@ def test_real_inventory_is_ignored_and_examples_are_tracked():
     assert tracked, "git tracks no example inventory, and the check would turn into an empty set"
     # Encrypted files are not version-controlled either (the repo is public): only examples and the
     # environment-wide group_vars/<env>.yml may be tracked
-    shared = {f"inventories/{env}/group_vars/{env}.yml" for env in environments()}
+    # An administrator's own untracked inventories/<env>/group_vars/<env>.yml is allowed too
+    shared = {
+        f"inventories/{d.name}/group_vars/{d.name}.yml" for d in INVENTORIES.iterdir() if d.is_dir()
+    }
     assert all(t.endswith(".example.yml") or t in shared for t in tracked), tracked
 
 
 # ---------------------------------------------------------------------------
-# Resources of local: an OrbStack machine with 8 cores, about 8 GiB of memory and about 17 GiB of
-# free disk
+# Resources of every tracked environment, against the machine its group_vars/<env>.yml is sized for
 # ---------------------------------------------------------------------------
 
-LOCAL_MEMORY_MIB = 8 * 1024
-# System and k3s reservations (the allocation in group_vars/local.yml)
-LOCAL_SYSTEM_RESERVE_MIB = 1536
-LOCAL_DISK_FREE_GB = 17
+# memory_mib: the machine's memory; reserve_mib: system and k3s; disk_free_gb: free disk for the
+# observability PVCs. The same numbers are in the comments of each group_vars/<env>.yml
+MACHINES = {
+    # An OrbStack machine with 8 cores, about 8 GiB of memory and about 17 GiB of free disk
+    "local": {"memory_mib": 8 * 1024, "reserve_mib": 1536, "disk_free_gb": 17},
+    # A native amd64 host with 8 vCPU, 16 GiB of memory and 100 GB of disk
+    "server": {"memory_mib": 16 * 1024, "reserve_mib": 1536, "disk_free_gb": 100},
+}
 
 
-def _local_values() -> dict[str, Any]:
-    """The defaults in group_vars/all/ plus the local overrides (like Ansible, a whole value is
-    replaced, dicts are not merged)."""
+def test_every_tracked_environment_has_a_machine_size():
+    assert set(MACHINES) == set(environments())
+
+
+def _values(env: str) -> dict[str, Any]:
+    """The defaults in group_vars/all/ plus the environment's overrides (like Ansible, a whole value
+    is replaced, dicts are not merged)."""
     values: dict[str, Any] = {}
     for path in sorted((ROOT / "group_vars" / "all").glob("*.yml")):
         values.update(load_yaml(path))
-    values.update(load_yaml(INVENTORIES / "local" / "group_vars" / "local.yml"))
+    values.update(load_yaml(INVENTORIES / env / "group_vars" / f"{env}.yml"))
     # The served repo list is only in host_vars (not version-controlled); this uses the example
     # file, equal to what an operator ends up with after filling in the example
-    values.update(
-        load_yaml(INVENTORIES / "local" / "host_vars" / "gh-self-runner-local.example.yml")
-    )
+    for host in example_hosts(env):
+        values.update(load_yaml(host_vars_example(env, host)))
     return values
+
+
+def _local_values() -> dict[str, Any]:
+    return _values("local")
 
 
 def _mib(quantity: str) -> int:
@@ -325,13 +345,14 @@ def _mib(quantity: str) -> int:
     return int(quantity.removesuffix("Mi"))
 
 
-def test_the_local_pool_passes_the_quota_checks_of_validate_yml():
-    """Evaluate every assert in validate.yml for real with local's values (repos, each repo's cap,
-    quota)."""
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_the_pool_passes_the_quota_checks_of_validate_yml(env):
+    """Evaluate every assert in validate.yml for real with the environment's values (repos, each
+    repo's cap, quota)."""
     from helpers import jinja_env, tasks_in
 
-    values = _local_values()
-    env = jinja_env()
+    values = _values(env)
+    jinja = jinja_env()
     checks = 0
     for task in tasks_in(ROOT / "roles" / "github_runner" / "tasks" / "validate.yml"):
         # Only the per-repo one has a loop, and it loops over github_runner_repos
@@ -339,16 +360,28 @@ def test_the_local_pool_passes_the_quota_checks_of_validate_yml():
         contexts = [{**values, "item": repo} for repo in repos]
         for context in contexts:
             for expression in task["ansible.builtin.assert"]["that"]:
-                assert env.compile_expression(expression)(**context), (task["name"], expression)
+                assert jinja.compile_expression(expression)(**context), (
+                    f"{env}: {task['name']}: {expression}"
+                )
                 checks += 1
-    print(f"validate.yml evaluated {checks} checks for local")
+    print(f"validate.yml evaluated {checks} checks for {env}")
     assert checks >= 10
-    assert values["github_runner_max_runners"] == 2
-    assert values["github_runner_listener_settings"]["perRepoMax"] == 2
+    assert values["github_runner_max_runners"] + 2 <= values["github_runner_quota_pods"], env
+    assert (
+        values["github_runner_listener_settings"]["perRepoMax"]
+        <= values["github_runner_max_runners"]
+    ), f"{env}: perRepoMax is above github_runner_max_runners"
 
 
-def test_the_local_quota_is_exactly_two_runners_plus_listener_and_probe():
-    values = _local_values()
+def test_the_runner_counts_of_the_tracked_environments():
+    assert _values("local")["github_runner_max_runners"] == 2
+    assert _values("local")["github_runner_listener_settings"]["perRepoMax"] == 2
+    assert _values("server")["github_runner_max_runners"] == 4
+
+
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_the_quota_is_exactly_the_runners_plus_listener_and_probe(env):
+    values = _values(env)
     runner = values["github_runner_pod_resources"]
     others = [values["github_runner_listener_resources"], values["github_runner_probe_resources"]]
     n = values["github_runner_max_runners"]
@@ -356,15 +389,15 @@ def test_the_local_quota_is_exactly_two_runners_plus_listener_and_probe():
     def total(kind: str, key: str) -> int:
         return n * runner[kind][key] + sum(o[kind][key] for o in others)
 
-    assert values["github_runner_quota_cpu_millicores"] == total("limits", "cpu_millicores")
-    assert values["github_runner_quota_memory_mib"] == total("limits", "memory_mib")
+    assert values["github_runner_quota_cpu_millicores"] == total("limits", "cpu_millicores"), env
+    assert values["github_runner_quota_memory_mib"] == total("limits", "memory_mib"), env
     assert values["github_runner_quota_ephemeral_storage_requests_mib"] == total(
         "requests", "ephemeral_storage_mib"
-    )
+    ), env
     assert values["github_runner_quota_ephemeral_storage_limits_mib"] == total(
         "limits", "ephemeral_storage_mib"
-    )
-    assert values["github_runner_quota_pods"] == n + 2
+    ), env
+    assert values["github_runner_quota_pods"] == n + 2, env
 
 
 def test_the_local_listener_settings_only_change_the_capacity_minimum_and_the_repo_cap():
@@ -381,19 +414,18 @@ def test_the_local_listener_settings_only_change_the_capacity_minimum_and_the_re
     assert local["capacityMin"] < _local_values()["github_runner_max_runners"]
 
 
-def test_the_local_memory_requests_fit_and_limits_overcommit_little():
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_the_memory_requests_fit_and_limits_overcommit_little(env):
     """Scheduling looks at requests: the requests of the observability components, runners, listener
     and probe plus the system reservation must fit.
     limits may be slightly overcommitted (runners normally do not use their limits), but not beyond
     1 GiB."""
-    values = _local_values()
-    defaults = group_vars("github_runner.yml")
+    values = _values(env)
+    machine = MACHINES[env]
     runners = values["github_runner_max_runners"]
-    pod = values.get("github_runner_pod_resources", defaults["github_runner_pod_resources"])
-    listener = values.get(
-        "github_runner_listener_resources", defaults["github_runner_listener_resources"]
-    )
-    probe = values.get("github_runner_probe_resources", defaults["github_runner_probe_resources"])
+    pod = values["github_runner_pod_resources"]
+    listener = values["github_runner_listener_resources"]
+    probe = values["github_runner_probe_resources"]
     lgtm = 0
     for name, resources in values["lgtm_resources"].items():
         assert resources["requests"] == resources["limits"], (
@@ -408,21 +440,22 @@ def test_the_local_memory_requests_fit_and_limits_overcommit_little():
         + runners * pod["requests"]["memory_mib"]
         + listener["requests"]["memory_mib"]
         + probe["requests"]["memory_mib"]
-        + LOCAL_SYSTEM_RESERVE_MIB
+        + machine["reserve_mib"]
     )
-    limits = lgtm + values["github_runner_quota_memory_mib"] + LOCAL_SYSTEM_RESERVE_MIB
+    limits = lgtm + values["github_runner_quota_memory_mib"] + machine["reserve_mib"]
     print(
-        f"local memory: requests plus reservation {requests}Mi, limits plus reservation {limits}Mi"
+        f"{env} memory: requests plus reservation {requests}Mi, limits plus reservation {limits}Mi"
     )
-    assert requests <= LOCAL_MEMORY_MIB
-    assert limits <= LOCAL_MEMORY_MIB + 1024
+    assert requests <= machine["memory_mib"], env
+    assert limits <= machine["memory_mib"] + 1024, env
 
 
-def test_the_local_disk_minimum_covers_the_pvcs_and_fits_the_machine():
-    values = _local_values()
+@pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
+def test_the_disk_minimum_covers_the_pvcs_and_fits_the_machine(env):
+    values = _values(env)
     pvc_gb = sum(int(v.removesuffix("Gi")) for v in values["lgtm_disk"].values())
-    assert values["lgtm_min_free_gb"] >= pvc_gb * 1.75  # same calculation as the defaults
-    assert values["lgtm_min_free_gb"] < LOCAL_DISK_FREE_GB
+    assert values["lgtm_min_free_gb"] >= pvc_gb * 1.75, env  # same calculation as the defaults
+    assert values["lgtm_min_free_gb"] < MACHINES[env]["disk_free_gb"], env
 
 
 def test_the_local_lgtm_resources_have_every_key_of_the_defaults():

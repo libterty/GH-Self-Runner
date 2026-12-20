@@ -11,7 +11,6 @@ Every variable of the shared runner pool (`roles/github_runner`, deployed by `de
 | Variable | Default | Description |
 |---|---|---|
 | `github_runner_state` | `present` | `present` deploys the pool; `absent` deletes the namespace and the cluster-scoped objects. `make remove-runner ENV=<env>` sets `absent` |
-| `github_runner_environments` | `[local]` | The inventories `deploy_runner.yml` and the preflight of `site.yml` accept (directory names under `inventories/`). Any other environment stops |
 | `github_runner_namespace` | `ci-runners` | Namespace of the listener, runner Pods and probe (Pod Security `restricted`) |
 | `github_runner_repos` | `[]` | Served repositories, set in `inventories/<env>/host_vars/<host>.yml` (not under version control, see [The repository list](inventory.md#the-repository-list)); deployment stops while the list is empty. `name` is the repository name on GitHub (lowercase letters, digits and hyphens) and gives the scale set names `<name>-push` and `<name>-pr`; `url` is the repository URL (repository level, not organization level). Each repository must be private: deployment queries the GitHub API without credentials and proceeds only on a 404. The zero series of the alert `ci-runner-probe-failing` are generated from this list, so adding or removing a repository needs no other edit |
 

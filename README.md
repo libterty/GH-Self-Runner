@@ -70,18 +70,18 @@ Ansible runs at the version pinned in the Makefile through `uvx`; do not install
 | Environment | Status |
 |---|---|
 | Linux host, arm64, cgroup v2: the `local` environment, an OrbStack machine on a Mac running amd64 images through Rosetta | Verified end to end on 2026-12-18: deploy from scratch, jobs on the pool, the probe, dashboard and alerts, the isolation self-test, and removal. Details are in [Verification status](docs/spec/ci-runner.md#verification-status) |
-| Linux host, amd64, native | The playbooks default to amd64, but no amd64 host has been deployed yet, and adding an environment other than `local` is not yet a supported path ([#48](https://github.com/libterty/GH-Self-Runner/issues/48)) |
+| Linux host, amd64, native | The playbooks default to amd64 and the example environment `server` is sized for such a host, but no amd64 host has been deployed yet |
+| `server`: example environment for a native amd64 host with 8 vCPU, 16 GiB and 100 GB of disk | Example provided, not deployed yet. Copy it for your own host as in [Add an environment](docs/operations/deploy.md#add-an-environment) |
 | Kernel with AppArmor, for example recent Ubuntu | Not yet verified: containerd's default profile may stop jobs from killing child processes ([#50](https://github.com/libterty/GH-Self-Runner/issues/50)) |
 | Deploying from Linux or WSL2 instead of a Mac | Not yet verified ([#49](https://github.com/libterty/GH-Self-Runner/issues/49)) |
 | Served repositories | Private repositories only, see Requirements |
 
-What a new host needs is listed in [Move to another environment](docs/operations/deploy.md#move-to-another-environment).
+What a new host needs is listed in [Add an environment](docs/operations/deploy.md#add-an-environment).
 
 ## Roadmap
 
 No dates; each item has an issue.
 
-- Environments other than `local`, with an example amd64 host ([#48](https://github.com/libterty/GH-Self-Runner/issues/48))
 - Deploying from Linux or WSL2 ([#49](https://github.com/libterty/GH-Self-Runner/issues/49))
 - Runner isolation verified on a native amd64 host with AppArmor, including seccomp ([#50](https://github.com/libterty/GH-Self-Runner/issues/50))
 - A quick start a newcomer can finish on a clean VM, with measured time ([#51](https://github.com/libterty/GH-Self-Runner/issues/51))

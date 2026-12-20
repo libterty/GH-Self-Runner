@@ -16,7 +16,7 @@ Terms shared with other pages, and the Chinese name of each, are in [`../concept
 
 | Term | Meaning |
 |---|---|
-| host | One Linux machine managed by Ansible, with an entry in `inventories/<env>/hosts.yml`. The only environment today is `local`: an arm64 OrbStack machine on a Mac. There is no production host yet. Target behavior: any directory under `inventories/` that meets [the validity rule](#what-makes-an-environment-valid) is an environment, and the repository also ships the example `server`. `[planned: 2026-12-20-environments-beyond-local]` |
+| host | One Linux machine managed by Ansible, with an entry in `inventories/<env>/hosts.yml`. Any directory under `inventories/` that meets [the validity rule](#what-makes-an-environment-valid) is an environment. The repository ships `local` (an arm64 OrbStack machine on a Mac, the only one deployed) and the example `server`. There is no production host yet. |
 | deploy machine | The machine that runs `bundle.yml`, `deploy_*.yml` and `site.yml`. It is always the administrator's Mac. Ansible connects from the Mac to the host over SSH; the repository is never copied to the host and run there. |
 | cluster | The single-node k3s on the host. It runs the observability stack and the shared pool. |
 | bundle | What `bundle.yml` downloads or builds on the Mac: k3s, helm, charts and images, stored in `bundle/` at the repository root (not under version control). `deploy_*.yml` only copies from `bundle/` to the host. |
@@ -41,14 +41,14 @@ Terms shared with other pages, and the Chinese name of each, are in [`../concept
 | 3 | `deploy_observability.yml`: imports `lgtm_images`, installs Loki, Grafana (with the dashboard and alert sidecars) and Alloy | Yes |
 | 4 | `deploy_runner.yml`: the shared pool and the CI dashboard and alert rules (ConfigMaps); see [`ci-runner.md`](ci-runner.md#deployment-and-registration) | Yes |
 
-**Preflight rejects a wrong environment: when the inventory directory name is not in `github_runner_environments`, `site.yml` stops before it installs k3s.** `deploy_runner.yml` checks this too, but running `deploy_k3s.yml` or `deploy_observability.yml` on its own skips the check. Target behavior: both check that the inventory is a [valid environment](#what-makes-an-environment-valid) instead of reading a list. `[planned: 2026-12-20-environments-beyond-local]`
+**Preflight rejects a wrong environment: when the inventory is not a [valid environment](#what-makes-an-environment-valid), `site.yml` stops before it installs k3s.** `deploy_runner.yml` checks this too, but running `deploy_k3s.yml` or `deploy_observability.yml` on its own skips the check.
 
 Each `deploy_*.yml` can also run on its own (`make deploy-k3s`, `make deploy-observability`, `make deploy-runner`). Before it changes anything, it checks read-only that the previous one has run, so a wrong order stops instead of failing halfway through an install:
 
 | Playbook | Checks before changing anything | When something is missing |
 |---|---|---|
 | `deploy_observability.yml` (pre_tasks) | The k3s node is Ready, `infra_helm_path` is a file, `infra_deploy_dir/manifests` and `charts` are directories | Stops and says to run `deploy_k3s.yml` first. Under `--check` it only warns |
-| `deploy_runner.yml` | In pre_tasks: the inventory is in `github_runner_environments` (target behavior: the inventory is a [valid environment](#what-makes-an-environment-valid) `[planned: 2026-12-20-environments-beyond-local]`). In the role, before the first change: the Grafana Deployment has both sidecars (see [`observability.md`](observability.md#deploying-and-removing-ci-content)), and `bundle/ci-runner-image` and `bundle/ci-tools-image` have the right format | Wrong inventory: stops. No sidecars: stops and says to run `make deploy-observability` first (under `--check` it only warns). Record file in the wrong format: stops and says to rerun `make deploy-bundle`. A missing record file gives an Ansible lookup error, not a prepared message. It does not check that the node is Ready |
+| `deploy_runner.yml` | In pre_tasks: the inventory is a [valid environment](#what-makes-an-environment-valid) and the host is in its group. In the role, before the first change: the Grafana Deployment has both sidecars (see [`observability.md`](observability.md#deploying-and-removing-ci-content)), and `bundle/ci-runner-image` and `bundle/ci-tools-image` have the right format | Wrong inventory: stops. No sidecars: stops and says to run `make deploy-observability` first (under `--check` it only warns). Record file in the wrong format: stops and says to rerun `make deploy-bundle`. A missing record file gives an Ansible lookup error, not a prepared message. It does not check that the node is Ready |
 
 **A second run of the same playbook should report no changed, except for the shared pool's two PAT Secrets (server-side apply always counts as changed).** Every task that writes compares with the current state first (manifests with `kubectl diff`, helm releases by chart version and values, images by listing containerd) and only acts on a difference.
 
@@ -180,24 +180,22 @@ The host, k3s and version variables and their defaults are listed in [`../config
 
 ### Preflight checks
 
-Preflight (`roles/preflight`) only runs asserts. It changes nothing on the host and needs no root. Its play gathers only the most basic facts (`gather_subset: ["!all"]`), to compare the host architecture:
+Preflight (`roles/preflight`) only runs asserts, plus one read-only `find` on the control node (see [What makes an environment valid](#what-makes-an-environment-valid)). It changes nothing on the host and needs no root. Its play gathers only the most basic facts (`gather_subset: ["!all"]`), to compare the host architecture:
 
 | Check | Rule | On violation |
 |---|---|---|
-| Environment | The directory name under `inventories/<env>/` is in `github_runner_environments` (only `local` today). Target behavior: the inventory is a [valid environment](#what-makes-an-environment-valid) `[planned: 2026-12-20-environments-beyond-local]` | Stops and prints the allowed environments and this inventory (target behavior: see [What makes an environment valid](#what-makes-an-environment-valid)) |
+| Environment | The inventory is a [valid environment](#what-makes-an-environment-valid): under `inventories/<env>/` of this repository, a valid name, and `group_vars/<env>.yml` exists | Stops, says which rule failed and lists the valid environments it found |
 | Host in the environment's group | The host is in the `<env>` group (`group_names` contains the inventory directory name). Otherwise `group_vars/<env>.yml` is not loaded | Stops and says to place the host as in `hosts.example.yml` |
 | `host_arch` | In `bundle_host_archs` (`amd64`, `arm64`) | Stops |
 | `image_arch` | `amd64` or `arm64` | Stops |
 | Real host architecture | The `architecture` fact (`x86_64` mapped to `amd64`, `aarch64` to `arm64`) equals `host_arch` | Stops and prints both values |
 | `lgtm_min_free_gb` | A number not less than 0 (a string passed with `-e` is accepted) | Stops |
 
-Preflight runs only in `site.yml`. Running `deploy_k3s.yml` on its own does not check the architecture, and a host that is not in its environment's group gets the default `amd64` k3s. Target behavior: the environment checks, including the group check, also run in the pre_tasks of `deploy_runner.yml` ([What makes an environment valid](#what-makes-an-environment-valid)). `[planned: 2026-12-20-environments-beyond-local]`
+Preflight runs only in `site.yml`. Running `deploy_k3s.yml` on its own does not check the architecture, and a host that is not in its environment's group gets the default `amd64` k3s. The environment checks, including the group check, also run in the pre_tasks of `deploy_runner.yml` ([What makes an environment valid](#what-makes-an-environment-valid)).
 
 ### What makes an environment valid
 
-`[planned: 2026-12-20-environments-beyond-local]`
-
-An environment is the directory that holds the inventory file. `site.yml` (in preflight) and `deploy_runner.yml` (in pre_tasks) run the same checks from one task file in `roles/preflight`, before any task changes the host: the three rules below and the check that the host is in the group `<env>`. Facts are gathered before these checks, so Ansible does connect to the host first. An environment `<env>` is valid when all three hold:
+An environment is the directory that holds the inventory file. `site.yml` (in preflight) and `deploy_runner.yml` (in pre_tasks) run the same checks from one task file in `roles/preflight`, before any task changes the host: the three rules below and the check that the host is in the group `<env>`. Facts are gathered before these checks, so Ansible does connect to the host first. Before the asserts, a read-only `find` on the control node lists the directories under `inventories/`, so the failure messages can name the valid environments. An environment `<env>` is valid when all three hold:
 
 1. The inventory file is directly under `inventories/<env>/` of this repository: `inventory_dir`, resolved, equals `playbook_dir` resolved plus `/inventories/<env>`.
 2. `<env>` matches `^[a-z][a-z0-9_]*$`, so it is also a valid Ansible group name.

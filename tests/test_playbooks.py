@@ -403,9 +403,9 @@ def test_deploy_k3s_gathers_facts_because_the_k3s_backup_name_uses_them() -> Non
 # (include_role to apply manifests),
 # and playbooks do not reference them directly
 TOOL_ROLES = {"kube"}
-# Used only by site.yml's preflight: when a deploy_*.yml runs alone, each one's own pre_tasks check
-# for themselves
-SITE_ONLY_ROLES = {"preflight"}
+# Roles used only by site.yml. None today: preflight is also included by deploy_runner.yml (its
+# environment checks, tasks_from environment.yml)
+SITE_ONLY_ROLES: set[str] = set()
 
 
 def _roles_of(path: Path) -> set[str]:

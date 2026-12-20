@@ -27,7 +27,7 @@ The pool was deployed from scratch on `local` (an arm64 OrbStack machine on a Ma
 
 | Action | Who | Details |
 | --- | --- | --- |
-| Deploy to the production host | The host has not arrived; rules to be set when it does | `deploy_runner.yml` stops for any environment not in `github_runner_environments` (only `local` today) |
+| Deploy to the production host | The host has not arrived; rules to be set when it does | Only `local` has been deployed so far; a new host gets its own environment as in [Add an environment](deploy.md#add-an-environment) |
 | Change `CI_SELF_HOSTED`, create or change a PAT | An admin of the served repository | [Rotate the PATs](#rotate-the-pats), [Fall back to GitHub-hosted](#fall-back-to-github-hosted) |
 | Make a served repository public | Remove that repository from the pool first | [When to stop](troubleshooting.md#when-to-stop) |
 
@@ -57,7 +57,7 @@ Use this after any change to `group_vars`, `images/` or `ci-scheduler/`. Everyth
    | The diff has changes to ConfigMap `ci-listener-config` or Deployment `ci-listener` | The real run recreates the listener (see below) |
    | Stops at `Stop when a repo is public or its visibility is unknown` | A repository is not private, or looking it up on the GitHub API without credentials did not return 404 |
    | Stops at `Stop when the pool does not fit in the quota` or `Stop when the pool exceeds the Pod count of the quota` | The hard max plus the listener and the probe do not fit in the quota |
-   | Stops at `Stop when this inventory is not an allowed environment` | `ENV` is not in `github_runner_environments` |
+   | Stops at one of the environment checks, such as `Check that the environment has its group_vars file` | `ENV` does not name a valid environment; see [Preflight](troubleshooting.md#preflight) |
 
    When it stops, act on the message; do not work around it.
 4. Run it for real: `make deploy-runner ENV=local` (how it gets the PATs is below). It ends with `failed=0`.

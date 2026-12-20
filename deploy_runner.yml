@@ -3,7 +3,7 @@
 # operations are in docs/operations/runner-pool.md.
 # Entry points are make deploy-runner ENV=<env> and make deploy-runner-check ENV=<env>; remove with
 # make remove-runner ENV=<env>.
-# Deploys only to the environments listed in github_runner_environments; any other inventory stops here.
+# Deploys only to a valid environment (roles/preflight/tasks/environment.yml); any other inventory stops here.
 #
 # PATs (fine-grained, one for the listener and one for the probe): read first from
 # inventories/<env>/ci-runner.vault on the Mac (written by make ci-pat-store, with the keys listener and
@@ -33,16 +33,12 @@
       {{ (github_runner_ci_vault | default({})).probe
          | default(lookup('ansible.builtin.env', 'CI_PROBE_PAT'), true) | trim }}
   pre_tasks:
-    # Directory name under inventories/<env>/: the runner shares the host with other services in the cluster, so a wrong host hands CI to that host
-    - name: Stop when this inventory is not an allowed environment
-      ansible.builtin.assert:
-        that:
-          - inventory_dir | basename in github_runner_environments
-        fail_msg: >-
-          The self-hosted runner is only deployed to {{ github_runner_environments | join(', ') }}
-          (github_runner_environments in group_vars/all/github_runner.yml), but this inventory is
-          {{ inventory_dir | basename }}.
-        quiet: true
+    # The same environment checks as the preflight of site.yml: the runner shares the host with other services in
+    # the cluster, so a wrong host hands CI to that host
+    - name: Check that the inventory is a valid environment
+      ansible.builtin.include_role:
+        name: preflight
+        tasks_from: environment.yml
 
     # Decrypted on the Mac (include_vars runs on the control node); the values only reach the host over the Ansible connection. no_log: the result
     # carries the PAT

@@ -1,0 +1,26 @@
+# Settings shared by the server environment: a native amd64 Linux host. They are version-controlled, so no real values such as host
+# addresses or user names go here. The spec is docs/spec/k3s-host.md, "What makes an environment valid".
+#
+# Machine size this file is calculated for (not measured on a real host yet): 8 vCPU, 16 GiB (16384 MiB) of memory, 100 GB of disk,
+# Ubuntu 24.04. Recalculate every number below when the machine is a different size. Memory allocation (limits, MiB):
+#   System and k3s (server, containerd, CoreDNS, Traefik, local-path, metrics-server): about 1536 reserved
+#   Observability 2432 at the defaults (Loki 640, Grafana 768, Alloy 640, config reloader 128, two Grafana sidecars 128 each)
+#   Listener 256, probe 256
+#   4 runners 8192 (2048 each)
+#   Total about 12672, leaving about 3712 of headroom; a fifth runner would leave only about 1664
+#
+# host_arch is not set: the default amd64 applies. Every other value (listener settings with perRepoMax 3 and capacityMin 2,
+# lgtm_resources, PVCs 12 GiB in total, lgtm_min_free_gb 25) keeps its default in group_vars/all/.
+
+# --- Shared pool ---
+github_runner_max_runners: 4
+# The quota for 4 runners plus the listener and the probe (validate.yml uses the same formula, and tests/test_inventories.py confirms it fits):
+#   cpu 4 x 2000 + 200 + 300 = 8500m; memory 4 x 2048 + 256 + 256 = 8704Mi; Pods 4 + 2 = 6
+#   ephemeral-storage requests 4 x 2048 + 64 + 16 = 8272Mi; limits 4 x 25600 + 128 + 64 = 102592Mi
+# The ephemeral-storage limits total is larger than the disk: the 25Gi cap of each runner is written in pod.go. The quota does not block this
+# oversubscription; when a job fills the disk, the kubelet's eviction handles it
+github_runner_quota_cpu_millicores: 8500
+github_runner_quota_memory_mib: 8704
+github_runner_quota_pods: 6
+github_runner_quota_ephemeral_storage_requests_mib: 8272
+github_runner_quota_ephemeral_storage_limits_mib: 102592

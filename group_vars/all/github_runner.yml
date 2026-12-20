@@ -6,9 +6,6 @@
 # Remove everything: make remove-runner ENV=<env> (no PAT, does not read the encrypted files)
 github_runner_state: present
 
-# deploy_runner.yml only accepts the inventories of these environments (directory names under inventories/<env>/); any other environment stops
-github_runner_environments: [local]
-
 # Namespace of the runners (Pod Security restricted)
 github_runner_namespace: ci-runners
 

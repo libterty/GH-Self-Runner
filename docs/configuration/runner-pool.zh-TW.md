@@ -11,7 +11,6 @@
 | 變數 | 預設值 | 說明 |
 |---|---|---|
 | `github_runner_state` | `present` | `present` 部署共用池；`absent` 刪掉 namespace 與叢集層級的物件。`make remove-runner ENV=<環境>` 就是設成 `absent` |
-| `github_runner_environments` | `[local]` | `deploy_runner.yml` 與 `site.yml` 的 preflight 接受的 inventory（`inventories/` 底下的目錄名稱），其他環境一律停下 |
 | `github_runner_namespace` | `ci-runners` | listener、runner Pod 與探測所在的 namespace（Pod Security `restricted`） |
 | `github_runner_repos` | `[]` | 被服務的 repo，設在 `inventories/<環境>/host_vars/<主機>.yml`（不進版控，見 [repo 清單](inventory.zh-TW.md#repo-清單)）；清單是空的時候部署會停下。`name` 跟 GitHub 上的 repo 名稱一樣（小寫英文、數字與連字號），scale set 名稱是 `<name>-push` 與 `<name>-pr`；`url` 是 repo 的網址（repo 層級，不是 organization 層級）。repo 必須是 private：部署前會不帶憑證查 GitHub API，回 404 才繼續。告警 `ci-runner-probe-failing` 補 0 的 series 從這份清單產生，加減 repo 不用改別的地方 |
 

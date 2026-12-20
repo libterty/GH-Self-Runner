@@ -1,0 +1,76 @@
+# Is this inventory a valid environment? Included by the preflight of site.yml (main.yml) and by the
+# pre_tasks of deploy_runner.yml, so both entry points stop on the same rules before any task changes
+# the host. An environment is the directory that holds the inventory file; it is valid when:
+#   1. the inventory file is directly under inventories/<env>/ of this repository,
+#   2. <env> matches ^[a-z][a-z0-9_]*$ (so it is also a valid Ansible group name),
+#   3. inventories/<env>/group_vars/<env>.yml exists,
+# and the host is in the group <env>. There is no list of allowed environments: adding one means
+# creating files under inventories/<env>/ only. The spec is docs/spec/k3s-host.md,
+# "What makes an environment valid".
+
+# Read-only, on the control node: the directories under inventories/, to name the valid ones in the
+# failure messages below
+- name: List the environment directories of this repository
+  ansible.builtin.find:
+    paths: "{{ playbook_dir }}/inventories"
+    file_type: directory
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  register: preflight_environment_dirs
+
+- name: Check that the inventory is inventories/<env>/ of this repository
+  vars:
+    preflight_valid_environments: &valid
+      "{{ preflight_environment_dirs.files | map(attribute='path')
+          | map('regex_replace', '^(.*)/([^/]+)$', '\\1/\\2/group_vars/\\2.yml')
+          | select('file') | map('dirname') | map('dirname') | map('basename')
+          | select('match', '^[a-z][a-z0-9_]*$') | sort | join(', ') or 'none' }}"
+  ansible.builtin.assert:
+    that:
+      - inventory_dir | realpath == (playbook_dir | realpath) ~ '/inventories/' ~ (inventory_dir | basename)
+    fail_msg: >-
+      The inventory {{ inventory_file }} is not in this repository. The inventory must be
+      inventories/<env>/hosts.yml under {{ playbook_dir }}. Valid environments here:
+      {{ preflight_valid_environments }}.
+    quiet: true
+
+- name: Check that the environment name can be a group name
+  vars:
+    preflight_valid_environments: *valid
+  ansible.builtin.assert:
+    that:
+      - inventory_dir | basename is match('^[a-z][a-z0-9_]*$')
+    fail_msg: >-
+      The environment name {{ inventory_dir | basename }} must match ^[a-z][a-z0-9_]*$ (lowercase
+      letter first, then lowercase letters, digits or underscores). Valid environments here:
+      {{ preflight_valid_environments }}.
+    quiet: true
+
+- name: Check that the environment has its group_vars file
+  vars:
+    preflight_valid_environments: *valid
+  ansible.builtin.assert:
+    that:
+      - (inventory_dir ~ '/group_vars/' ~ (inventory_dir | basename) ~ '.yml') is file
+    fail_msg: >-
+      inventories/{{ inventory_dir | basename }}/group_vars/{{ inventory_dir | basename }}.yml is
+      missing, so {{ inventory_dir | basename }} is not an environment. Copy it from another
+      environment (for example inventories/server/) and size it for this host. Valid environments
+      here: {{ preflight_valid_environments }}.
+    quiet: true
+
+# Per-environment overrides live in inventories/<env>/group_vars/<env>.yml and only apply to hosts in
+# the <env> group. hosts.yml is not version-controlled and is copied from the example: when a host is
+# not in that group, the whole override file is not loaded, with no warning at all
+- name: Check that the host is in the group named after its environment
+  ansible.builtin.assert:
+    that:
+      - inventory_dir | basename in group_names
+    fail_msg: >-
+      Host {{ inventory_hostname }} is not in the group {{ inventory_dir | basename }} (it is in
+      {{ group_names | join(', ') or 'no group' }}), so the settings in
+      inventories/{{ inventory_dir | basename }}/group_vars/ are not loaded. Put the host under
+      all.children.{{ inventory_dir | basename }}.hosts, as in hosts.example.yml.
+    quiet: true

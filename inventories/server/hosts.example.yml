@@ -1,0 +1,15 @@
+# server: a native amd64 Linux host (an example sized in group_vars/server.yml; not deployed yet).
+# Copy to hosts.yml (not tracked by git), then copy host_vars/gh-self-runner-server.example.yml to host_vars/gh-self-runner-server.yml and fill it in.
+# To add your own environment, copy this whole directory to inventories/<env>/ (lowercase letters, digits and _), rename
+# group_vars/server.yml to group_vars/<env>.yml and the group below to <env>; no other file changes.
+# The host must be placed under the server group: the settings in group_vars/server.yml only apply to hosts in this group, and preflight stops
+# when the host is not in it.
+# Do not put values in all.vars: group_vars/all next to the playbook has higher precedence and the defaults would override them.
+all:
+  children:
+    server:
+      hosts:
+        gh-self-runner-server:
+          # Ansible connects to the host from the Mac over SSH. Replace both values with your host's address and an admin user with sudo
+          ansible_host: 192.0.2.10
+          ansible_user: example-admin

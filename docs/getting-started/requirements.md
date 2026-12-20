@@ -26,7 +26,7 @@ The last line is `All required tools are installed.`; the command exits with 1 w
 
 ## The host
 
-The only environment today is `local`: an arm64 OrbStack machine on the Mac running Ubuntu 24.04 (`ubuntu:noble`). It runs the amd64 runner, tools and observability images through Rosetta. No production host has been deployed yet; what changes for a new host is in [`../operations/deploy.md`](../operations/deploy.md#move-to-another-environment).
+The only environment deployed so far is `local`: an arm64 OrbStack machine on the Mac running Ubuntu 24.04 (`ubuntu:noble`). It runs the amd64 runner, tools and observability images through Rosetta. The repository also ships `server`, an example environment for a native amd64 host with 8 vCPU, 16 GiB of memory and 100 GB of disk, which has not been deployed. No production host has been deployed yet; how to add an environment for a new host is in [`../operations/deploy.md`](../operations/deploy.md#add-an-environment).
 
 | Item | Why | When it is missing |
 |---|---|---|

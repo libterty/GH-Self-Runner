@@ -8,12 +8,12 @@ How an environment's inventory is laid out, where overrides go, and the host, k3
 
 ## Files of an environment
 
-Each environment is a directory under `inventories/`; its name is the `ENV` that every `make deploy-*` needs. Only `local` exists today (an arm64 OrbStack machine on a Mac).
+Each environment is a directory under `inventories/`; its name is the `ENV` that every `make deploy-*` needs. Any directory that passes the [validity rules](../spec/k3s-host.md#what-makes-an-environment-valid) is an environment: its name matches `^[a-z][a-z0-9_]*$`, it has `group_vars/<env>.yml`, and the host is in the group `<env>`. The repository ships `local` (an arm64 OrbStack machine on a Mac, the only one deployed so far) and `server` (an example for a native amd64 host, not deployed yet). The steps to add one are in [Add an environment](../operations/deploy.md#add-an-environment).
 
 | File | Under version control | What |
 |---|---|---|
 | `inventories/<env>/hosts.example.yml` | Yes | Example inventory. Copy it to `hosts.yml` and fill in the connection |
-| `inventories/<env>/hosts.yml` | No | The real inventory: host name, `ansible_host`, `ansible_user`. The host must sit under the `<env>` group, or `group_vars/<env>.yml` does not apply; the preflight of `site.yml` stops when it is not |
+| `inventories/<env>/hosts.yml` | No | The real inventory: host name, `ansible_host`, `ansible_user`. The host must sit under the `<env>` group, or `group_vars/<env>.yml` does not apply; the preflight of `site.yml` and `deploy_runner.yml` stop when it is not |
 | `inventories/<env>/host_vars/<host>.example.yml` | Yes | Example host_vars. Copy it to `<host>.yml`. Its name differs from the host name on purpose, so Ansible never loads it as real host_vars |
 | `inventories/<env>/host_vars/<host>.yml` | No | Values for that host alone that should not be public, including the repository list (`github_runner_repos`) |
 | `inventories/<env>/group_vars/<env>.yml` | Yes | Settings shared by the environment (host architecture, resources). No host addresses or user names |
