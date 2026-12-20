@@ -1,0 +1,11 @@
+# Copied to gh-self-runner-ci.yml by .github/workflows/compatibility.yml. All values below are examples.
+#
+# The workflow only dry-runs the shared pool (make deploy-runner-check, no PAT), which still needs a repo list. The placeholder repo does
+# not exist, so the anonymous visibility check gets the 404 it expects for a private repo.
+github_runner_repos:
+  - name: example-repo
+    url: https://github.com/example-org/example-repo
+#
+# Disk check before the observability stack is installed: the filesystem holding the local-path directory must have at least this many GB free (see
+# group_vars/all/lgtm.yml for the default and ../group_vars/ci.yml for this environment).
+# lgtm_min_free_gb: 10

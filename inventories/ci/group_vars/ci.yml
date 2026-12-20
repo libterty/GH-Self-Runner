@@ -1,0 +1,44 @@
+# Settings shared by the ci environment: a GitHub-hosted ubuntu-24.04 runner of a public repository that deploys to itself
+# (.github/workflows/compatibility.yml). The spec is docs/spec/k3s-host.md, "Compatibility workflow".
+#
+# Machine size: 4 vCPU and 16 GiB of memory. GitHub lists 14 GB of SSD; the workflow frees more by removing preinstalled toolsets and
+# records the free disk in the job summary. Memory allocation (limits, MiB):
+#   System, k3s and the runner's own processes: about 1536 reserved
+#   Observability 2432 at the defaults (Loki 640, Grafana 768, Alloy 640, config reloader 128, two Grafana sidecars 128 each)
+#   2 runners 4096 (2048 each), listener 256, probe 256
+#   Total about 8576 of 16384. The workflow only dry-runs the shared pool, so no runner Pod is created
+#
+# host_arch is not set: the default amd64 applies, and the runner is native amd64.
+
+# --- Shared pool ---
+github_runner_max_runners: 2
+# The quota for 2 runners plus the listener and the probe (validate.yml uses the same formula, and tests/test_inventories.py confirms it fits):
+#   cpu 2 x 2000 + 200 + 300 = 4500m; memory 2 x 2048 + 256 + 256 = 4608Mi; Pods 2 + 2 = 4
+#   ephemeral-storage requests 2 x 2048 + 64 + 16 = 4176Mi; limits 2 x 25600 + 128 + 64 = 51392Mi
+github_runner_quota_cpu_millicores: 4500
+github_runner_quota_memory_mib: 4608
+github_runner_quota_pods: 4
+github_runner_quota_ephemeral_storage_requests_mib: 4176
+github_runner_quota_ephemeral_storage_limits_mib: 51392
+# Ansible does not merge dicts, so copy the whole thing from group_vars/all/github_runner.yml and change only perRepoMax:
+# there are only 2 slots, and the default 3 would exceed the hard max
+github_runner_listener_settings:
+  scaleSetPrefix: ""
+  capacityMin: 2
+  memAvailableMinPercent: 15
+  cpuMaxPercent: 80
+  capacityStep: 1
+  demandInterval: 15s
+  usageInterval: 30s
+  maxWait: 15m
+  perRepoMax: 2
+  repoMax: {}
+
+# --- Observability ---
+# PVC sizes as on local: the defaults (Loki 10Gi, Grafana 2Gi) and the default disk check of 25 GB do not fit a hosted runner's disk.
+# The data lives only for one workflow run
+lgtm_disk:
+  loki: 4Gi
+  grafana: 1Gi
+# 5Gi of PVCs times 1.75 (room for containerd images and the kubelet eviction threshold) is about 9, rounded up to 10
+lgtm_min_free_gb: 10

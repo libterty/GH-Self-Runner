@@ -34,6 +34,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 EXAMPLES = ROOT / "examples" / "consumer-workflows"
 CI_YML = WORKFLOWS / "ci.yml"
 GITHUB_HOSTED = "ubuntu-latest"
+# Workflows that may use other GitHub-hosted labels: only these literals, never an expression, a
+# scale set name or a self-hosted label (docs/spec/ci-runner.md#what-the-workflow-tests-block)
+HOSTED_LABELS = {"compatibility.yml": {"ubuntu-latest", "ubuntu-24.04", "macos-latest"}}
+COMPATIBILITY_YML = WORKFLOWS / "compatibility.yml"
 CI_JOBS = {"changes", "test", "hygiene", "docs", "shell", "agent-config", "ansible", "go", "ci-ok"}
 # Jobs with a path filter: the filter has the same name as the job (scripts/ci_ok.py relies on this
 # mapping)
@@ -107,14 +111,34 @@ def make_recipe(target: str) -> str:
 
 
 def github_hosted_violations(workflows: dict[str, dict]) -> list[str]:
-    """Jobs whose runs-on is not the literal ubuntu-latest (including reusable workflows); returns
-    "file:job"."""
+    """Jobs whose runs-on is not an allowed GitHub-hosted literal (only ubuntu-latest, except the
+    workflows in HOSTED_LABELS), including reusable workflows; returns "file:job"."""
     return [
         f"{name}:{job_name}"
         for name, workflow in workflows.items()
         for job_name, job in (workflow.get("jobs") or {}).items()
-        if "uses" in job or may_be_self_hosted(job)
+        if "uses" in job
+        or not isinstance(job.get("runs-on"), str)
+        or job["runs-on"] not in HOSTED_LABELS.get(name, {GITHUB_HOSTED})
     ]
+
+
+def compatibility_violations(workflow: dict, text: str) -> list[str]:
+    """compatibility.yml deploys on the runner itself: no secret, no write permission."""
+    problems = []
+    if SECRET_REF.search(text):
+        problems.append("secret")
+    levels = [workflow.get("permissions")] + [
+        job.get("permissions") for job in (workflow.get("jobs") or {}).values()
+    ]
+    if workflow.get("permissions") != {"contents": "read"}:
+        problems.append("top-level permissions")
+    for level in levels:
+        if isinstance(level, str) or (
+            isinstance(level, dict) and "write" in {str(v) for v in level.values()}
+        ):
+            problems.append("write permission")
+    return problems
 
 
 def forbidden_trigger_violations(workflows: dict[str, dict]) -> list[str]:
@@ -131,7 +155,7 @@ def test_every_job_of_this_repo_runs_on_the_literal_ubuntu_latest() -> None:
     problems = github_hosted_violations(workflows)
     print(f"scanned {len(workflows)} workflows, {len(jobs)} jobs, {len(problems)} violations")
     # An empty set looks the same as "all compliant": ci.yml and release.yml must be present
-    assert set(workflows) == {"ci.yml", "release.yml"}
+    assert set(workflows) == {"ci.yml", "release.yml", "compatibility.yml"}
     assert len(jobs) >= len(CI_JOBS) + 1
     assert problems == []
 
@@ -753,3 +777,127 @@ def test_the_literal_ubuntu_latest_is_not_checked() -> None:
 def test_forbidden_triggers_are_caught(on: str) -> None:
     text = _job(runs_on="ubuntu-latest").replace("on: pull_request", f"on: {on}")
     assert forbidden_trigger_violations(_fake(text)), on
+
+
+# ---------------------------------------------------------------------------
+# compatibility.yml: deploy k3s and the observability stack on a fresh GitHub-hosted runner
+# (docs/spec/k3s-host.md#compatibility-workflow)
+# ---------------------------------------------------------------------------
+
+COMPAT_PATHS = [
+    "roles/**",
+    "group_vars/**",
+    "inventories/**",
+    "images/**",
+    "ci-scheduler/**",
+    "scripts/**",
+    "*.yml",
+    "Makefile",
+    ".github/workflows/compatibility.yml",
+]
+
+
+def load_compatibility() -> dict:
+    return load_workflows()["compatibility.yml"]
+
+
+def _compat_step_runs(job: str) -> str:
+    return "\n".join(
+        str(s.get("run", "")) for s in load_compatibility()["jobs"][job].get("steps") or []
+    )
+
+
+def test_compatibility_has_a_linux_and_a_macos_job_with_their_limits() -> None:
+    jobs = load_compatibility()["jobs"]
+    assert set(jobs) == {"linux", "macos"}
+    assert jobs["linux"]["runs-on"] == "ubuntu-24.04"
+    assert jobs["linux"]["timeout-minutes"] == 60
+    assert jobs["macos"]["runs-on"] == "macos-latest"
+    assert jobs["macos"]["timeout-minutes"] == 30
+
+
+def test_compatibility_triggers_paths_and_concurrency() -> None:
+    workflow = load_compatibility()
+    on = _on(workflow)
+    assert set(on) == {"pull_request", "push", "workflow_dispatch"}
+    assert on["pull_request"]["types"] == ["opened", "synchronize", "reopened", "ready_for_review"]
+    assert on["pull_request"]["paths"] == COMPAT_PATHS
+    assert on["push"] == {"branches": ["main"], "paths": COMPAT_PATHS}
+    assert workflow["concurrency"] == {
+        "group": "${{ github.workflow }}-${{ github.ref }}",
+        "cancel-in-progress": True,
+    }
+    for name, job in workflow["jobs"].items():
+        assert job["if"] == DRAFT_GUARD, name
+
+
+def test_compatibility_uses_no_secret_and_reads_only() -> None:
+    text = COMPATIBILITY_YML.read_text(encoding="utf-8")
+    assert compatibility_violations(load_compatibility(), text) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("run: make deploy-bundle", "secret"),
+        ("contents: read", "write permission"),
+    ],
+)
+def test_compatibility_rules_catch_a_secret_or_a_write_permission(change: str, reason: str) -> None:
+    text = COMPATIBILITY_YML.read_text(encoding="utf-8")
+    if reason == "secret":
+        bad = text.replace(change, change + " TOKEN=${{ secrets.X }}", 1)
+    else:
+        bad = text.replace(change, "contents: write", 1)
+    assert bad != text
+    assert reason in compatibility_violations(yaml.safe_load(bad), bad)
+
+
+@pytest.mark.parametrize(
+    ("name", "runs_on"),
+    [
+        ("compatibility.yml", "${{ matrix.os }}"),
+        ("compatibility.yml", f"{EXAMPLE_REPO}-push"),
+        ("compatibility.yml", "self-hosted"),
+        ("compatibility.yml", "windows-latest"),
+        ("ci.yml", "ubuntu-24.04"),
+        ("release.yml", "macos-latest"),
+    ],
+)
+def test_only_the_listed_hosted_labels_are_allowed_per_workflow(name: str, runs_on: str) -> None:
+    fake = {name: yaml.safe_load(textwrap.dedent(_job(runs_on=runs_on)))}
+    assert github_hosted_violations(fake) == [f"{name}:lint"]
+
+
+def test_the_linux_job_deploys_twice_checks_qos_and_dry_runs_the_pool() -> None:
+    runs = _compat_step_runs("linux")
+    order = [
+        "rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL",
+        "GITHUB_STEP_SUMMARY",
+        "cp inventories/ci/hosts.example.yml inventories/ci/hosts.yml",
+        "make deploy-bundle",
+        "make deploy-k3s ENV=ci",
+        "make deploy-observability ENV=ci",
+        "changed=0",
+        "qosClass",
+        "make deploy-runner-check ENV=ci",
+    ]
+    positions = [runs.find(s) for s in order]
+    assert -1 not in positions, dict(zip(order, positions, strict=True))
+    assert positions == sorted(positions)
+    assert runs.count("make deploy-k3s ENV=ci") == 2
+    assert runs.count("make deploy-observability ENV=ci") == 2
+    assert "/sys/module/apparmor/parameters/enabled" in runs
+
+
+def test_the_macos_job_runs_the_tests_like_a_mac_without_docker() -> None:
+    steps = load_compatibility()["jobs"]["macos"]["steps"]
+    (test,) = [s for s in steps if "make test" in str(s.get("run", ""))]
+    assert test["env"] == {"CI": ""}
+    assert test["run"] == "make test"
+    # pyproject.toml's addopts has -ra, so pytest lists every skipped test and its reason
+    import tomllib
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "-ra" in pyproject["tool"]["pytest"]["ini_options"]["addopts"]
+    assert "make ansible-check" in _compat_step_runs("macos")
