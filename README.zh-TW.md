@@ -4,7 +4,7 @@
 
 在一台 Linux 主機上跑的 GitHub Actions self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在主機上裝好 k3s，把 listener、只接一個 job 的 runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s，主機不從 registry 拉映像。
 
-listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的 `actions/scaleset` client 替每個被服務的 repo 註冊兩個 scale set（`<repo>-push`、`<repo>-pr`），依節點使用率與每個 repo 的上限分名額。每個 job 有自己的 runner Pod，跑完那一個 job 就刪掉。目前服務的 repo 只有一個 private 的驗證 repo，部署的環境只有 `local`（Mac 上 OrbStack 的 arm64 機器），還沒有正式主機。這個 repo 的 Python 只有測試與工具，沒有應用程式。
+listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的 `actions/scaleset` client 替每個被服務的 repo 註冊兩個 scale set（`<repo>-push`、`<repo>-pr`），依節點使用率與每個 repo 的上限分名額。每個 job 有自己的 runner Pod，跑完那一個 job 就刪掉。這個 repo 的 Python 只有測試與工具，沒有應用程式。
 
 ## 為什麼不用 actions-runner-controller？
 
@@ -60,6 +60,28 @@ listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的
 | 打包與部署 | skopeo、python3、OrbStack（`local` 環境用） |
 
 Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單（含 PAT 的權限與怎麼建）見 [`docs/getting-started/requirements.zh-TW.md`](docs/getting-started/requirements.zh-TW.md)。
+
+## 支援的環境
+
+| 環境 | 狀態 |
+|---|---|
+| Linux 主機、arm64、cgroup v2：`local` 環境，也就是 Mac 上的 OrbStack 機器，amd64 映像透過 Rosetta 執行 | 2026-12-18 從頭到尾驗證過：從零部署、job 跑在共用池、探測、dashboard 與告警、隔離自我檢查、移除。細節見[驗證到哪裡](docs/spec/ci-runner.zh-TW.md#驗證到哪裡) |
+| Linux 主機、amd64、原生 | playbook 預設是 amd64，但還沒有部署過任何 amd64 主機，加入 `local` 以外的環境也還不是有支援的做法（[#48](https://github.com/libterty/GH-Self-Runner/issues/48)） |
+| 有 AppArmor 的核心，例如較新的 Ubuntu | 還沒驗證：containerd 的預設 profile 可能讓 job 殺不掉自己的子程序（[#50](https://github.com/libterty/GH-Self-Runner/issues/50)） |
+| 從 Linux 或 WSL2 部署，不用 Mac | 還沒驗證（[#49](https://github.com/libterty/GH-Self-Runner/issues/49)） |
+| 被服務的 repo | 只能是 private repo，見「需要什麼」 |
+
+新主機要準備什麼，見[換環境要換什麼](docs/operations/deploy.zh-TW.md#換環境要換什麼)。
+
+## 接下來要做的
+
+不寫日期，每一項都有對應的 issue。
+
+- 支援 `local` 以外的環境，附一台 amd64 主機的範例（[#48](https://github.com/libterty/GH-Self-Runner/issues/48)）
+- 從 Linux 或 WSL2 部署（[#49](https://github.com/libterty/GH-Self-Runner/issues/49)）
+- 在有 AppArmor 的原生 amd64 主機上驗證 runner 的隔離，包含 seccomp（[#50](https://github.com/libterty/GH-Self-Runner/issues/50)）
+- 新手在乾淨的 VM 上照著做得完的快速開始，時間實際量過（[#51](https://github.com/libterty/GH-Self-Runner/issues/51)）
+- 跟 GitHub-hosted runner 比較的實測排隊時間與 job 執行時間（[#47](https://github.com/libterty/GH-Self-Runner/issues/47)）
 
 ## 快速開始
 

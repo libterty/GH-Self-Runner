@@ -4,7 +4,7 @@
 
 A shared pool of self-hosted GitHub Actions runners on a single Linux host. From a Mac, Ansible installs k3s on the host over SSH, deploys a listener, one-job runner Pods and an availability probe into the `ci-runners` namespace, and adds Alloy, Loki and Grafana to collect the pool's events and show its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgap-style, so the host never pulls from a registry.
 
-The listener is written in this repository (`ci-scheduler/`). It uses GitHub's official `actions/scaleset` client to register two scale sets for each served repository (`<repo>-push` and `<repo>-pr`) and hands out slots based on node usage and a cap per repository. Each job gets its own runner Pod, which runs that one job and is then deleted. Today the pool serves one private validation repository, in one environment, `local` (an arm64 OrbStack machine on a Mac); there is no production host yet. The Python in this repository is tests and tooling only; there is no application.
+The listener is written in this repository (`ci-scheduler/`). It uses GitHub's official `actions/scaleset` client to register two scale sets for each served repository (`<repo>-push` and `<repo>-pr`) and hands out slots based on node usage and a cap per repository. Each job gets its own runner Pod, which runs that one job and is then deleted. The Python in this repository is tests and tooling only; there is no application.
 
 ## Why not actions-runner-controller?
 
@@ -60,6 +60,28 @@ Every connection from the cluster is outbound; GitHub never connects into it. Ho
 | Bundling and deploying | skopeo, python3, OrbStack (for the `local` environment) |
 
 Ansible runs at the version pinned in the Makefile through `uvx`; do not install it yourself. The full checklist, including the PAT permissions and how to create the PATs, is in [`docs/getting-started/requirements.md`](docs/getting-started/requirements.md).
+
+## Supported environments
+
+| Environment | Status |
+|---|---|
+| Linux host, arm64, cgroup v2: the `local` environment, an OrbStack machine on a Mac running amd64 images through Rosetta | Verified end to end on 2026-12-18: deploy from scratch, jobs on the pool, the probe, dashboard and alerts, the isolation self-test, and removal. Details are in [Verification status](docs/spec/ci-runner.md#verification-status) |
+| Linux host, amd64, native | The playbooks default to amd64, but no amd64 host has been deployed yet, and adding an environment other than `local` is not yet a supported path ([#48](https://github.com/libterty/GH-Self-Runner/issues/48)) |
+| Kernel with AppArmor, for example recent Ubuntu | Not yet verified: containerd's default profile may stop jobs from killing child processes ([#50](https://github.com/libterty/GH-Self-Runner/issues/50)) |
+| Deploying from Linux or WSL2 instead of a Mac | Not yet verified ([#49](https://github.com/libterty/GH-Self-Runner/issues/49)) |
+| Served repositories | Private repositories only, see Requirements |
+
+What a new host needs is listed in [Move to another environment](docs/operations/deploy.md#move-to-another-environment).
+
+## Roadmap
+
+No dates; each item has an issue.
+
+- Environments other than `local`, with an example amd64 host ([#48](https://github.com/libterty/GH-Self-Runner/issues/48))
+- Deploying from Linux or WSL2 ([#49](https://github.com/libterty/GH-Self-Runner/issues/49))
+- Runner isolation verified on a native amd64 host with AppArmor, including seccomp ([#50](https://github.com/libterty/GH-Self-Runner/issues/50))
+- A quick start a newcomer can finish on a clean VM, with measured time ([#51](https://github.com/libterty/GH-Self-Runner/issues/51))
+- Measured queue time and job duration against GitHub-hosted runners ([#47](https://github.com/libterty/GH-Self-Runner/issues/47))
 
 ## Quick start
 
