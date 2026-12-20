@@ -10,25 +10,20 @@ The listener is written in this repository (`ci-scheduler/`). It uses GitHub's o
 
 Four panels of the `CI runner` dashboard on the `local` environment, 2026-12-19 22:45 to 23:35 (UTC+8). The repository name is replaced with `example/repo`.
 
-## Why not actions-runner-controller?
+## When to use this instead of actions-runner-controller
 
-[actions-runner-controller](https://github.com/actions/actions-runner-controller) (ARC) is GitHub's general-purpose way to run self-hosted runners on Kubernetes, and the one GitHub supports. GH-Self-Runner is narrower: one Linux host with no registry access, and several repositories that share a small set of slots with an order between them.
+[actions-runner-controller](https://docs.github.com/en/actions/concepts/runners/actions-runner-controller) (ARC) is the way GitHub [supports](https://docs.github.com/en/actions/concepts/runners/support-for-arc) to run self-hosted runners on Kubernetes. Use ARC if you already run a Kubernetes cluster, need runner scale sets at the organization or enterprise level, or have jobs that need docker (`container:` or `services:`).
 
-| | ARC (runner scale sets) | GH-Self-Runner |
+GH-Self-Runner is for a different case: one spare Linux machine, no Kubernetes cluster, and a few private repositories that should share it. It installs k3s on that machine, caps how many runners each repository can hold, runs push jobs before pull request jobs, and lowers the number of runners when the machine is busy. Jobs cannot use docker.
+
+| | ARC | GH-Self-Runner |
 |---|---|---|
-| Where it runs | A Kubernetes cluster you run; installed with Helm | One Linux host (amd64 or arm64); Ansible installs k3s on it from a Mac over SSH |
-| Images | Charts and images from `ghcr.io`; images can be copied to a private registry | k3s, helm, charts and images bundled and checksummed on the Mac and imported; every Pod uses `imagePullPolicy: Never` |
-| Scope | Repository, organization or enterprise scale sets; runner groups | Repository only; two scale sets per repository (`<repo>-push`, `<repo>-pr`) |
-| Concurrency limits | `minRunners` and `maxRunners` per scale set; no limit across scale sets is described | One hard max for the whole pool (default 20) plus a cap per repository (`perRepoMax`, default 3) |
-| Order between jobs | No priority between scale sets is described | Push and `workflow_dispatch` jobs before pull request jobs; a pull request job queued longer than `maxWait` (15 minutes) goes first |
-| What drives capacity | Queued jobs | Queued jobs, within a slot limit that moves every 30 seconds with the node's memory and CPU usage |
-| Runner Pod | Ephemeral; `dind` (privileged) or `kubernetes` mode for `container:` and `services:` jobs | One job per Pod; non-root, no capabilities, no Kubernetes credentials, public internet only; **no docker**, so `container:` and `services:` jobs stay on GitHub-hosted runners |
-| GitHub credentials | GitHub App, classic PAT or fine-grained PAT, in a Kubernetes Secret | Two fine-grained PATs, encrypted with ansible-vault on the administrator's Mac and sent over SSH at deploy time |
-| Monitoring | Prometheus metrics from the controller and listeners; dashboards and alerts are yours to build | A probe every 5 minutes, JSON events in Loki, and a Grafana dashboard and alert rules deployed with the pool |
-| Falling back to GitHub-hosted | Not part of ARC | Set the repository variable `CI_SELF_HOSTED`; no pull request, no cluster change |
-| Support and license | GitHub supports the latest runner scale set release; Apache-2.0 | Community project; MIT |
+| What you need first | A Kubernetes cluster; ARC is installed into it with Helm | One Linux machine reachable over SSH; Ansible installs k3s on it |
+| Where runners can be registered | Repository, organization or enterprise | Repository only |
+| Several repositories on one machine | Each scale set has its own `maxRunners` | One pool shared by every repository, with a cap per repository and push jobs before pull request jobs |
+| Jobs that need docker | Supported in `dind` mode (privileged containers) or `kubernetes` mode | Not supported; those jobs stay on GitHub-hosted runners |
 
-Use ARC instead if you already run a Kubernetes cluster, need organization or enterprise scale sets, need docker, `container:` or `services:` jobs, or want a setup that GitHub Support covers. The ARC column follows GitHub's docs as of 2026-12-20: [Actions Runner Controller](https://docs.github.com/en/actions/concepts/runners/actions-runner-controller), [Deploying runner scale sets](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/deploy-runner-scale-sets), [Authenticating ARC to the GitHub API](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/authenticate-to-the-api) and [Support for ARC](https://docs.github.com/en/actions/concepts/runners/support-for-arc). Why this project has its own listener instead is in [`docs/adr/0003-own-listener-with-two-repo-level-scale-sets.md`](docs/adr/0003-own-listener-with-two-repo-level-scale-sets.md).
+The ARC column comes from [Deploying runner scale sets with ARC](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/deploy-runner-scale-sets). Why this project has its own listener is in [`docs/adr/0003-own-listener-with-two-repo-level-scale-sets.md`](docs/adr/0003-own-listener-with-two-repo-level-scale-sets.md).
 
 ## Features
 

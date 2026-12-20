@@ -10,25 +10,20 @@ listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的
 
 `local` 環境上 `CI runner` dashboard 的四個面板，時間是 2026-12-19 22:45 到 23:35（UTC+8）。repo 名稱換成了 `example/repo`。
 
-## 為什麼不用 actions-runner-controller？
+## 什麼時候用這個，而不是 actions-runner-controller
 
-[actions-runner-controller](https://github.com/actions/actions-runner-controller)（ARC）是 GitHub 官方在 Kubernetes 上跑 self-hosted runner 的通用做法，也是 GitHub 有提供支援的做法。GH-Self-Runner 的範圍比較窄：一台不連 registry 的 Linux 主機，讓好幾個 repo 依先後順序共用一小批名額。
+[actions-runner-controller](https://docs.github.com/en/actions/concepts/runners/actions-runner-controller)（ARC）是 GitHub [官方支援](https://docs.github.com/en/actions/concepts/runners/support-for-arc)在 Kubernetes 上跑 self-hosted runner 的做法。已經有 Kubernetes 叢集、要在 organization 或 enterprise 層級註冊 runner，或是 job 需要 docker（`container:` 或 `services:`）的話，用 ARC。
 
-| | ARC（runner scale set） | GH-Self-Runner |
+GH-Self-Runner 適合另一種情況：手邊有一台閒置的 Linux 機器、沒有 Kubernetes 叢集，想讓幾個 private repo 共用它。它會在那台機器上裝好 k3s，限制每個 repo 最多能佔幾個 runner，push 的 job 先於 PR 的 job，機器忙的時候自動少開幾個 runner。job 裡不能用 docker。
+
+| | ARC | GH-Self-Runner |
 |---|---|---|
-| 跑在哪 | 你自己維運的 Kubernetes 叢集，用 Helm 安裝 | 一台 Linux 主機（amd64 或 arm64），Ansible 從 Mac 經 SSH 在主機上裝 k3s |
-| 映像 | chart 與映像從 `ghcr.io` 拉，映像可以複製到私有 registry | k3s、helm、chart 與映像在 Mac 上打包並驗過 checksum 再匯入，每個 Pod 都用 `imagePullPolicy: Never` |
-| 範圍 | repo、organization 或 enterprise 層級的 scale set，可以用 runner group | 只有 repo 層級，每個 repo 兩個 scale set（`<repo>-push`、`<repo>-pr`） |
-| 並行上限 | 每個 scale set 各自設 `minRunners`、`maxRunners`，文件沒有提到跨 scale set 的上限 | 整池一個硬上限（預設 20），加上每個 repo 的上限（`perRepoMax`，預設 3） |
-| job 的先後 | 文件沒有提到 scale set 之間的優先順序 | push 與 `workflow_dispatch` 的 job 先於 PR 的 job；PR 的 job 排隊超過 `maxWait`（15 分鐘）就先跑 |
-| 容量依據 | 排隊中的 job | 排隊中的 job，名額上限每 30 秒依節點的記憶體與 CPU 使用率調整 |
-| runner Pod | 用完即丟；`container:` 與 `services:` 的 job 要用 `dind`（privileged）或 `kubernetes` 模式 | 一個 Pod 只跑一個 job；非 root、沒有 capability、沒有 Kubernetes 憑證、只能連公網；**沒有 docker**，所以 `container:` 與 `services:` 的 job 留在 GitHub-hosted runner |
-| GitHub 憑證 | GitHub App、classic PAT 或 fine-grained PAT，存在 Kubernetes Secret | 兩個 fine-grained PAT，在管理者的 Mac 上用 ansible-vault 加密，部署時經 SSH 送過去 |
-| 監控 | controller 與 listener 輸出 Prometheus metrics，dashboard 與告警要自己做 | 每 5 分鐘一次的探測、存進 Loki 的 JSON 事件，以及跟著共用池一起部署的 Grafana dashboard 與告警規則 |
-| 退回 GitHub-hosted | 不在 ARC 的範圍內 | 設定 repo 變數 `CI_SELF_HOSTED`，不用開 PR，也不用動叢集 |
-| 支援與授權 | GitHub 支援最新版的 runner scale set；Apache-2.0 | 社群專案；MIT |
+| 要先有什麼 | 一座 Kubernetes 叢集，用 Helm 把 ARC 裝進去 | 一台能 SSH 進去的 Linux 機器，Ansible 會在上面裝 k3s |
+| runner 能註冊在哪一層 | repo、organization 或 enterprise | 只有 repo |
+| 好幾個 repo 共用一台機器 | 每個 scale set 各自設 `maxRunners` | 所有 repo 共用一個池，每個 repo 有上限，push 的 job 先於 PR 的 job |
+| 需要 docker 的 job | 用 `dind` 模式（要 privileged 容器）或 `kubernetes` 模式支援 | 不支援，這類 job 留在 GitHub-hosted runner |
 
-已經有 Kubernetes 叢集、需要 organization 或 enterprise 層級的 scale set、需要 docker 或 `container:`、`services:` 的 job，或要 GitHub Support 涵蓋的架構，就改用 ARC。ARC 這一欄依據 2026-12-20 的 GitHub 文件：[Actions Runner Controller](https://docs.github.com/en/actions/concepts/runners/actions-runner-controller)、[Deploying runner scale sets](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/deploy-runner-scale-sets)、[Authenticating ARC to the GitHub API](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/authenticate-to-the-api) 與 [Support for ARC](https://docs.github.com/en/actions/concepts/runners/support-for-arc)。這個專案為什麼自己寫 listener，見 [`docs/adr/0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md`](docs/adr/0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md)。
+ARC 那一欄依據 [Deploying runner scale sets with ARC](https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/deploy-runner-scale-sets)。這個專案為什麼自己寫 listener，見 [`docs/adr/0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md`](docs/adr/0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md)。
 
 ## 功能
 
