@@ -16,7 +16,7 @@ Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；
 
 | 名詞 | 意思 |
 |---|---|
-| 主機（host） | 一台由 Ansible 管理的 Linux 機器，在 `inventories/<環境>/hosts.yml` 有一筆。目前只有環境 `local`：Mac 上 OrbStack 的 arm64 機器。正式主機還沒有。 |
+| 主機（host） | 一台由 Ansible 管理的 Linux 機器，在 `inventories/<環境>/hosts.yml` 有一筆。目前只有環境 `local`：Mac 上 OrbStack 的 arm64 機器。正式主機還沒有。目標行為：`inventories/` 底下符合[合法條件](#怎樣算合法的環境)的目錄都是環境，repo 也內建範例環境 `server`。`[planned: 2026-12-20-environments-beyond-local]` |
 | 部署機（deploy machine） | 跑 `bundle.yml`、`deploy_*.yml` 與 `site.yml` 的那台，一律是管理者的 Mac。Ansible 從 Mac 經 SSH 連主機，不會把 repo 複製到主機上跑。 |
 | 叢集（cluster） | 主機上的單節點 k3s，跑觀測元件與共用池。 |
 | 打包（bundle） | `bundle.yml` 在 Mac 上下載或建好的東西：k3s、helm、chart 與映像，放在 repo 根目錄的 `bundle/`（不進版控）。`deploy_*.yml` 只從 `bundle/` 複製到主機。 |
@@ -41,14 +41,14 @@ Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；
 | 3 | `deploy_observability.yml`：匯入 `lgtm_images`，裝 Loki、Grafana（帶 dashboard 與告警的 sidecar）、Alloy | 動 |
 | 4 | `deploy_runner.yml`：共用池與 CI 的 dashboard、告警規則（ConfigMap），見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#部署與註冊) | 動 |
 
-**preflight 會擋下錯的環境：inventory 的目錄名稱不在 `github_runner_environments` 時，`site.yml` 在裝 k3s 之前就停下。** `deploy_runner.yml` 自己也會擋，但單獨跑 `deploy_k3s.yml` 或 `deploy_observability.yml` 時沒有這道檢查。
+**preflight 會擋下錯的環境：inventory 的目錄名稱不在 `github_runner_environments` 時，`site.yml` 在裝 k3s 之前就停下。** `deploy_runner.yml` 自己也會擋，但單獨跑 `deploy_k3s.yml` 或 `deploy_observability.yml` 時沒有這道檢查。目標行為：兩者都改成檢查 inventory 是不是[合法的環境](#怎樣算合法的環境)，不再讀清單。`[planned: 2026-12-20-environments-beyond-local]`
 
 每支 `deploy_*.yml` 也能單獨跑（`make deploy-k3s`、`make deploy-observability`、`make deploy-runner`）。它在動手之前會先唯讀確認前一支跑過了，順序錯了就停下，不會裝到一半才失敗：
 
 | playbook | 動手前確認 | 不齊時 |
 |---|---|---|
 | `deploy_observability.yml`（pre_tasks） | k3s 的 node Ready、`infra_helm_path` 是檔案、`infra_deploy_dir/manifests` 與 `charts` 是目錄 | 停，提示先跑 `deploy_k3s.yml`；`--check` 時只警告 |
-| `deploy_runner.yml` | pre_tasks：inventory 在 `github_runner_environments` 裡。role 裡、第一個變更之前：Grafana 的 Deployment 有兩個 sidecar（見 [`observability.zh-TW.md`](observability.zh-TW.md#ci-內容的部署與移除)），`bundle/ci-runner-image` 與 `bundle/ci-tools-image` 的格式對 | inventory 不對：停。沒有 sidecar：停，提示先跑 `make deploy-observability`（`--check` 時只警告）。紀錄檔格式不對：停，提示重跑 `make deploy-bundle`。紀錄檔不存在時是 Ansible 的 lookup 錯誤，不是整理過的訊息。不另外確認 node Ready |
+| `deploy_runner.yml` | pre_tasks：inventory 在 `github_runner_environments` 裡（目標行為：inventory 是[合法的環境](#怎樣算合法的環境) `[planned: 2026-12-20-environments-beyond-local]`）。role 裡、第一個變更之前：Grafana 的 Deployment 有兩個 sidecar（見 [`observability.zh-TW.md`](observability.zh-TW.md#ci-內容的部署與移除)），`bundle/ci-runner-image` 與 `bundle/ci-tools-image` 的格式對 | inventory 不對：停。沒有 sidecar：停，提示先跑 `make deploy-observability`（`--check` 時只警告）。紀錄檔格式不對：停，提示重跑 `make deploy-bundle`。紀錄檔不存在時是 Ansible 的 lookup 錯誤，不是整理過的訊息。不另外確認 node Ready |
 
 **同一支 playbook 跑第二次，除了共用池兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外，不應該有任何 changed。** 每個寫入的 task 都先比對現況（manifest 用 `kubectl diff`，helm release 比 chart 版本與 values，映像先列 containerd），有差異才動。
 
@@ -184,14 +184,44 @@ preflight（`roles/preflight`）只有 assert，不改主機、不需要 root。
 
 | 檢查 | 規則 | 違反時 |
 |---|---|---|
-| 環境 | `inventories/<環境>/` 的目錄名稱在 `github_runner_environments` 裡（目前只有 `local`） | 停，印出允許的環境與這次的 inventory |
+| 環境 | `inventories/<環境>/` 的目錄名稱在 `github_runner_environments` 裡（目前只有 `local`）。目標行為：inventory 是[合法的環境](#怎樣算合法的環境) `[planned: 2026-12-20-environments-beyond-local]` | 停，印出允許的環境與這次的 inventory（目標行為：見[怎樣算合法的環境](#怎樣算合法的環境)） |
 | 主機在環境的 group 裡 | 主機在 `<環境>` 這個 group 裡（`group_names` 含 inventory 的目錄名稱）。不在的話，`group_vars/<環境>.yml` 不會載入 | 停，提示照 `hosts.example.yml` 放 |
 | `host_arch` | 在 `bundle_host_archs`（`amd64`、`arm64`）裡 | 停 |
 | `image_arch` | `amd64` 或 `arm64` | 停 |
 | 主機實際的架構 | facts 的 `architecture`（`x86_64` 換成 `amd64`、`aarch64` 換成 `arm64`）等於 `host_arch` | 停，印出兩邊的值 |
 | `lgtm_min_free_gb` | 不小於 0 的數字（用 `-e` 傳進來的字串也接受） | 停 |
 
-preflight 只在 `site.yml` 跑。單獨跑 `deploy_k3s.yml` 時不核對架構，主機不在環境的 group 裡時，會照預設的 `amd64` 裝 k3s。
+preflight 只在 `site.yml` 跑。單獨跑 `deploy_k3s.yml` 時不核對架構，主機不在環境的 group 裡時，會照預設的 `amd64` 裝 k3s。目標行為：環境的檢查（包含 group 的檢查）也會在 `deploy_runner.yml` 的 pre_tasks 跑（[怎樣算合法的環境](#怎樣算合法的環境)）。`[planned: 2026-12-20-environments-beyond-local]`
+
+### 怎樣算合法的環境
+
+`[planned: 2026-12-20-environments-beyond-local]`
+
+環境就是放 inventory 檔的那個目錄。`site.yml`（在 preflight）與 `deploy_runner.yml`（在 pre_tasks）在任何 task 改動主機之前，用 `roles/preflight` 裡同一個 task 檔做同一組檢查：下面三個條件，加上主機是否在 `<環境>` 這個 group 裡。這些檢查之前會先收集 facts，所以 Ansible 還是會先連上主機。環境 `<環境>` 要同時符合三個條件才合法：
+
+1. inventory 檔直接放在這個 repo 的 `inventories/<環境>/`：解析後的 `inventory_dir` 等於解析後的 `playbook_dir` 加上 `/inventories/<環境>`。
+2. `<環境>` 符合 `^[a-z][a-z0-9_]*$`，所以也是合法的 Ansible group 名稱。
+3. `inventories/<環境>/group_vars/<環境>.yml` 存在。
+
+主機也必須在 `<環境>` 這個 group 裡（見 [preflight 的檢查](#preflight-的檢查)），單獨跑 `deploy_runner.yml` 時也會檢查。沒有允許環境的清單：加一個環境只要在 `inventories/<環境>/` 底下建檔案，不用改那個目錄以外任何進版控的檔案。
+
+| 前提 | 動作 | 結果 |
+|---|---|---|
+| 有 `inventories/<環境>/hosts.yml`、`group_vars/<環境>.yml`，主機放在 `all.children.<環境>.hosts` | 用 `ENV=<環境>` 做任何部署 | 環境的檢查通過 |
+| 缺 `group_vars/<環境>.yml` | 任何部署 | 停；訊息寫出缺的檔案，並列出在 `inventories/` 底下找到的合法環境 |
+| inventory 檔不在這個 repo 的 `inventories/` 底下（例如 `ansible-playbook -i /tmp/x/hosts.yml`） | 任何部署 | 停；訊息說 inventory 必須是這個 repo 的 `inventories/<環境>/hosts.yml` |
+| 目錄名稱不符合規則（例如 `Prod-1`） | 任何部署 | 停；訊息寫出規則 |
+
+repo 內建兩個進版控的環境：
+
+| 環境 | 依哪台機器估算 | 硬上限 | quota（CPU limits、記憶體 limits、Pod 數、ephemeral-storage requests、ephemeral-storage limits） |
+|---|---|---|---|
+| `local` | Mac 上 OrbStack 的 arm64 機器：8 核、約 8 GiB、約 17 GiB 可用磁碟；amd64 映像透過 Rosetta 執行 | 2 | 4500m、4608Mi、4、4176Mi、51392Mi |
+| `server` | 原生 amd64 的 Linux 主機：8 vCPU、16 GiB、100 GB 磁碟 | 4 | 8500m、8704Mi、6、8272Mi、102592Mi |
+
+`server` 其他設定都用預設值：`host_arch` 是 `amd64`，`github_runner_listener_settings`（`perRepoMax` 3、`capacityMin` 2）、`lgtm_resources`、`lgtm_disk`（PVC 合計 12 GiB）與 `lgtm_min_free_gb`（25）都不覆寫。它的記憶體分配寫在 `inventories/server/group_vars/server.yml` 的註解：系統與 k3s 約 1536 MiB、觀測元件 2432 MiB、listener 與探測 512 MiB、4 個 runner 各 2048 MiB，剩約 3712 MiB。範例檔是 `inventories/server/hosts.example.yml`（一台主機 `gh-self-runner-server`，位址在 `192.0.2.0/24`，`ansible_user` 是佔位值）與 `inventories/server/host_vars/gh-self-runner-server.example.yml`。`server` 還沒有部署到任何主機。
+
+測試只把 git 有追蹤的目錄當成環境（`git ls-files inventories/`），所以管理者自己不進版控的 `inventories/<環境>/` 不會讓 `make check` 失敗，也不會改變它的結果。每個進版控的環境都會檢查 `validate.yml` 的 quota 加總、`github_runner_max_runners + 2` 放得進 `github_runner_quota_pods`，以及 `perRepoMax` 不超過 `github_runner_max_runners`。失敗時會寫出是哪個環境、哪個值放不下。
 
 ### inventory 的值放哪裡
 
