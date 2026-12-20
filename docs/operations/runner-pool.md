@@ -136,6 +136,27 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
 
    While idle `total_count` is 0; while jobs run, the runner names match the runner Pods on the host one to one. A name that is not `<repo>-push-<5 characters>` or `<repo>-pr-<5 characters>` is a reason to stop; see [When to stop](troubleshooting.md#when-to-stop).
 
+## Measure queue time and job duration
+
+`scripts/ci_benchmark.py` reads one repository's runs and jobs from the GitHub REST API and prints queue time and job duration as p50, p95 and sample count, split by runner (the pool or GitHub-hosted) and by event class (push, which includes `workflow_dispatch`, or pr). It uses the same rules as the probe: a job ran on the pool when its only label is `<repo>-push` or `<repo>-pr`, queue time is the job's `created_at` to `started_at`, and a job counts as started only when a runner took it (GitHub also fills `started_at` on queued jobs). Run it on the Mac:
+
+```bash
+GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \
+  --since 2026-12-01 --until 2026-12-14 --label example/repo --json bench.json
+```
+
+- The output never contains the repository name; it prints `--label` instead, so the table can be published.
+- Skipped jobs, jobs cancelled before they started and unfinished jobs are counted in their own columns, not dropped. Runs of `ci-probe.yml` are left out and counted.
+- Only the latest attempt of each run is read. One window returns at most 1000 runs; the script warns when there are more, so split the window.
+- The minutes are each job's duration rounded up to a whole minute, the way GitHub bills a hosted job. For pool jobs that is what the same durations would have cost on GitHub-hosted runners, not a measured hosted duration.
+- Numbers from `local` only show that the script works: jobs there run under Rosetta.
+
+The REST API does not see the windows the probe could not reconcile. Count them in Grafana's Explore over the same range:
+
+```logql
+sum(count_over_time({namespace="ci-runners", container="probe"} | json | event="reconcile_gap" [$__range]))
+```
+
 ## Change concurrency
 
 Three numbers decide concurrency:
