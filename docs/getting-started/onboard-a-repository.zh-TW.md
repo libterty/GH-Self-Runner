@@ -2,7 +2,7 @@
 
 # 把一個 repo 加進共用池
 
-讓另一個 repo 的 CI 改跑在共用池，或把一個 repo 從共用池拿掉。給共用池的管理者看，會用到 `make`、`kubectl` 與 `gh`；改 repo variable、調 PAT 的 repo 範圍要那個 repo 的 admin。部署、PAT、日常檢查與常見故障見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)；給被服務 repo 用的 workflow 範本在 [`../../examples/consumer-workflows/`](../../examples/consumer-workflows/README.zh-TW.md)。
+讓另一個 repo 的 CI 改跑在共用池，或把一個 repo 從共用池拿掉。給共用池的管理者看，會用到 `make`、`kubectl` 與 `gh`；改 repo variable、調 PAT 的 repo 範圍要那個 repo 的 admin。部署、PAT、日常檢查與常見故障見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)；給被服務 repo 用的 workflow 範本在 [`../../examples/consumer-workflows/`](../../examples/consumer-workflows/README.zh-TW.md)。熟悉步驟之後，只看指令的版本在 [`onboard-a-repository-checklist.zh-TW.md`](./onboard-a-repository-checklist.zh-TW.md)。
 
 **部署是要先取得同意的動作。** 目前部署過的環境只有 `local`（Mac 上 OrbStack 的機器）；正式主機到了之後，那台的部署規則另外定。
 
