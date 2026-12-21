@@ -641,25 +641,22 @@ def test_the_socket_check_passes_only_when_the_connection_is_refused(tmp_path: P
     """
     path = os.environ["PATH"]
     # A Unix socket path is limited to about 100 bytes, and tmp_path on macOS is longer
-    sockets = Path(tempfile.mkdtemp(prefix="sock", dir="/tmp"))
-    assert _run_cannot_connect_unix(tmp_path, sockets / "absent.sock", path) == 0
-    refused = sockets / "refused.sock"
-    s = socket.socket(socket.AF_UNIX)
-    s.bind(str(refused))
-    s.close()
-    assert _run_cannot_connect_unix(tmp_path, refused, path) == 0
-    listening = sockets / "listening.sock"
-    server = socket.socket(socket.AF_UNIX)
-    server.bind(str(listening))
-    server.listen(1)
-    try:
-        assert _run_cannot_connect_unix(tmp_path, listening, path) != 0
-    finally:
-        server.close()
-    no_python = tmp_path / "bin"
-    no_python.mkdir()
-    assert _run_cannot_connect_unix(tmp_path, refused, str(no_python)) != 0
-    shutil.rmtree(sockets)
+    with tempfile.TemporaryDirectory(prefix="sock", dir="/tmp") as short:
+        sockets = Path(short)
+        assert _run_cannot_connect_unix(tmp_path, sockets / "absent.sock", path) == 0
+        refused = sockets / "refused.sock"
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(str(refused))
+        s.close()
+        assert _run_cannot_connect_unix(tmp_path, refused, path) == 0
+        listening = sockets / "listening.sock"
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(listening))
+            server.listen(1)
+            assert _run_cannot_connect_unix(tmp_path, listening, path) != 0
+        no_python = tmp_path / "bin"
+        no_python.mkdir()
+        assert _run_cannot_connect_unix(tmp_path, refused, str(no_python)) != 0
 
 
 def test_the_selftest_script_passes_shellcheck(tmp_path: Path) -> None:
