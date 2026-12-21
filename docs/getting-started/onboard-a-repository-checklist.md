@@ -24,24 +24,37 @@ repo=<repo>     # the repository name, lowercase; it becomes the scale set prefi
 ## Step 1 — Check the repository is private and its jobs can move
 
 ```bash
-gh api "repos/$owner/$repo" --jq .private
+gh api "repos/$owner/$repo" --jq '{visibility, allow_forking, default_branch}'
 curl -s -o /dev/null -w '%{http_code}\n' "https://api.github.com/repos/$owner/$repo"
+gh secret list -R "$owner/$repo"
+gh api "repos/$owner/$repo/environments" --jq '.environments[].name'
+branch=$(gh api "repos/$owner/$repo" --jq .default_branch)
 gh api "repos/$owner/$repo/contents/.github/workflows" --jq '.[].name'
 gh api "repos/$owner/$repo/contents/.github/workflows/ci.yml" --jq .content | base64 -d \
-  | grep -nE 'runs-on|matrix|sudo|docker|services:|secrets\.|write|pull_request_target|workflow_run'
+  | grep -nE 'runs-on|matrix|sudo|docker|services:|secrets\.|permissions|write|pull_request_target|workflow_run|deploy'
 ```
 
-What you see:
+**Every item must hold. If one does not, stop: do not onboard the repository.** The deployment only checks that the repository is private; it does not read the workflows or the repository settings.
 
-- `true`, then `404`. Any other code stops the deployment in step 5; a public repository cannot join the pool.
-- The workflow files and the lines that decide where each job can run.
+| Item | Expected |
+| --- | --- |
+| Visibility and forking | `"visibility": "private"`, `"allow_forking": false` |
+| Anonymous API request | `404`. Any other code also stops the deployment in step 5 |
+| Secrets and environments | Both commands print nothing. When the owner is an organization, also check its secrets as in [Check the repository](./onboard-a-repository.md#check-the-repository) |
+| Triggers | No `pull_request_target` and no `workflow_run` in any workflow. **Stop if there is one**: it runs pull request code with the base branch's permissions |
+| Default branch | `$branch` holds it; steps 6 and 7 dispatch from it |
+
+Then decide for each job of `ci.yml` (other workflows, such as `release.yml`, never move):
 
 | A job that | Does |
 | --- | --- |
-| Only runs `make`, shell tools, `git`, Python from `setup-python` or `pip` | Moves |
+| Only runs `make`, shell tools, `git`, Python from `setup-python` or `pip`, and only checks the code (lint, test, render) | Moves |
+| Deploys, releases or publishes, or connects to a cluster or host, even through a `make` target | Stays on `ubuntu-latest` |
 | Uses `docker`, `services:`, `sudo`, a secret or a `write` permission | Stays on `ubuntu-latest`; details in [Step 1 of the full page](./onboard-a-repository.md#step-1--check-each-job-can-move) |
 | Has `runs-on: ${{ matrix.os }}` | Moves only the matrix entries that are `ubuntu-latest`; see the matrix form in step 2 |
 | Runs on `macos-*` or a pinned image such as `ubuntu-24.04` | Stays |
+
+`grep` only sees what the workflow says. Read the `make` targets and scripts the moving jobs call before deciding.
 
 ## Step 2 — Open the pull request in the repository
 
@@ -163,7 +176,7 @@ Note: "Listener is not polling" fires for the two new scale sets until their fir
 
 ```bash
 gh variable set CI_SELF_HOSTED --body true -R "$owner/$repo"
-gh workflow run ci.yml -R "$owner/$repo" --ref main
+gh workflow run ci.yml -R "$owner/$repo" --ref "$branch"
 sleep 6
 run_id=$(gh run list -R "$owner/$repo" --workflow ci.yml --limit 1 --json databaseId --jq '.[0].databaseId')
 gh run watch -R "$owner/$repo" "$run_id"

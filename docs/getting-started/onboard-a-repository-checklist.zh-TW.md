@@ -24,24 +24,37 @@ repo=<repo>     # the repository name, lowercase; it becomes the scale set prefi
 ## 步驟 1 — 確認 repo 是 private、job 能搬
 
 ```bash
-gh api "repos/$owner/$repo" --jq .private
+gh api "repos/$owner/$repo" --jq '{visibility, allow_forking, default_branch}'
 curl -s -o /dev/null -w '%{http_code}\n' "https://api.github.com/repos/$owner/$repo"
+gh secret list -R "$owner/$repo"
+gh api "repos/$owner/$repo/environments" --jq '.environments[].name'
+branch=$(gh api "repos/$owner/$repo" --jq .default_branch)
 gh api "repos/$owner/$repo/contents/.github/workflows" --jq '.[].name'
 gh api "repos/$owner/$repo/contents/.github/workflows/ci.yml" --jq .content | base64 -d \
-  | grep -nE 'runs-on|matrix|sudo|docker|services:|secrets\.|write|pull_request_target|workflow_run'
+  | grep -nE 'runs-on|matrix|sudo|docker|services:|secrets\.|permissions|write|pull_request_target|workflow_run|deploy'
 ```
 
-會看到：
+**每一項都要成立，有一項不成立就停：這個 repo 不能加。** 部署只檢查 repo 是不是 private，不會讀 workflow 或 repo 設定。
 
-- 先 `true`，再 `404`。其他狀態碼會讓步驟 5 的部署停下來；public repo 不能加進共用池。
-- workflow 檔名，以及決定每個 job 能在哪裡跑的那幾行。
+| 項目 | 應該看到 |
+| --- | --- |
+| 可見度與 fork | `"visibility": "private"`、`"allow_forking": false` |
+| 不帶憑證的 API 查詢 | `404`。其他狀態碼也會讓步驟 5 的部署停下來 |
+| secret 與 environment | 兩個指令都什麼都不印。owner 是組織時，還要照[前提檢查](./onboard-a-repository.zh-TW.md#前提檢查)看組織的 secret |
+| 觸發條件 | 所有 workflow 都沒有 `pull_request_target`、`workflow_run`。**有就停**：它會用 base 分支的權限跑 PR 的程式 |
+| 預設分支 | 存在 `$branch`；步驟 6、7 從這個分支觸發 |
+
+接著逐一判斷 `ci.yml` 的每個 job（其他 workflow，例如 `release.yml`，一律不搬）：
 
 | job 如果 | 怎麼做 |
 | --- | --- |
-| 只跑 `make`、shell 工具、`git`、`setup-python` 裝的 Python 或 `pip` | 搬 |
+| 只跑 `make`、shell 工具、`git`、`setup-python` 裝的 Python 或 `pip`，而且只檢查程式（lint、test、render） | 搬 |
+| 會部署、發版、發布，或連到叢集、主機，就算是透過 `make` target | 留在 `ubuntu-latest` |
 | 用到 `docker`、`services:`、`sudo`、secret 或 `write` 權限 | 留在 `ubuntu-latest`；細節見[完整頁面的步驟 1](./onboard-a-repository.zh-TW.md#步驟-1--確認每個-job-能不能搬) |
 | 寫 `runs-on: ${{ matrix.os }}` | 只搬 matrix 裡 `ubuntu-latest` 的那幾組；寫法見步驟 2 的 matrix 版本 |
 | 跑在 `macos-*` 或寫死的映像（例如 `ubuntu-24.04`） | 留著 |
+
+`grep` 只看得到 workflow 字面上寫的東西。要搬的 job 呼叫的 `make` target 與 script，判斷前要讀過。
 
 ## 步驟 2 — 在那個 repo 開 PR
 
@@ -163,7 +176,7 @@ gh api "repos/$owner/$repo/contents/.github/workflows/ci.yml" --jq .content | ba
 
 ```bash
 gh variable set CI_SELF_HOSTED --body true -R "$owner/$repo"
-gh workflow run ci.yml -R "$owner/$repo" --ref main
+gh workflow run ci.yml -R "$owner/$repo" --ref "$branch"
 sleep 6
 run_id=$(gh run list -R "$owner/$repo" --workflow ci.yml --limit 1 --json databaseId --jq '.[0].databaseId')
 gh run watch -R "$owner/$repo" "$run_id"
