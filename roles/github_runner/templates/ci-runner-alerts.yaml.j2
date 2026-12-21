@@ -30,6 +30,12 @@
 #   tests/test_ci_runner_alerts.py renders it for sample repo lists. The empty expression after the endfor keeps the line break
 #   that trim_blocks (on in Ansible's template and lookup) would otherwise remove after the block tag.
 # - Thresholds of the five health rules are provisional (docs/spec/observability.md).
+# - Rule 4 fires at three quarters of the queue reads in its 20-minute window: demand_read_failed is printed at most
+#   once per repo per demandInterval, so a fixed count would never be reached with a longer interval. validate.yml
+#   only accepts "<n>s" or "<n>m" up to 5m, which is all this parsing handles (15s: 80 reads, fires at 60).
+{% set demand_interval = github_runner_listener_settings.demandInterval | string %}
+{% set demand_seconds = (demand_interval[:-1] | int) * (60 if demand_interval[-1:] == 'm' else 1) %}
+{% set demand_failures_to_fire = [((1200 // demand_seconds) * 3) // 4, 1] | max %}
 apiVersion: 1
 # Retired rules: see the header.
 deleteRules:
@@ -170,7 +176,7 @@ groups:
           component: ci-runner
         annotations:
           summary: "The listener failed to read the queue of a repo for most of 20 minutes (demand_read_failed)"
-          description: "demand_read_failed is printed once per repo per 15 seconds while the read fails; 60 or more in 20 minutes is at least 15 minutes of near-continuous failure. Usual causes: the listener PAT lost Actions read on the repo, or GitHub is unreachable. Rate limiting is not counted. A repo with no events is healthy and shows as 0. Action: check the listener PAT permissions and the demand_read_failed error field."
+          description: "demand_read_failed is printed once per repo per queue read ({{ demand_interval }}) while the read fails; {{ demand_failures_to_fire }} or more in 20 minutes is about 15 minutes of near-continuous failure. Usual causes: the listener PAT lost Actions read on the repo, or GitHub is unreachable. Rate limiting is not counted. A repo with no events is healthy and shows as 0. Action: check the listener PAT permissions and the demand_read_failed error field."
         data:
           - refId: A
             relativeTimeRange: {from: 1200, to: 0}
@@ -198,7 +204,7 @@ groups:
               type: threshold
               expression: B
               conditions:
-                - evaluator: {type: gt, params: [59]}
+                - evaluator: {type: gt, params: [{{ demand_failures_to_fire - 1 }}]}
       - uid: ci-runner-reconcile-missing
         title: Reconcile is not running
         condition: C

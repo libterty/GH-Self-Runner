@@ -25,6 +25,20 @@
   loop_control:
     label: "{{ item.name }}"
 
+# The "Listener cannot read the queue" alert derives its threshold from demandInterval (ci-runner-alerts.yaml.j2),
+# which only understands whole seconds or minutes; up to 5m keeps at least 3 failures in its 20-minute window
+- name: Check the queue read interval
+  ansible.builtin.assert:
+    that:
+      - (github_runner_listener_settings.demandInterval | string) is match('^[1-9][0-9]*[sm]$')
+      - >-
+        ((github_runner_listener_settings.demandInterval | string)[:-1] | int)
+        * (60 if (github_runner_listener_settings.demandInterval | string)[-1:] == 'm' else 1) <= 300
+    fail_msg: >-
+      github_runner_listener_settings.demandInterval must be whole seconds or minutes ("15s", "1m") and at most 5m, got
+      "{{ github_runner_listener_settings.demandInterval }}". Nothing was changed.
+    quiet: true
+
 # Per-repo slot cap (docs/spec/ci-runner.md#per-repository-cap). The listener also rejects bad values at startup, but stopping before deployment
 # avoids leaving a listener that never starts
 - name: Check the per-repo slot caps

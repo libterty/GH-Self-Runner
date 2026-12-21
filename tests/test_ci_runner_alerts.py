@@ -33,14 +33,16 @@ SAMPLE_REPOS = [
 ]
 
 
-def _render(repos: list[dict[str, str]] | None = None, prefix: str = "") -> str:
+def _render(
+    repos: list[dict[str, str]] | None = None, prefix: str = "", demand_interval: str | None = None
+) -> str:
     variables = pool_vars()
     if repos is not None:
         variables["github_runner_repos"] = repos
-    variables["github_runner_listener_settings"] = {
-        **variables["github_runner_listener_settings"],
-        "scaleSetPrefix": prefix,
-    }
+    settings = {**variables["github_runner_listener_settings"], "scaleSetPrefix": prefix}
+    if demand_interval is not None:
+        settings["demandInterval"] = demand_interval
+    variables["github_runner_listener_settings"] = settings
     return render_template("github_runner", TEMPLATE, **variables)
 
 
@@ -364,6 +366,21 @@ def test_rule_4_demand_read_failing_needs_60_failures_per_repo_in_20_minutes() -
         "listener",
     )
     assert "by (repo)" in _exprs(rule)[0]
+
+
+@pytest.mark.parametrize(
+    ("demand_interval", "at_least"),
+    [("15s", 60), ("30s", 30), ("1m", 15), ("2m", 7), ("5m", 3)],
+)
+def test_rule_4_threshold_is_three_quarters_of_the_reads_in_20_minutes(
+    demand_interval: str, at_least: int
+) -> None:
+    """demand_read_failed is printed at most once per repo per demand tick, so a fixed count would
+    never be reached with a longer demandInterval and the rule would stay Normal."""
+    rendered = yaml.safe_load(_render(demand_interval=demand_interval))
+    rules = [r for g in rendered["groups"] for r in g["rules"]]
+    rule = next(r for r in rules if r["uid"] == "ci-runner-demand-read-failing")
+    assert _threshold(rule) == {"type": "gt", "params": [at_least - 1]}
 
 
 def test_rule_5_reconcile_is_missing_after_20_minutes_without_a_cycle() -> None:

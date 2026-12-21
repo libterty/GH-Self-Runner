@@ -31,7 +31,7 @@ listener 的 JSON 設定（ConfigMap `ci-listener-config`，由 `ci-scheduler/in
 | `github_runner_listener_settings.memAvailableMinPercent` | `15` | 節點的可用記憶體低於這個百分比時，名額上限直接降到 `capacityMin` |
 | `github_runner_listener_settings.cpuMaxPercent` | `80` | 節點的 CPU 使用率高於這個百分比時，名額上限減一個步距 |
 | `github_runner_listener_settings.capacityStep` | `1` | 名額上限每次加減多少 |
-| `github_runner_listener_settings.demandInterval` | `15s` | 多久查一次排隊中的 job |
+| `github_runner_listener_settings.demandInterval` | `15s` | 多久查一次排隊中的 job。只能是整數秒或整數分鐘、最多 `5m`（`30s`、`1m`）；「Listener cannot read the queue」的門檻由它算出 |
 | `github_runner_listener_settings.usageInterval` | `30s` | 多久讀一次節點使用率 |
 | `github_runner_listener_settings.maxWait` | `15m` | PR 的 job 排隊超過這麼久，下一個空出的名額先給它 |
 | `github_runner_listener_settings.perRepoMax` | `3` | 一個 repo 同時最多拿幾個名額（push 與 PR 兩個 scale set 合計）。這是硬限制：用滿之後，池裡還有空名額也不會再給這個 repo |

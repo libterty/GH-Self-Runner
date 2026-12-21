@@ -31,7 +31,7 @@ The listener's JSON config (ConfigMap `ci-listener-config`, read by `ci-schedule
 | `github_runner_listener_settings.memAvailableMinPercent` | `15` | When node available memory is below this percentage, the slot limit drops straight to `capacityMin` |
 | `github_runner_listener_settings.cpuMaxPercent` | `80` | When node CPU usage is above this percentage, the slot limit drops by one step |
 | `github_runner_listener_settings.capacityStep` | `1` | How much the slot limit moves up or down each time |
-| `github_runner_listener_settings.demandInterval` | `15s` | How often queued jobs are listed |
+| `github_runner_listener_settings.demandInterval` | `15s` | How often queued jobs are listed. Whole seconds or minutes up to `5m` (`30s`, `1m`); the "Listener cannot read the queue" threshold is derived from it |
 | `github_runner_listener_settings.usageInterval` | `30s` | How often node usage is read |
 | `github_runner_listener_settings.maxWait` | `15m` | A PR job that has queued longer than this gets the next free slot first |
 | `github_runner_listener_settings.perRepoMax` | `3` | Most slots one repository may hold at once (push and PR scale sets combined). Strict: when used up, the repository gets no slot even if the pool has free ones |

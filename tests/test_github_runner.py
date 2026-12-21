@@ -641,3 +641,25 @@ def test_the_repo_cap_check_rejects_bad_caps(settings: dict[str, Any]) -> None:
     """The listener also rejects it at startup (config.go), but stopping before the deploy avoids
     leaving a listener that cannot start."""
     assert not _repo_caps_ok(**settings)
+
+
+def _demand_interval_ok(value: Any) -> bool:
+    check = _validate("Check the queue read interval")
+    env = jinja_env()
+    values = _vars()
+    settings = values["github_runner_listener_settings"]
+    values["github_runner_listener_settings"] = {**settings, "demandInterval": value}
+    checks = check["ansible.builtin.assert"]["that"]
+    return all(bool(env.compile_expression(e)(**values)) for e in checks)
+
+
+@pytest.mark.parametrize("value", ["15s", "30s", "1m", "5m", "300s"])
+def test_queue_read_interval_accepts_whole_seconds_or_minutes_up_to_5m(value: str) -> None:
+    assert _demand_interval_ok(value)
+
+
+@pytest.mark.parametrize("value", ["0s", "500ms", "1m30s", "6m", "301s", "15", "1h", ""])
+def test_queue_read_interval_rejects_what_the_alert_cannot_parse(value: str) -> None:
+    """The "Listener cannot read the queue" threshold is derived from demandInterval in the alert
+    template, which only understands <n>s or <n>m."""
+    assert not _demand_interval_ok(value)
