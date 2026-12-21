@@ -45,7 +45,7 @@ EVENT_FIELDS: dict[str, set[str]] = {
     # At most once per 5 minutes per scale set, after a GetMessage that returned without error
     "poll_ok": {"scale_set", "assigned", "running"},
     # A job was assigned but no runner started it within pendingTimeout
-    "job_start_overdue": {"scale_set", "request_id", "waited_seconds"},
+    "job_start_overdue": {"scale_set", "job_id", "waited_seconds"},
     "pod_retries_exhausted": {"scale_set", "failures", "hint"},
     # Once per repo per 15 s while demand reads fail
     "demand_read_failed": {"repo", "error"},

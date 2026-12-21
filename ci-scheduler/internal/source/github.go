@@ -127,21 +127,26 @@ func (s *session) GetMessage(ctx context.Context, lastID, maxCapacity int) (*Mes
 	if err != nil || m == nil {
 		return nil, err
 	}
+	return toMessage(m), nil
+}
+
+// toMessage keeps the parts of a scale set message the listener uses.
+func toMessage(m *scaleset.RunnerScaleSetMessage) *Message {
 	out := &Message{ID: m.MessageID}
 	if m.Statistics != nil {
 		st := toStats(m.Statistics)
 		out.Stats = &st
 	}
 	for _, j := range m.JobAssignedMessages {
-		out.Assigned = append(out.Assigned, RunnerJob{RunnerRequestID: j.RunnerRequestID})
+		out.Assigned = append(out.Assigned, RunnerJob{JobID: j.JobID})
 	}
 	for _, j := range m.JobStartedMessages {
-		out.Started = append(out.Started, RunnerJob{RunnerRequestID: j.RunnerRequestID, RunnerName: j.RunnerName})
+		out.Started = append(out.Started, RunnerJob{JobID: j.JobID, RunnerName: j.RunnerName})
 	}
 	for _, j := range m.JobCompletedMessages {
-		out.Completed = append(out.Completed, RunnerJob{RunnerRequestID: j.RunnerRequestID, RunnerName: j.RunnerName, Result: j.Result})
+		out.Completed = append(out.Completed, RunnerJob{JobID: j.JobID, RunnerName: j.RunnerName, Result: j.Result})
 	}
-	return out, nil
+	return out
 }
 
 func (s *session) DeleteMessage(ctx context.Context, id int) error {

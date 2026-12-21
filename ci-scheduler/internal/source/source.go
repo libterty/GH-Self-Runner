@@ -33,9 +33,12 @@ type Stats struct {
 
 // RunnerJob is the part of a job message the listener uses.
 type RunnerJob struct {
-	RunnerRequestID int64
-	RunnerName      string // set on started and completed messages
-	Result          string // set on completed messages
+	// JobID ties the assigned, started and completed messages of one job
+	// together. The runner request ID cannot: GitHub sends it as 0 on started
+	// and completed messages.
+	JobID      string
+	RunnerName string // set on started and completed messages
+	Result     string // set on completed messages
 }
 
 // Message is one batch of events from a session.
