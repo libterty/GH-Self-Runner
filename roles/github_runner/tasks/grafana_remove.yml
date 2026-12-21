@@ -1,12 +1,13 @@
 # Remove the CI dashboard and alert rules (absent.yml includes this after the whole pool is deleted; it goes last, so a Grafana problem does
 # not block removing the pool).
 # The order is "delete the rules, confirm, only then delete the ConfigMaps":
-#   0. First check whether Grafana still has the five rules: if they are all gone (rerunning the removal), skip 1 and 2, so the second run
+#   0. First check whether Grafana still has any of the rules (those in the file and the retired ones under deleteRules): if they
+# are all gone (rerunning the removal), skip 1 and 2, so the second run
 # gives changed=0.
-#   1. Replace the alert ConfigMap with one that only has deleteRules: the sidecar writes the file and reloads, and Grafana deletes the five rules.
+#   1. Replace the alert ConfigMap with one that only has deleteRules: the sidecar writes the file and reloads, and Grafana deletes every rule listed.
 #      Grafana does not delete provisioned rules when the file disappears; only deleteRules does (deleting a rule that does not exist does not
 # fail, so reruns are safe).
-#   2. Enter the sidecar container and call the Grafana API to confirm all five rules return 404, with a timeout.
+#   2. Enter the sidecar container and call the Grafana API to confirm every rule returns 404, with a timeout.
 #   3. Only after confirming, delete the alert ConfigMap, then the dashboard ConfigMap.
 #   4. Wait for the provider to delete the dashboard (disableDelete: false), then delete the now-empty CI folder by title:
 #      if anything is still in it, do not delete it and only warn (not an error).
@@ -19,13 +20,15 @@
 # The two waiting tasks explicitly say not ansible_check_mode: they are read-only (changed_when: false), and --check deleted nothing, so there
 # is no result to wait for.
 
-# The rule uids and the dashboard uid are read from the repo's files rather than written a second time;
+# The rule uids (the rules in the file, then the retired ones under deleteRules) and the dashboard uid are read from the repo's files
+# rather than written a second time;
 # the three set_fact tasks come first: kube's apply.yml must be rendered into variables first (tests/test_include_role.py)
 - name: Read the alert rule uids from the rule file
   ansible.builtin.set_fact:
     github_runner_alert_uids: >-
-      {{ (lookup('ansible.builtin.template', 'ci-runner-alerts.yaml.j2') | from_yaml).groups
-         | map(attribute='rules') | flatten | map(attribute='uid') | list }}
+      {% set alert_file = lookup('ansible.builtin.template', 'ci-runner-alerts.yaml.j2') | from_yaml %}
+      {{ (alert_file.groups | map(attribute='rules') | flatten | map(attribute='uid') | list)
+         + (alert_file.deleteRules | default([]) | map(attribute='uid') | list) }}
 
 - name: Read the dashboard uid from the dashboard file
   ansible.builtin.set_fact:

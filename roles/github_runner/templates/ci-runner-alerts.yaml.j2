@@ -1,37 +1,50 @@
-# Grafana alert rules for the CI runner. This is a Jinja template: the only variable it uses is github_runner_repos (see ci-runner-probe-failing).
+# Grafana alert rules for the CI runner. This is a Jinja template: the variables it uses are github_runner_repos and
+# github_runner_listener_settings.scaleSetPrefix (see ci-runner-listener-not-polling and ci-runner-demand-read-failing).
 # roles/github_runner renders it and puts the result into a labelled ConfigMap in the
 # monitoring namespace (ci-grafana.yaml.j2); Grafana's alert sidecar loads it into the provisioning
 # directory, under the CI folder.
 # Edits made in the Grafana UI cannot be saved back. Change this file and rerun deploy_runner.yml.
 # When the shared pool is removed, grafana_remove.yml reads the uids in this file and swaps in a
-# ConfigMap that only has deleteRules; Grafana does not delete provisioned rules when the file
-# disappears. Adding or changing a uid needs no extra bookkeeping, but a rule must never lose its uid.
+# ConfigMap that only has deleteRules (the uids of the rules below plus the uids under deleteRules);
+# Grafana does not delete provisioned rules when the file disappears. Adding or changing a uid needs no
+# extra bookkeeping, but a rule must never lose its uid.
+# - deleteRules lists the retired probe rules (ci-runner-probe-failing, ci-runner-probe-cycle-missing): Grafana
+#   keeps a provisioned rule after it leaves the file, so the uids are deleted explicitly. Deleting an absent
+#   rule does not fail. Keep them as long as a Grafana that ever ran the probe release may exist.
 # Spec: docs/spec/observability.md#ci-alerts-and-dashboard.
 #
 # - No contact point and no notification policy change: state is only visible on Grafana's alert page and API.
-# - noDataState and execErrState are always Alerting. With No Data set to Normal, a stopped probe or
-#   logs that never reach Loki would show every alert as healthy with no error anywhere. A paused rule
+# - noDataState and execErrState are always Alerting. With No Data set to Normal, a stopped listener or reconcile, or
+#   logs that never reach Loki, would show every alert as healthy with no error anywhere. A paused rule
 #   is not evaluated, so these two values have no effect on it for now.
 # - The file is rendered by Jinja before it goes into the ConfigMap (and then as-is, without Helm's tpl), so a Grafana Go template in an
 #   annotation (two opening braces) must be wrapped in a Jinja raw block.
 # - Event names and fields used by the queries are in tests/ci_events.py (the stdout event contract).
 # - Rules whose query "must return 0 when healthy" fill in the value with `or vector(0)` or `* 0`;
 #   otherwise the healthy state would be No Data and therefore Firing.
-# - ci-runner-probe-failing adds one 0 per repo with `or label_replace(vector(0), "repo", "<owner/name>", "", "")`:
-#   No Data only triggers when every series is empty, so when one repo has no samples while the others
-#   are healthy, that repo's series would simply disappear.
-#   The zero series are generated from github_runner_repos (url without https://github.com/), so no repo name is written in this file;
+# - Rules 1 and 4 add one 0 per scale set / repo with `or label_replace(vector(0), "scale_set"|"repo", "<name>", "", "")`:
+#   No Data only triggers when every series is empty, so when one scale set or repo has no events while the
+#   others are healthy, its series would simply disappear.
+#   The zero series are generated from github_runner_repos and the scale set prefix (scale set = prefix + repo name +
+#   "-push" or "-pr", as ScaleSetName in ci-scheduler), so no name is written in this file;
 #   tests/test_ci_runner_alerts.py renders it for sample repo lists. The empty expression after the endfor keeps the line break
 #   that trim_blocks (on in Ansible's template and lookup) would otherwise remove after the block tag.
+# - Thresholds of the five health rules are provisional (docs/spec/observability.md).
 apiVersion: 1
+# Retired rules: see the header.
+deleteRules:
+  - orgId: 1
+    uid: ci-runner-probe-failing
+  - orgId: 1
+    uid: ci-runner-probe-cycle-missing
 groups:
   - orgId: 1
     name: ci-runner
     folder: CI
     interval: 1m
     rules:
-      - uid: ci-runner-probe-failing
-        title: Runner cannot pick up jobs
+      - uid: ci-runner-listener-not-polling
+        title: Listener is not polling
         condition: C
         for: 0s
         noDataState: Alerting
@@ -39,11 +52,11 @@ groups:
         labels:
           component: ci-runner
         annotations:
-          summary: "A repo had no successful probe in the last 3 rounds: runner cannot pick up jobs"
-          description: "The probe runs every 5 minutes. In the last 15 minutes a repo has no result of success or covered (tentatively: 3 rounds in a row; covered means a real job already ran on the shared pool, so that round was not probed). Timeouts, dispatch failures and poll failures all count. A repo with no probe samples at all (for example it is missing from PROBE_REPOS, or its logs never reached Loki) also fires, even if the other repos are healthy. Action: check the probe and listener logs in ci-runners and confirm whether the runner Pod was created."
+          summary: "A scale set printed no poll_ok for 20 minutes: the listener is not polling"
+          description: "A healthy listener prints poll_ok for every scale set at least every 5 minutes, also when idle. None in 20 minutes means the listener is down or crash-looping, a session never opens (session_conflict_retry, session_open_failed), the scale set never reconciled, or logs do not reach Loki. A scale set with no poll_ok at all also fires. Action: check the listener Pod and its logs in ci-runners."
         data:
           - refId: A
-            relativeTimeRange: {from: 900, to: 0}
+            relativeTimeRange: {from: 1200, to: 0}
             datasourceUid: loki
             model:
               refId: A
@@ -51,7 +64,7 @@ groups:
               queryType: instant
               editorMode: code
               expr: >-
-                sum by (repo) (count_over_time({namespace="ci-runners", container="probe"} | json | event="probe_sample" | result=~"success|covered" [15m])){% for repo in github_runner_repos %} or label_replace(vector(0), "repo", "{{ repo.url | regex_replace('^https://github[.]com/', '') }}", "", ""){% endfor %}{{ "" }}
+                sum by (scale_set) (count_over_time({namespace="ci-runners", container="listener"} | json | event="poll_ok" [20m])){% for repo in github_runner_repos %} or label_replace(vector(0), "scale_set", "{{ github_runner_listener_settings.scaleSetPrefix }}{{ repo.name }}-push", "", "") or label_replace(vector(0), "scale_set", "{{ github_runner_listener_settings.scaleSetPrefix }}{{ repo.name }}-pr", "", ""){% endfor %}{{ "" }}
           - refId: B
             datasourceUid: __expr__
             model:
@@ -69,8 +82,8 @@ groups:
               expression: B
               conditions:
                 - evaluator: {type: lt, params: [1]}
-      - uid: ci-runner-probe-cycle-missing
-        title: Probe is not running
+      - uid: ci-runner-pod-retries-exhausted
+        title: Runner Pods keep failing
         condition: C
         for: 0s
         noDataState: Alerting
@@ -78,8 +91,86 @@ groups:
         labels:
           component: ci-runner
         annotations:
-          summary: "The probe has not printed probe_cycle for over 20 minutes"
-          description: "The probe prints probe_cycle once at the end of each round. None in 20 minutes means the CronJob did not run, the image cannot be pulled, or the logs never reached Loki. An empty query result goes from No Data to Firing."
+          summary: "A scale set stopped creating runner Pods after repeated Pod failures (pod_retries_exhausted)"
+          description: "pod_retries_exhausted means 3 runner Pod failures in a row with back-off; the listener then creates no Pods for that scale set until a runner starts a job. Action: check the failed runner Pods and pod_create_failed events of that scale set (docs/operations/troubleshooting.md)."
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum by (scale_set) (count_over_time({namespace="ci-runners", container="listener"} | json | event="pod_retries_exhausted" [15m])) or vector(0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+      - uid: ci-runner-job-start-overdue
+        title: Runner cannot pick up jobs
+        condition: C
+        for: 0s
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "A job was assigned but no runner started it within 10 minutes (job_start_overdue)"
+          description: "The listener prints job_start_overdue when an assigned job has not started or completed 10 minutes later (pendingTimeout). Action: check whether the runner Pod was created and is not stuck Pending, and the listener logs of that scale set. An idle pool never fires this rule; rules Listener is not polling and Runner Pods keep failing cover the idle case."
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum by (scale_set) (count_over_time({namespace="ci-runners", container="listener"} | json | event="job_start_overdue" [15m])) or vector(0)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+      - uid: ci-runner-demand-read-failing
+        title: Listener cannot read the queue
+        condition: C
+        for: 0s
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "The listener failed to read the queue of a repo for most of 20 minutes (demand_read_failed)"
+          description: "demand_read_failed is printed once per repo per 15 seconds while the read fails; 60 or more in 20 minutes is at least 15 minutes of near-continuous failure. Usual causes: the listener PAT lost Actions read on the repo, or GitHub is unreachable. Rate limiting is not counted. A repo with no events is healthy and shows as 0. Action: check the listener PAT permissions and the demand_read_failed error field."
         data:
           - refId: A
             relativeTimeRange: {from: 1200, to: 0}
@@ -90,7 +181,46 @@ groups:
               queryType: instant
               editorMode: code
               expr: >-
-                sum(count_over_time({namespace="ci-runners", container="probe"} | json | event="probe_cycle" [20m]))
+                sum by (repo) (count_over_time({namespace="ci-runners", container="listener"} | json | event="demand_read_failed" [20m])){% for repo in github_runner_repos %} or label_replace(vector(0), "repo", "{{ repo.url | regex_replace('^https://github[.]com/', '') }}", "", ""){% endfor %}{{ "" }}
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [59]}
+      - uid: ci-runner-reconcile-missing
+        title: Reconcile is not running
+        condition: C
+        for: 0s
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          component: ci-runner
+        annotations:
+          summary: "The reconcile has not printed reconcile_cycle for over 20 minutes"
+          description: "The reconcile prints reconcile_cycle once at the end of each successful run (every 5 minutes). None in 20 minutes means the CronJob did not run, the image cannot be pulled, every run fails, or the logs never reached Loki. An empty query result goes from No Data to Firing."
+        data:
+          - refId: A
+            relativeTimeRange: {from: 1200, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              datasource: {type: loki, uid: loki}
+              queryType: instant
+              editorMode: code
+              expr: >-
+                sum(count_over_time({namespace="ci-runners", container="reconcile"} | json | event="reconcile_cycle" [20m]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -171,7 +301,7 @@ groups:
               queryType: instant
               editorMode: code
               expr: >-
-                quantile_over_time(0.95, {namespace="ci-runners", container="probe"} | json | event="job_queue_time" | unwrap queue_seconds [1h]) by (repo, event_type, priority)
+                quantile_over_time(0.95, {namespace="ci-runners", container="reconcile"} | json | event="job_queue_time" | unwrap queue_seconds [1h]) by (repo, event_type, priority)
           - refId: B
             datasourceUid: __expr__
             model:

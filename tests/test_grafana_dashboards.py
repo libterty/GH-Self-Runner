@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from ci_events import contract_violations, events_in
 from helpers import ROLES, group_vars, render_template
 
 DASHBOARDS = ROLES / "github_runner" / "files"
@@ -219,78 +220,96 @@ def test_ci_runner_dashboard_has_its_uid_and_only_queries_loki() -> None:
         assert panel["datasource"] == {"type": "loki", "uid": "loki"}, panel["title"]
 
 
-LISTENER_EVENTS = {"repo_slots", "slot_repo_capped", "pod_unschedulable"}
+RECONCILE_EVENTS = {
+    "job_queue_time",
+    "job_cancelled_before_start",
+    "reconcile_gap",
+    "reconcile_cycle",
+}
+NEW_PANELS = {
+    "Scale sets polling",
+    "Pool faults",
+    "Listener restarts and reconcile gaps",
+}
+REMOVED_PANELS = {"Probe success rate", "Probe queue_seconds", "Probe failures (by result)"}
 
 
 def test_ci_runner_dashboard_queries_stay_inside_the_event_contract() -> None:
-    from ci_events import contract_violations, events_in
-
     exprs = _loki_exprs()
     assert len(exprs) >= 4
     used: set[str] = set()
     for expr in exprs:
         assert contract_violations(expr) == [], expr
         assert '{namespace="ci-runners"' in expr, expr
-        # Events are read only from the container that prints them (probe or listener); a runner
-        # Pod's job output cannot forge them
-        source = "listener" if events_in(expr) <= LISTENER_EVENTS else "probe"
+        # Events are read only from the container that prints them (reconcile or listener); a
+        # runner Pod's job output cannot forge them
+        source = "reconcile" if events_in(expr) <= RECONCILE_EVENTS else "listener"
         assert f'container="{source}"' in expr, expr
         used |= events_in(expr)
     assert used == {
         "job_queue_time",
-        "probe_sample",
         "job_cancelled_before_start",
+        "reconcile_gap",
         "repo_slots",
         "slot_repo_capped",
+        "poll_ok",
+        "job_start_overdue",
+        "pod_retries_exhausted",
+        "pod_create_failed",
+        "pod_failed_reclaimed",
+        "pod_pending_reclaimed",
+        "listener_start",
     }
 
 
-def test_ci_runner_dashboard_has_the_four_views_the_spec_lists() -> None:
+def test_no_dashboard_query_references_a_probe_event_or_container() -> None:
+    for expr in _loki_exprs():
+        assert "probe" not in expr, expr
+    text = CI_RUNNER.read_text(encoding="utf-8")
+    assert "probe_" not in text
+    assert 'container=\\"probe\\"' not in text
+    titles = {p["title"] for p in _panels(_ci_runner())}
+    assert not titles & REMOVED_PANELS
+    assert "probe" not in _ci_runner()["description"].lower()
+
+
+def test_the_new_panels_exist_and_show_the_pool_side_events() -> None:
+    panels = {p["title"]: p for p in _panels(_ci_runner())}
+    assert panels.keys() >= NEW_PANELS
+    exprs = {t: [str(x["expr"]) for x in panels[t]["targets"]] for t in NEW_PANELS}
+    (polling,) = exprs["Scale sets polling"]
+    assert 'event="poll_ok"' in polling and "by (scale_set)" in polling
+    faults = " ".join(exprs["Pool faults"])
+    for event in (
+        "job_start_overdue",
+        "pod_retries_exhausted",
+        "pod_create_failed",
+        "pod_failed_reclaimed",
+        "pod_pending_reclaimed",
+    ):
+        assert f'event="{event}"' in faults, event
+    assert all("by (scale_set" in e for e in exprs["Pool faults"])
+    restarts = " ".join(exprs["Listener restarts and reconcile gaps"])
+    assert 'event="listener_start"' in restarts
+    assert 'event="reconcile_gap"' in restarts and "by (repo)" in restarts
+
+
+def test_queue_time_panels_read_the_reconcile_container() -> None:
+    reconcile_events = {"job_queue_time", "job_cancelled_before_start", "reconcile_gap"}
+    queue = [e for e in _loki_exprs() if events_in(e) & reconcile_events]
+    assert len(queue) >= 5
+    for expr in queue:
+        assert 'container="reconcile"' in expr, expr
+
+
+def test_ci_runner_dashboard_has_the_views_the_spec_lists() -> None:
     panels = [p for p in _panels(_ci_runner()) if p["type"] != "row"]
     exprs = {p["title"]: " ".join(str(t["expr"]) for t in p.get("targets", [])) for p in panels}
     queue = [e for e in exprs.values() if "job_queue_time" in e]
     assert queue
     assert all("event_type" in e and "priority" in e for e in queue)
-    # Success rate: covered (a real job already proved the shared pool works) counts as healthy;
-    # queue_seconds exists only for a real probe
-    assert any("probe_sample" in e and 'result=~"success|covered"' in e for e in exprs.values())
-    assert any(
-        "probe_sample" in e and 'result="success"' in e and "unwrap queue_seconds" in e
-        for e in exprs.values()
-    )
-    assert any("probe_sample" in e and 'result!~"success|covered"' in e for e in exprs.values())
     assert any("job_cancelled_before_start" in e for e in exprs.values())
     assert [p for p in panels if p["type"] == "alertlist"], "no alert list panel"
-
-
-def test_the_success_rate_shows_zero_when_every_sample_failed() -> None:
-    """If the numerator queries only successful samples, then when everything fails the
-    numerator has no series, and after division that repo's line disappears and looks like
-    no data.
-
-    The numerator must use all samples of the same repo times 0 to fill in: everything failing is
-    0%, and only no probe samples at all is no data.
-    """
-    rates = [
-        str(t["expr"])
-        for p in _panels(_ci_runner())
-        if p.get("title") == "Probe success rate"
-        for t in p.get("targets", [])
-    ]
-    assert len(rates) == 1, rates
-    (expr,) = rates
-    samples = (
-        'count_over_time({namespace="ci-runners", container="probe"} | json'
-        ' | event="probe_sample" [$__auto])'
-    )
-    succeeded = (
-        'count_over_time({namespace="ci-runners", container="probe"} | json'
-        ' | event="probe_sample" | result=~"success|covered" [$__auto])'
-    )
-    assert expr == (
-        f"(sum by (repo) ({succeeded}) or (sum by (repo) ({samples}) * 0))"
-        f" / sum by (repo) ({samples})"
-    )
 
 
 def test_ci_runner_dashboard_shows_the_slots_of_every_repo() -> None:

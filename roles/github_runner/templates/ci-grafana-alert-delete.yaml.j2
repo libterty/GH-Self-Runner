@@ -1,4 +1,4 @@
-{# The alert ConfigMap swapped in when the shared pool is removed: only deleteRules, listing every uid in ci-runner-alerts.yaml.
+{# The alert ConfigMap swapped in when the shared pool is removed: only deleteRules, listing every uid in ci-runner-alerts.yaml (its rules and the ones under its deleteRules).
       Grafana does not delete provisioned rules when the file disappears; only deleteRules does (deleting a rule that does not exist does not fail).
       So swap in this one first, wait until Grafana confirms the rules are gone, and only then delete the ConfigMap (grafana_remove.yml).
       Name, label and key are the same as the alert ConfigMap in ci-grafana.yaml.j2: the sidecar replaces the same file instead of adding another one. #}
