@@ -1,4 +1,4 @@
-"""Stdout event contract of the CI scheduler: the JSON events printed by the probe and the listener.
+"""Stdout event contract of the CI scheduler: the JSON events the reconcile and the listener print.
 
 Grafana alerts and dashboards query Loki by these event names and fields.
 The source is the contract shared during parallel development. Once the code exists, check this file
@@ -13,22 +13,6 @@ import re
 # Fields every event has
 COMMON_FIELDS = {"event", "ts"}
 EVENT_FIELDS: dict[str, set[str]] = {
-    "probe_sample": {
-        "repo",
-        "probe_id",
-        "result",
-        "queue_seconds",
-        "http_status",
-        "run_id",
-        "job_id",
-    },
-    "probe_skip_check_failed": {"repo", "http_status", "reason"},
-    "probe_run_deleted": {"repo", "run_id"},
-    "probe_delete_failed": {"repo", "run_id", "http_status", "reason"},
-    "probe_cycle": {"repos", "samples", "failed"},
-    "probe_cancel_failed": {"repo", "run_id", "http_status"},
-    "probe_stale_cancelled": {"repo", "run_id"},
-    "probe_stale_sweep_failed": {"repo", "http_status"},
     "job_queue_time": {
         "repo",
         "event_type",
@@ -47,6 +31,8 @@ EVENT_FIELDS: dict[str, set[str]] = {
         "reason",
     },
     "reconcile_gap": {"repo", "from", "to"},
+    # Once per successful reconcile run (container reconcile): repos reconciled, repos with a gap
+    "reconcile_cycle": {"repos", "gaps"},
     # Printed by the listener (container listener)
     # When the slot cap changes: usage_ok says whether node usage could be read this time (when
     # false the cap drops to the minimum)
@@ -55,10 +41,20 @@ EVENT_FIELDS: dict[str, set[str]] = {
     "repo_slots": {"repo", "held", "cap", "limit"},
     "pod_unschedulable": {"scale_set", "pod", "pending_seconds"},
     "pod_unschedulable_released": {"scale_set", "pod"},
+    "listener_start": {"repos", "namespace"},
+    # At most once per 5 minutes per scale set, after a GetMessage that returned without error
+    "poll_ok": {"scale_set", "assigned", "running"},
+    # A job was assigned but no runner started it within pendingTimeout
+    "job_start_overdue": {"scale_set", "request_id", "waited_seconds"},
+    "pod_retries_exhausted": {"scale_set", "failures", "hint"},
+    # Once per repo per 15 s while demand reads fail
+    "demand_read_failed": {"repo", "error"},
+    "pod_create_failed": {"scale_set", "pod", "quota_rejected", "error"},
+    "pod_failed_reclaimed": {"scale_set", "pod"},
+    "pod_pending_reclaimed": {"scale_set", "pod"},
     # Provisional: no code prints this event yet
     "job_stuck": {"repo", "run_id", "run_attempt", "job_id", "runner"},
 }
-PROBE_RESULTS = {"success", "covered", "timeout", "dispatch_failed", "poll_failed", "id_mismatch"}
 # Loki labels that Alloy adds to the log (not fields of the event)
 STREAM_LABELS = {"namespace", "container", "pod"}
 

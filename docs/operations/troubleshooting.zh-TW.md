@@ -27,7 +27,7 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | listener 在 `CrashLoopBackOff`、一直重啟，或重啟後不接 job | [listener 起不來或一直重啟](#listener-起不來或一直重啟) |
 | CI 排隊比平常久、某個 repo 一直排隊，或開出來的 runner 比預期少 | [CI 排隊或並行數不對](#ci-排隊或並行數不對) |
 | runner Pod 停在 `Pending`、`Terminating`、`ErrImageNeverPull`，或 log 有 `pod_create_failed` | [runner Pod 建不起來或卡住](#runner-pod-建不起來或卡住) |
-| Grafana 告警響了、探測失敗 | [告警與探測](#告警與探測) |
+| Grafana 告警響了、對帳回報缺漏，或 `make deploy-runner` 停在刪舊探測 | [告警與對帳](#告警與對帳) |
 | job 在 runner 上失敗、在 GitHub-hosted 成功 | [job 在 runner 上失敗](#job-在-runner-上失敗) |
 
 ## preflight
@@ -71,7 +71,7 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 | --- | --- | --- |
 | 停在「The existing `<release>` is …, which is newer than the target …; no downgrade」 | 叢集裡的 chart 比 `versions.yml` 的 `lgtm_charts` 新 | 確認 `versions.yml`。不會降版：要嘛把版本改回新的，要嘛照 [`deploy.zh-TW.md`](deploy.zh-TW.md#拿掉觀測元件) 拿掉觀測元件再裝 |
 | 停在「Cannot read the version of the existing chart for `<release>`」 | `helm list` 回報的 chart 名稱不是 `<名稱>-<x.y.z>`，可能是別人裝的同名 release | 在主機上跑 `sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml list -n monitoring`，確認是誰裝的 |
-| CI dashboard 每一格都是 No data | listener 與探測的 log 沒進 Loki：Alloy 沒在跑，或共用池還沒部署 | `sudo k3s kubectl -n monitoring get pods`；在 Explore 選 Loki 查 `{namespace="ci-runners"}` |
+| CI dashboard 每一格都是 No data | listener 與對帳的 log 沒進 Loki：Alloy 沒在跑，或共用池還沒部署 | `sudo k3s kubectl -n monitoring get pods`；在 Explore 選 Loki 查 `{namespace="ci-runners"}` |
 | `make remove-runner` 一直停在「Run make deploy-observability ENV=<env> to upgrade Grafana first」，但 `make deploy-observability` 回報 `changed=0` | 有人直接在線上的 Grafana Deployment 拿掉 sidecar（例如用 `kubectl patch`），沒動 helm release。role 比對 release 的 values 決定要不要升級，不看線上的 Deployment，所以不會補回來 | 重新套用**目前**的 release revision（直接跑 `helm rollback grafana` 會退回上一個 revision，那可能正是沒有 sidecar 的舊版）。在主機上跑：`REV=$(sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml status grafana -n monitoring -o json \| python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])') && sudo /var/lib/gh-self-runner/bin/helm --kubeconfig /etc/rancher/k3s/k3s.yaml rollback grafana "$REV" -n monitoring --wait --timeout 15m`。回滾到目前的 revision 會用那個 revision 的 manifest 重寫 Deployment，sidecar 就會回來（2026-12-19 在 `local` 驗證過）。再重跑 `make remove-runner ENV=<環境>` |
 
 ## listener 起不來或一直重啟
@@ -105,18 +105,23 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 | log 有 `pod_retries_exhausted`，那個 scale set 不再建 Pod | 那個 scale set 連續 3 個 Pod 是 Failed 或卡在 Pending | 先從這張表找出 Pod 失敗的原因並修好。再重啟 listener 清掉這個計數：`sudo k3s kubectl -n ci-runners rollout restart deployment/ci-listener` |
 | log 有 `pod_create_failed`，`error` 是 `create secret jit-...` 加上 admission 的訊息（`The listener may only ...`） | listener 要寫的 Secret 不符合 `ci-listener-secrets`（名稱不是 `jit-` 開頭，或型別不是 `Opaque`）。正常的 listener 不會這樣 | 停下來查：代表 `ci-scheduler/internal/kube/pod.go` 跟 admission 規則不一致，或有東西用 listener 的身分在寫 Secret |
 | log 有 `pod_create_failed`，`error` 是 admission 的訊息（`Pods created by the listener ...` 或 `The ... of Pods created by the listener ...`） | listener 要建的 Pod 不符合 admission 規則。最常見是 `The image of Pods created by the listener must be the runner image ...`：打包後只部署了一半，listener 的 `runnerImage` 跟 admission 規則裡的映像不一樣 | 重跑 `make deploy-runner ENV=local`，兩邊會一起換成 `bundle/ci-runner-image` 的值。其他訊息代表 `pod.go` 的範本跟 admission 規則不一致，停下來查 |
-| log 有 `pod_create_failed` 帶 `quota_rejected: true` | ResourceQuota 滿了。正常情況下硬上限加 listener 與探測剛好放得下，滿了代表 namespace 裡有多出來的 Pod（例如卡在 Terminating 的 runner） | `sudo k3s kubectl -n ci-runners describe resourcequota ci-runners` 與 `get pods`。卡在 `Terminating` 的見下一列 |
+| log 有 `pod_create_failed` 帶 `quota_rejected: true` | ResourceQuota 滿了。正常情況下硬上限加 listener 與對帳剛好放得下，滿了代表 namespace 裡有多出來的 Pod（例如卡在 Terminating 的 runner） | `sudo k3s kubectl -n ci-runners describe resourcequota ci-runners` 與 `get pods`。卡在 `Terminating` 的見下一列 |
 | runner Pod 卡在 `Terminating` 很久，佔著名額 | listener 不會強制刪除 Terminating 的 Pod，它一直算佔用 | 先確認那個 job 在 GitHub 上已經結束（`gh run view`）。結束了才在主機上跑 `sudo k3s kubectl -n ci-runners delete pod <Pod> --grace-period=0 --force` |
 | runner Pod 是 `ErrImageNeverPull` | runner 映像不在 containerd 裡：打包後沒有跑 `make deploy-runner` 匯入 | 看 `sudo k3s crictl images \| grep gh-self-runner-runner` 有沒有 `bundle/ci-runner-image` 那個 tag。重跑 `make deploy-runner ENV=local` |
 
-## 告警與探測
+## 告警與對帳
+
+告警規則與門檻見 [CI 的告警與 dashboard](../spec/observability.zh-TW.md#ci-的告警與-dashboard)，門檻都是暫定。Grafana 不送通知，只有在 `CI` 資料夾的 **Alerting → Alert rules** 看得到。
 
 | 症狀 | 原因 | 怎麼確認與修 |
 | --- | --- | --- |
-| 告警「Runner cannot pick up jobs」Firing，探測的 `result` 是 `timeout` | runner 接不到探測 job：listener 有問題，或 job 在排隊 | 照 [listener 起不來或一直重啟](#listener-起不來或一直重啟)與 [CI 排隊或並行數不對](#ci-排隊或並行數不對)查 listener。探測 job 走 push 那一級，只有名額全被佔滿 15 分鐘以上才會因為排隊而逾時 |
-| 告警「Probe is not running」Firing | 20 分鐘內沒有 `probe_cycle`：CronJob 不在（部署時沒給探測的 PAT，playbook 印了 `[SKIPPED]`）、Pod 起不來、log 沒進 Loki，或一輪還沒跑完（每個 repo 最多等 15 分鐘） | 「Runner cannot pick up jobs」也在響時，先照那一列查 listener。只有這條在響時，跑 `sudo k3s kubectl -n ci-runners get cronjob/ci-probe` 與 `sudo k3s kubectl -n ci-runners get pods -l app.kubernetes.io/component=probe`。沒有 CronJob 就確認加密檔裡有探測的 PAT（沒有就 `make ci-pat-store FOR=probe`），再重跑 `make deploy-runner ENV=local`；Pod 有在跑就看 Alloy |
-| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 404 或 422 | 那個 repo 的預設分支上沒有 `ci-probe.yml`，或 `github_runner_probe_refs` 指到不存在的分支 | `gh api 'repos/<owner>/<repo>/contents/.github/workflows/ci-probe.yml?ref=main' --jq .name`。沒有就照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md) 補上 |
-| 探測的 `result` 是 `dispatch_failed`，`http_status` 是 401 或 403 | 探測的 PAT 失效或少了 Actions 寫入 | 照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat) 換掉（探測不用重啟） |
+| 告警「Listener is not polling」對一個以上的 scale set Firing | 那個 scale set 20 分鐘內沒有 `poll_ok`。健康的 listener 每個 scale set 至少每 5 分鐘印一筆，閒置時也一樣。所以是 listener 停了、一直重啟或被縮到 0，session 開不起來（一直 `session_conflict_retry`，或出現 `session_open_giving_up`），scale set 從沒印過 `reconciled`，或 listener 的 log 沒進 Loki | 在主機上跑 `sudo k3s kubectl -n ci-runners get deploy,pods` 與 `sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=30m \| grep -o '"event":"[a-z_]*"' \| sort \| uniq -c`。listener 沒在跑或一直重啟，見 [listener 起不來或一直重啟](#listener-起不來或一直重啟)；是刻意縮到 0 的，`make deploy-runner ENV=local` 會改回 1 個。log 裡明明有那個 scale set 的 `poll_ok`，就是 log 沒進 Loki，見[觀測元件](#觀測元件)。listener 恢復 poll 後，這條規則應該在 10 分鐘左右回到 Normal（還沒驗證） |
+| 告警「Runner cannot pick up jobs」Firing | listener 印了 `job_start_overdue`：GitHub 把 job 指派給那個 scale set 已經超過 10 分鐘，還沒有 runner 開始跑。job 還在等，listener 就每 10 分鐘再印一次，所以告警會一直響，直到 job 開始、完成或被取消。常見原因是 runner Pod 建不起來或起不來（映像、JIT 設定、admission、quota），或 runner 連不到 GitHub | 在主機上跑 `sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=30m \| grep -E '"event":"(job_start_overdue\|slot_granted\|pod_created\|pod_create_failed\|pod_failed_reclaimed\|pod_pending_reclaimed)"'` 與 `sudo k3s kubectl -n ci-runners get pods`，照 [runner Pod 建不起來或卡住](#runner-pod-建不起來或卡住)修 Pod 的問題。還沒修好前，照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#回退到-github-hosted) 把 CI 移回去。listener 重啟會忘掉還在等的 job，所以告警可能在 job 還沒開始時就解除，要到 GitHub 上確認那個 job |
+| 告警「Runner Pods keep failing」Firing | listener 印了 `pod_retries_exhausted`：那個 scale set 連續三個 runner Pod 失敗或卡在 Pending，在有 runner 開始跑 job 之前，listener 不再替它建 Pod | 照 [runner Pod 建不起來或卡住](#runner-pod-建不起來或卡住)找出 Pod 失敗的原因並修好，再重啟 listener 把計數歸零：`sudo k3s kubectl -n ci-runners rollout restart deployment/ci-listener` |
+| 告警「Listener cannot read the queue」對某個 repo Firing | 那個 repo 20 分鐘內讀佇列有四分之三失敗（`demandInterval` 預設 15 秒時是 60 筆 `demand_read_failed`）：listener 的 PAT 在那個 repo 沒有 Actions 讀取，或 Repository access 沒包含它（REST 回 403 或 404）。`demand_rate_limited` 不算 | 看 `demand_read_failed` 的 `error` 裡的狀態碼，再照 [CI 排隊或並行數不對](#ci-排隊或並行數不對)裡 `demand_read_failed` 那一列修權限 |
+| 告警「Reconcile is not running」Firing | 20 分鐘內（連續 4 次）沒有 `reconcile_cycle`：CronJob 不在（部署時沒給探測的 PAT，playbook 印了 `[SKIPPED]`）、Pod 起不來、每次都跑超過 240 秒的期限、程式因為設定錯誤在送出請求前就結束，或 log 沒進 Loki | 在主機上跑 `sudo k3s kubectl -n ci-runners get cronjob/ci-reconcile`、`sudo k3s kubectl -n ci-runners get jobs,pods -l app.kubernetes.io/component=reconcile`，再看最近一個 Job 的 log（照[確認健康](runner-pool.zh-TW.md#確認健康)第 5 步）。沒有 CronJob 就確認加密檔裡有探測的 PAT（沒有就 `make ci-pat-store FOR=probe`），再重跑 `make deploy-runner ENV=local`。Job 以 `DeadlineExceeded` 失敗代表一次跑超過 240 秒，這個時間從來沒量過：留下 Job 的 log，開一個 Bug issue。Pod 都跑完也印了 `reconcile_cycle`，就去看 Alloy |
+| `reconcile_cycle` 的 `gaps` 大於 0，或 log 有 `reconcile_gap` | 那些 repo 的 GitHub API 呼叫失敗，那個窗口沒有排隊時間的資料（不代表沒有排隊）。`gaps` 等於 `repos` 通常是探測的 PAT 失效、沒有 Actions 讀取，或 Repository access 沒涵蓋被服務的 repo | 看每筆 `reconcile_gap` 的 `repo` 與前後幾行 log。照[兩把 PAT 的權限](runner-pool.zh-TW.md#兩把-pat-的權限)修好 PAT，再照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat) 換掉；對帳不用重啟，下一次就會用新的 PAT。缺掉的窗口之後不會補 |
+| `make deploy-runner` 停在 `Delete the old probe CronJob, PAT Secret, service account and network policy` | 刪舊探測物件（`cronjob/ci-probe`、`secret/ci-probe-pat`、`serviceaccount/ci-probe`、`networkpolicy/ci-probe-egress`）失敗，或超過 120 秒，例如探測 Job 的 Pod 還在跑。部署是故意停下的，免得還在觸發 `ci-probe.yml` 的 CronJob 留在叢集裡 | 在主機上跑 `sudo k3s kubectl -n ci-runners get cronjob,jobs,pods,secret,serviceaccount,networkpolicy \| grep ci-probe`。等還在跑的探測 Pod 結束，再重跑 `make deploy-runner ENV=local`。一直失敗就留下輸出、停下來查；不要為了讓部署過關而拿掉這個 task |
 
 ## job 在 runner 上失敗
 
@@ -145,6 +150,6 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 - 有人要讓 runner 上的 job 用 secret、`write` 權限、docker 或跑部署。
 - PAT 被貼到聊天室、issue 或其他會留存的地方。立刻在 GitHub 撤銷那把 PAT，照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat) 換新，並請 repo admin 到 **Settings → Actions → Runners** 確認沒有多出不認得的 runner 或 scale set。
 - GitHub 上出現不是 `<repo>-push-<5 碼>`、`<repo>-pr-<5 碼>` 的 runner，或主機上沒有對應 Pod 的 runner 是 `online`。
-- `ci-runners` 裡出現 `ci-listener-pat`、`ci-probe-pat`、`jit-<runner Pod>` 以外的 Secret。
+- `ci-runners` 裡出現 `ci-listener-pat`、`ci-reconcile-pat`、`jit-<runner Pod>` 以外的 Secret（還沒升到 v0.4.0 的叢集可能還有 `ci-probe-pat`，下一次部署會刪掉）。
 
 停下來後把指令、完整輸出與 `git log --oneline -1` 留下來，開一個 Bug issue。

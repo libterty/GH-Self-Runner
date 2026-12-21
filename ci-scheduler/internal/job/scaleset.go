@@ -14,7 +14,7 @@ const (
 )
 
 // ScaleSetName returns the scale set name for a repo (owner/name) and kind. It
-// is also the runs-on label the workflows use, so the listener and the probe
+// is also the runs-on label the workflows use, so the listener and the reconcile
 // must agree on it.
 func ScaleSetName(prefix, repo, kind string) string {
 	_, name, _ := strings.Cut(repo, "/")

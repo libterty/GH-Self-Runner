@@ -118,15 +118,15 @@ def test_the_starting_resources_and_quota_match_the_spec() -> None:
 
 
 def test_the_ephemeral_storage_quota_is_exactly_the_sum_of_every_pod() -> None:
-    """The ephemeral-storage of 20 runners, the listener and the probe adds up to exactly the
-    quota."""
+    """The ephemeral-storage of 20 runners, the listener and the reconcile job adds up to exactly
+    the quota."""
     values = group_vars("github_runner.yml")
     runners = values["github_runner_max_runners"]
     for side, key in (("requests", "requests"), ("limits", "limits")):
         total = (
             runners * values["github_runner_pod_resources"][side]["ephemeral_storage_mib"]
             + values["github_runner_listener_resources"][side]["ephemeral_storage_mib"]
-            + values["github_runner_probe_resources"][side]["ephemeral_storage_mib"]
+            + values["github_runner_reconcile_resources"][side]["ephemeral_storage_mib"]
         )
         assert total == values[f"github_runner_quota_ephemeral_storage_{key}_mib"], side
     assert values["github_runner_quota_ephemeral_storage_requests_mib"] == 41040
@@ -134,14 +134,14 @@ def test_the_ephemeral_storage_quota_is_exactly_the_sum_of_every_pod() -> None:
 
 
 def test_the_pool_fits_in_the_quota() -> None:
-    """20 runners, the listener and the probe fit in the quota: cpu, memory, Pod count."""
+    """20 runners, the listener and the reconcile job fit in the quota: cpu, memory, Pod count."""
     values = group_vars("github_runner.yml")
     runners = values["github_runner_max_runners"]
     for key, quota in (("cpu_millicores", "cpu_millicores"), ("memory_mib", "memory_mib")):
         total = (
             runners * values["github_runner_pod_resources"]["limits"][key]
             + values["github_runner_listener_resources"]["limits"][key]
-            + values["github_runner_probe_resources"]["limits"][key]
+            + values["github_runner_reconcile_resources"]["limits"][key]
         )
         assert total <= values[f"github_runner_quota_{quota}"], key
     assert runners + 2 <= values["github_runner_quota_pods"]
@@ -319,23 +319,23 @@ def test_the_quota_check_counts_the_max_runners(runners: int, fits: bool) -> Non
     assert _fits(github_runner_max_runners=runners) is fits
 
 
-def test_the_quota_check_counts_the_listener_and_the_probe() -> None:
-    """Counting only runners is not enough: when the listener's or the probe's limits exceed the
-    remaining budget, they must not fit."""
+def test_the_quota_check_counts_the_listener_and_the_reconcile_job() -> None:
+    """Counting only runners is not enough: when the listener's or the reconcile job's limits
+    exceed the remaining budget, they must not fit."""
     assert not _fits(github_runner_listener_resources=_resources(600, 256, 64, 128))
     assert not _fits(github_runner_listener_resources=_resources(200, 700, 64, 128))
-    assert not _fits(github_runner_probe_resources=_resources(600, 256, 16, 64))
-    assert not _fits(github_runner_probe_resources=_resources(300, 600, 16, 64))
+    assert not _fits(github_runner_reconcile_resources=_resources(600, 256, 16, 64))
+    assert not _fits(github_runner_reconcile_resources=_resources(300, 600, 16, 64))
 
 
-def test_the_quota_check_counts_ephemeral_storage_of_the_listener_and_the_probe() -> None:
+def test_the_quota_check_counts_ephemeral_storage_of_the_listener_and_the_reconcile_job() -> None:
     assert not _fits(github_runner_listener_resources=_resources(200, 256, 64, 4096))
-    assert not _fits(github_runner_probe_resources=_resources(300, 256, 16, 4096))
+    assert not _fits(github_runner_reconcile_resources=_resources(300, 256, 16, 4096))
     assert not _fits(github_runner_listener_resources=_resources(200, 256, 4096, 128))
-    assert not _fits(github_runner_probe_resources=_resources(300, 256, 4096, 64))
+    assert not _fits(github_runner_reconcile_resources=_resources(300, 256, 4096, 64))
 
 
-def test_the_pod_count_check_counts_the_listener_and_the_probe() -> None:
+def test_the_pod_count_check_counts_the_listener_and_the_reconcile_job() -> None:
     assert _fits(github_runner_quota_pods=22)
     assert not _fits(github_runner_quota_pods=21)
 
@@ -641,3 +641,25 @@ def test_the_repo_cap_check_rejects_bad_caps(settings: dict[str, Any]) -> None:
     """The listener also rejects it at startup (config.go), but stopping before the deploy avoids
     leaving a listener that cannot start."""
     assert not _repo_caps_ok(**settings)
+
+
+def _demand_interval_ok(value: Any) -> bool:
+    check = _validate("Check the queue read interval")
+    env = jinja_env()
+    values = _vars()
+    settings = values["github_runner_listener_settings"]
+    values["github_runner_listener_settings"] = {**settings, "demandInterval": value}
+    checks = check["ansible.builtin.assert"]["that"]
+    return all(bool(env.compile_expression(e)(**values)) for e in checks)
+
+
+@pytest.mark.parametrize("value", ["15s", "30s", "1m", "5m", "300s"])
+def test_queue_read_interval_accepts_whole_seconds_or_minutes_up_to_5m(value: str) -> None:
+    assert _demand_interval_ok(value)
+
+
+@pytest.mark.parametrize("value", ["0s", "500ms", "1m30s", "6m", "301s", "15", "1h", ""])
+def test_queue_read_interval_rejects_what_the_alert_cannot_parse(value: str) -> None:
+    """The "Listener cannot read the queue" threshold is derived from demandInterval in the alert
+    template, which only understands <n>s or <n>m."""
+    assert not _demand_interval_ok(value)

@@ -122,7 +122,8 @@ def test_only_the_tasks_of_the_pool_are_left() -> None:
         "grafana_remove.yml",
         "main.yml",
         "present.yml",
-        "probe.yml",
+        "reconcile.yml",
+        "remove_probe.yml",
         "validate.yml",
     ]
 
@@ -146,24 +147,25 @@ def test_present_applies_in_the_spec_order() -> None:
     order = [
         "Apply the namespace on its own first",
         "Apply the namespace, quota, service account and network policy",
-        "Apply the listener and probe network policies",
+        "Remove the old probe objects",
+        "Apply the listener and reconcile network policies",
         "Apply the runner Pod admission policy",
         "Apply the listener PAT Secret",
         "Apply the listener config and Deployment",
-        "Deploy the probe",
+        "Deploy the reconcile CronJob",
     ]
     positions = [names.index(name) for name in order]
     assert positions == sorted(positions), dict(zip(order, positions, strict=True))
 
 
-def test_the_tools_image_is_imported_once_in_present_and_not_in_probe() -> None:
+def test_the_tools_image_is_imported_once_in_present_and_not_in_reconcile() -> None:
     for name in (
         "Read the tools image that bundle.yml built",
         "Check the tools image name",
         "Import the tools image from the bundle",
     ):
         _named(PRESENT, name)
-        assert name not in _names(TASKS / "probe.yml")
+        assert name not in _names(TASKS / "reconcile.yml")
     names = _names()
     assert names.index("Import the tools image from the bundle") < names.index(
         "Apply the listener config and Deployment"
@@ -171,7 +173,7 @@ def test_the_tools_image_is_imported_once_in_present_and_not_in_probe() -> None:
     task = _named(PRESENT, "Import the tools image from the bundle")
     assert task["vars"]["airgap_images_built_records"] == ["{{ github_runner_tools_image_record }}"]
     assert "when" not in task, (
-        "the listener always needs the tool image and no longer looks at the probe's PAT"
+        "the listener always needs the tool image and does not look at the reconcile job's PAT"
     )
 
 
@@ -192,18 +194,20 @@ def test_the_node_ip_comes_from_the_cluster() -> None:
         check["ansible.builtin.assert"]["that"], github_runner_node_ip="", ansible_check_mode=False
     )
     names = _names()
-    assert names.index(check["name"]) < names.index("Apply the listener and probe network policies")
+    assert names.index(check["name"]) < names.index(
+        "Apply the listener and reconcile network policies"
+    )
 
 
 def test_the_network_policies_and_admission_render_from_their_templates() -> None:
-    netpol = _named(PRESENT, "Render the listener and probe network policies")
+    netpol = _named(PRESENT, "Render the listener and reconcile network policies")
     assert "ci-runner-netpol.yaml.j2" in dump(netpol)
     admission = _named(PRESENT, "Render the runner Pod admission policy")
     assert "ci-runner-admission.yaml.j2" in dump(admission)
     listener = _named(PRESENT, "Render the listener config and Deployment")
     assert "ci-listener.yaml.j2" in dump(listener)
     for name, manifest in (
-        ("Apply the listener and probe network policies", "github_runner_netpol_manifest"),
+        ("Apply the listener and reconcile network policies", "github_runner_netpol_manifest"),
         ("Apply the runner Pod admission policy", "github_runner_admission_manifest"),
         ("Apply the listener config and Deployment", "github_runner_listener_manifest"),
     ):
@@ -331,8 +335,8 @@ def test_every_task_that_holds_the_listener_pat_value_is_no_log() -> None:
     for path, task in pairs:
         text = dump(task).replace("github_runner_listener_pat | length", "")
         if re.search(r"github_runner_listener_pat|listener_pat_input|user_input", text):
-            if "probe" in path.name:
-                continue  # the probe's own PAT is in test_ci_probe.py
+            if "reconcile" in path.name:
+                continue  # the reconcile job's own PAT is in test_ci_reconcile.py
             holders.append(task)
     names = sorted(t["name"] for t in holders)
     print(f"scanned {len(pairs)} tasks, {len(holders)} reference the listener PAT value: {names}")

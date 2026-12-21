@@ -1,0 +1,30 @@
+# Delete what the old probe CronJob left in the cluster (the probe is replaced by the read-only reconcile job, see reconcile.yml).
+# Runs on every deploy and does not depend on the PAT: even a deploy without the probe PAT must not leave the write-capable probe credential
+# in the cluster. --ignore-not-found makes it a no-op after the first time. There is no failed_when override: if the delete fails or times out,
+# the deploy stops, so a leftover Secret is never ignored. Skipped under --check (it is a delete); detect.yml sets kube_cluster_reachable.
+- name: Find out whether the cluster can be read before removing the old probe
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+- name: Delete the old probe CronJob, PAT Secret, service account and network policy
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - delete
+      - --namespace
+      - "{{ github_runner_namespace }}"
+      - --ignore-not-found
+      - --cascade=foreground
+      - --wait
+      - --timeout=120s
+      - cronjob/ci-probe
+      - secret/ci-probe-pat
+      - serviceaccount/ci-probe
+      - networkpolicy/ci-probe-egress
+  register: github_runner_remove_probe
+  changed_when: github_runner_remove_probe.stdout | trim | length > 0
+  when:
+    - not ansible_check_mode
+    - kube_cluster_reachable | bool

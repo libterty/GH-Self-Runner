@@ -1,4 +1,4 @@
-{# Alloy: a DaemonSet that reads the host's /var/log/pods and sends it to Loki, and does only that: the shared pool's listener and probe print events as JSON logs,
+{# Alloy: a DaemonSet that reads the host's /var/log/pods and sends it to Loki, and does only that: the shared pool's listener and reconcile job print events as JSON logs,
    and alerts and dashboards all query Loki. No OTLP and no metric scraping (there is no Mimir or Tempo).
 
    Alloy's own image uses only a digest (image.digest): the chart uses image.tag as the app.kubernetes.io/version label,

@@ -2,7 +2,7 @@
 
 # GH-Self-Runner
 
-在一台 Linux 主機上跑的 GitHub Actions self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在主機上裝好 k3s，把 listener、只接一個 job 的 runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s，主機不從 registry 拉映像。
+在一台 Linux 主機上跑的 GitHub Actions self-hosted runner 共用池。用 Ansible 從 Mac 經 SSH 在主機上裝好 k3s，把 listener、只接一個 job 的 runner Pod 與唯讀的排隊時間對帳部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件、看告警與 dashboard。映像在 Mac 上打包，以 airgap 的方式匯入 k3s，主機不從 registry 拉映像。
 
 listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的 `actions/scaleset` client 替每個被服務的 repo 註冊兩個 scale set（`<repo>-push`、`<repo>-pr`），依節點使用率與每個 repo 的上限分名額。每個 job 有自己的 runner Pod，跑完那一個 job 就刪掉。這個 repo 的 Python 只有測試與工具，沒有應用程式。
 
@@ -32,12 +32,12 @@ ARC 那一欄依據 [Deploying runner scale sets with ARC](https://docs.github.c
 - **一個 runner Pod 只跑一個 job。** runner Pod 以非 root 執行，沒有 capability、沒有 Kubernetes 憑證，只連得到公網，連不到叢集、主機與區網。admission policy 鎖住 listener 能建的 Pod 範本。
 - **一個開關就能切換。** 被服務的 repo 改自己的 repo variable `CI_SELF_HOSTED`，就能在共用池與 GitHub-hosted runner 之間切換。退回 GitHub-hosted 不用開 PR，也不用動叢集。
 - **主機不連 registry。** k3s、helm、chart 與映像都在 Mac 上打包並算好 checksum，每個 Pod 都用 `imagePullPolicy: Never`。
-- **告警與 dashboard。** 探測每 5 分鐘確認每個 repo 的 job 還接得上 runner，剛跑過真實 job 的 repo 會略過。排隊時間、探測結果與名額都以 JSON 事件印到 stdout，Grafana 從 Loki 讀。
+- **告警與 dashboard。** 共用池不會在被服務的 repo 建立任何 run。健康告警看 listener 自己的事件（每個 scale set 是否都在 poll、指派的 job 有沒有開始、runner Pod 是否一直失敗），加上每 5 分鐘回報真實 job 排隊時間的唯讀對帳。這些都以 JSON 事件印到 stdout，Grafana 從 Loki 讀。
 - **PAT 不進 repo。** 兩把 fine-grained PAT 用 ansible-vault 加密成一個只放在管理者 Mac 上的檔案。部署時在 Mac 上解密、經 SSH 送出，不會寫成主機上的檔案。
 
 ## 架構
 
-![架構：在 Mac 打包、經 SSH 部署到主機上的 k3s；listener、runner Pod、探測都往外連 GitHub，Pod 的 log 經 Alloy 進 Loki，Grafana 查 Loki](docs/images/architecture.svg)
+![架構：在 Mac 打包、經 SSH 部署到主機上的 k3s；listener、runner Pod、對帳都往外連 GitHub，Pod 的 log 經 Alloy 進 Loki，Grafana 查 Loki](docs/images/architecture.svg)
 
 原始檔是 [`docs/images/architecture.excalidraw`](docs/images/architecture.excalidraw)。
 
@@ -47,9 +47,9 @@ ARC 那一欄依據 [Deploying runner scale sets with ARC](https://docs.github.c
 
 **主機**：一台 amd64 或 arm64 的 Linux 機器，Mac 能經 SSH 連進去，有 `python3`、sudo、cgroup v2，能往外連 `api.github.com`。完整清單見 [`docs/spec/k3s-host.zh-TW.md`](docs/spec/k3s-host.zh-TW.md#主機要先有的東西)。
 
-**被服務的 repo** 一定要是 private：public repo 的 fork 開 PR 就能在 runner Pod 裡執行任意程式碼。每個被服務的 repo 都要放 [`examples/consumer-workflows/`](examples/consumer-workflows/) 裡的 workflow 範本。
+**被服務的 repo** 一定要是 private：public repo 的 fork 開 PR 就能在 runner Pod 裡執行任意程式碼。每個被服務的 repo 都要照切換開關寫 `runs-on`，並放上 [`examples/consumer-workflows/`](examples/consumer-workflows/) 裡的自我檢查 workflow。
 
-**GitHub 憑證**：兩把只涵蓋被服務 repo 的 fine-grained PAT，listener 與探測各一把。權限見 [`docs/spec/ci-runner.zh-TW.md`](docs/spec/ci-runner.zh-TW.md#pat-從哪裡來)。
+**GitHub 憑證**：兩把只涵蓋被服務 repo 的 fine-grained PAT，listener 與對帳各一把（對帳那把以 `probe` 的名字存放）。權限見 [`docs/spec/ci-runner.zh-TW.md`](docs/spec/ci-runner.zh-TW.md#pat-從哪裡來)。
 
 **Mac 上的工具**：`make doctor` 會檢查，缺什麼就印出安裝指令，不會自己裝。
 
@@ -64,7 +64,7 @@ Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單�
 
 | 環境 | 狀態 |
 |---|---|
-| Linux 主機、arm64、cgroup v2：`local` 環境，也就是 Mac 上的 OrbStack 機器，amd64 映像透過 Rosetta 執行 | 2026-12-18 從頭到尾驗證過：從零部署、job 跑在共用池、探測、dashboard 與告警、隔離自我檢查、移除。細節見[驗證到哪裡](docs/spec/ci-runner.zh-TW.md#驗證到哪裡) |
+| Linux 主機、arm64、cgroup v2：`local` 環境，也就是 Mac 上的 OrbStack 機器，amd64 映像透過 Rosetta 執行 | 2026-12-18 從頭到尾驗證過：從零部署、job 跑在共用池、探測（v0.4.0 已拿掉）、dashboard 與告警、隔離自我檢查、移除。細節見[驗證到哪裡](docs/spec/ci-runner.zh-TW.md#驗證到哪裡) |
 | Linux 主機、amd64、原生 | 每次相關改動，`compatibility.yml` 都會在 GitHub-hosted 的 `ubuntu-24.04` runner 上從零部署 k3s 與觀測元件，包括確認第二次部署沒有變更。共用池本身還沒在這種主機上部署過 |
 | `server`：原生 amd64 主機的範例環境，8 vCPU、16 GiB、100 GB 磁碟 | 有提供範例，還沒部署過。照[加一個環境](docs/operations/deploy.zh-TW.md#加一個環境)複製成自己主機的環境 |
 | 有 AppArmor 的核心，例如較新的 Ubuntu | 還沒驗證：containerd 的預設 profile 可能讓 job 殺不掉自己的子程序（[#50](https://github.com/libterty/GH-Self-Runner/issues/50)） |
@@ -91,7 +91,7 @@ Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單�
 cp inventories/local/hosts.example.yml inventories/local/hosts.yml
 cp inventories/local/host_vars/gh-self-runner-local.example.yml inventories/local/host_vars/gh-self-runner-local.yml
 make deploy-bundle                 # 在 Mac 上打包主機要的所有東西
-make ci-pat-store FOR=both         # 把 listener 與探測的 PAT 加密存進 inventories/local/ci-runner.vault（存一次就好）
+make ci-pat-store FOR=both         # 把 listener 與探測（對帳）的 PAT 加密存進 inventories/local/ci-runner.vault（存一次就好）
 make deploy-site-check ENV=local   # dry-run
 make deploy-site ENV=local         # preflight → k3s → 觀測元件 → 共用池，會問 vault 密碼
 ```
@@ -100,7 +100,7 @@ make deploy-site ENV=local         # preflight → k3s → 觀測元件 → 共�
 
 ## 讓一個 repo 用共用池
 
-被服務的 repo 要放的 workflow 範本（探測用的 `ci-probe.yml`、隔離自我檢查用的 `runner-selftest.yml`）與切換開關 `CI_SELF_HOSTED` 的用法在 [`examples/consumer-workflows/`](examples/consumer-workflows/)，完整步驟見 [`docs/getting-started/onboard-a-repository.zh-TW.md`](docs/getting-started/onboard-a-repository.zh-TW.md)。
+被服務的 repo 要放的 workflow 範本（隔離自我檢查用的 `runner-selftest.yml`）與切換開關 `CI_SELF_HOSTED` 的用法在 [`examples/consumer-workflows/`](examples/consumer-workflows/)，完整步驟見 [`docs/getting-started/onboard-a-repository.zh-TW.md`](docs/getting-started/onboard-a-repository.zh-TW.md)。
 
 ## 開發
 

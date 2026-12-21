@@ -9,12 +9,12 @@ sidecars the chart injects itself (Alloy's config-reloader, Grafana's dashboard 
 and the
 init containers together.
 
-The shared pool (runner, listener, probe) is deliberately Burstable: requests are lower than limits,
-so when the node is tight the kubelet slows and
+The shared pool (runner, listener, reconcile) is deliberately Burstable: requests are lower than
+limits, so when the node is tight the kubelet slows and
 evicts them first (k3s Memory QoS writes memory.high only for non-Guaranteed Pods). The runner Pod
 is built by the listener from
 ci-scheduler/internal/kube/pod.go, so this reads the golden file locked by pod_test.go; the listener
-and probe render
+and reconcile render
 the templates of roles/github_runner.
 
 The observability render borrows the fixtures of test_lgtm_charts
@@ -187,17 +187,19 @@ def _runner_vars() -> dict[str, Any]:
 def _pool_pods() -> list[Pod]:
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["pod"]
     found = list(_pods_of("runner", [golden]))
-    for template in ("ci-listener.yaml.j2", "ci-probe.yaml.j2"):
+    for template in ("ci-listener.yaml.j2", "ci-reconcile.yaml.j2"):
         found += _pods_of("static", render_docs("github_runner", template, **_runner_vars()))
     return found
 
 
-def test_the_pool_pods_are_the_runner_the_listener_and_the_probe() -> None:
+def test_the_pool_pods_are_the_runner_the_listener_and_the_reconcile_job() -> None:
     names = sorted(p.name for p in _pool_pods())
-    assert names == ["CronJob/ci-probe", "Deployment/ci-listener", "Pod/runner-abc12"]
+    assert names == ["CronJob/ci-reconcile", "Deployment/ci-listener", "Pod/runner-abc12"]
 
 
-@pytest.mark.parametrize("name", ["Pod/runner-abc12", "Deployment/ci-listener", "CronJob/ci-probe"])
+@pytest.mark.parametrize(
+    "name", ["Pod/runner-abc12", "Deployment/ci-listener", "CronJob/ci-reconcile"]
+)
 def test_every_pool_container_sets_all_three_resources_and_stays_burstable(name: str) -> None:
     (pod,) = [p for p in _pool_pods() if p.name == name]
     assert pod.containers

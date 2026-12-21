@@ -20,6 +20,8 @@ type pollEvent struct {
 	set *setState
 	msg *source.Message
 	err error
+	// ok marks a successful GetMessage that returned no message (msg is nil).
+	ok bool
 	// fatal means the poller gave up; the listener must exit so Kubernetes
 	// restarts it with fresh sessions.
 	fatal bool
@@ -104,6 +106,11 @@ func (p *poller) run(ctx context.Context, events chan<- pollEvent, sleep func(co
 			}
 			continue
 		case msg == nil:
+			select {
+			case events <- pollEvent{set: p.set, ok: true}:
+			case <-ctx.Done():
+				return
+			}
 			continue
 		}
 		done := make(chan struct{})
@@ -175,12 +182,17 @@ func (c *Controller) Run(ctx context.Context, iv Intervals) error {
 				}
 				continue
 			}
+			c.pollOK(ev.set)
+			if ev.msg == nil {
+				continue
+			}
 			c.HandleMessage(ctx, ev.set, ev.msg)
 			close(ev.done)
 		case <-usageTick.C:
 			c.RefreshLimit(ctx)
 			c.Settle(ctx)
 		case <-demand.C:
+			c.checkStartOverdue()
 			c.RefreshDemand(ctx)
 			c.Settle(ctx)
 		}

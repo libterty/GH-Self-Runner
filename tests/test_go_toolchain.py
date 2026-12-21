@@ -1,4 +1,4 @@
-"""ci-scheduler/ (the CI runner's listener and probe, in Go) is wired into make check and make
+"""ci-scheduler/ (the CI runner's listener and reconcile, in Go) is wired into make check and make
 doctor."""
 
 from __future__ import annotations

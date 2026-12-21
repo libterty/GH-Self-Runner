@@ -30,7 +30,7 @@ make deploy-site ENV=local                             --SSH-->  k3s -> observab
 
 ## Redeploy after a merge
 
-Run these in the repository root on the Mac. Skip the PAT step: the PATs stored in `inventories/local/ci-runner.vault` are read on every deploy (to store or replace them, see [`runner-pool.md`](runner-pool.md#rotate-the-pats)).
+Run these in the repository root on the Mac. Skip the PAT step: the PATs stored in `inventories/local/ci-runner.vault` are read on every deploy (to store or replace them, see [`runner-pool.md`](runner-pool.md#rotate-the-pats)). When an environment moves from a version before v0.4.0, first follow [Upgrade to v0.4.0](runner-pool.md#upgrade-to-v040): the probe PAT has to be narrowed, and some variables are removed.
 
 ### Step 1 — Build the bundle
 
@@ -120,7 +120,7 @@ sudo k3s kubectl -n ci-runners get deploy,cronjob,pods
 | `get pods -A` | The Pods in `kube-system`, `monitoring` and `ci-runners` are `Running` (`helm-install-*` are `Completed`). On `local` the Grafana Pod took about 5 minutes to become Ready on a cold start |
 | `helm list -A` | `loki`, `grafana` and `alloy` are `deployed` |
 | `get configmap -l …` | One `grafana-dashboard-ci-runner` for the dashboard label and one `grafana-alert-ci-runner` for the alert label (only after `deploy-runner` has run) |
-| `ci-runners` | `ci-listener` is `1/1`; the `ci-probe` CronJob exists (not when no probe PAT was given) |
+| `ci-runners` | `ci-listener` is `1/1`; the `ci-reconcile` CronJob exists (not when no probe PAT was given); there is no `ci-probe` CronJob |
 
 More detailed checks of the shared pool are in [`runner-pool.md`](runner-pool.md#check-health).
 
@@ -147,8 +147,8 @@ sudo k3s kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admi
 | Where | Healthy |
 | --- | --- |
 | **Dashboards → CI** | One "CI runner", marked provisioned |
-| The `CI` folder under **Alerting → Alert rules** | "Runner cannot pick up jobs", "Probe is not running" and "Runner Pod cannot be scheduled" are Normal; "Job may be stuck (not implemented)" and "Queue time exceeds SLO" are Paused |
-| **Explore**, Loki, query `{namespace="ci-runners"}` | The JSON events of the listener and the probe are listed |
+| The `CI` folder under **Alerting → Alert rules** | "Listener is not polling", "Runner Pods keep failing", "Runner cannot pick up jobs", "Listener cannot read the queue", "Reconcile is not running" and "Runner Pod cannot be scheduled" are Normal; "Job may be stuck (not implemented)" and "Queue time exceeds SLO" are Paused |
+| **Explore**, Loki, query `{namespace="ci-runners"}` | The JSON events of the listener and the reconcile are listed |
 
 The playbook generates Grafana's admin password inside the cluster on the first deploy; it never passes through the Mac or enters the repository. If the Secret is deleted, the next deploy generates a new one.
 
@@ -163,7 +163,7 @@ The playbook generates Grafana's admin password inside the cluster on the first 
 After deploying, check:
 
 1. The kubelet picked up the setting. On the host, run `sudo k3s kubectl get --raw /api/v1/nodes/$(hostname)/proxy/configz`; `memoryThrottlingFactor` is 0.9.
-2. Pick a Burstable Pod **created after the restart** and confirm its container cgroup has `memory.high`, lower than `memory.max`. `memory.high` is set on the container cgroup, not the pod cgroup, which keeps `memory.high=max`. A runner Pod lives only a few seconds, so the probe Pod is easier to catch; it gets the same formula. Containers that were running before the restart are not changed.
+2. Pick a Burstable Pod **created after the restart** and confirm its container cgroup has `memory.high`, lower than `memory.max`. `memory.high` is set on the container cgroup, not the pod cgroup, which keeps `memory.high=max`. A runner Pod lives only as long as its job; the reconcile Pod, created every 5 minutes, is another candidate and gets the same formula. Containers that were running before the restart are not changed.
 
 If the kubelet does not start or the node stays NotReady, turn it off as below. **Deploy nothing else until this is done.**
 
@@ -272,7 +272,7 @@ The listing shows `hosts.example.yml`, `group_vars/<env>.yml` and `host_vars/gh-
 | `github_runner_quota_ephemeral_storage_requests_mib` | N x 2048 + 64 + 16 | 8272 |
 | `github_runner_quota_ephemeral_storage_limits_mib` | N x 25600 + 128 + 64 | 102592 |
 
-- Memory: about 1536 MiB for the system and k3s, plus 2432 MiB for the observability stack at the defaults, plus 512 MiB for the listener and the probe, plus N x 2048 MiB must fit in the host's memory with some headroom. `server` totals about 12672 MiB of 16384.
+- Memory: about 1536 MiB for the system and k3s, plus 2432 MiB for the observability stack at the defaults, plus 512 MiB for the listener and the reconcile, plus N x 2048 MiB must fit in the host's memory with some headroom. `server` totals about 12672 MiB of 16384.
 - `perRepoMax` (default 3) must be at most N. When N is smaller, copy the whole `github_runner_listener_settings` from `group_vars/all/github_runner.yml` into `group_vars/<env>.yml` and lower `perRepoMax` there (Ansible does not merge dicts; `inventories/local/group_vars/local.yml` does this).
 - An arm64 host needs `host_arch: arm64`; amd64 is the default.
 - Update the sizing comments at the top of the file so they describe this machine.

@@ -52,8 +52,8 @@ security:
 - **Secrets and encrypted files are never committed.** On the operator's
   machine the PATs are stored only in an ansible-vault file, and the vault
   password never leaves that machine. At deploy time the playbook copies them
-  into the cluster as the Secrets `ci-listener-pat` and `ci-probe-pat`, which
-  only the listener and the probe mount; rotating a PAT means updating it in
+  into the cluster as the Secrets `ci-listener-pat` and `ci-reconcile-pat`,
+  which only the listener and the reconcile job mount; rotating a PAT means updating it in
   both places. Real inventories are ignored by git. The encrypted file
   stays out of the repository as well, because a public encrypted file can be
   brute-forced offline. `make hygiene-check` rejects tracked files that contain
@@ -68,7 +68,8 @@ security:
 
 - Escaping the isolation of a runner Pod: reaching the host, the Kubernetes API,
   other Secrets, other Pods, or the local network.
-- Leaking the listener or probe PAT, or a runner's JIT configuration.
+- Leaking the listener PAT, the reconcile job's PAT (stored as the probe PAT),
+  or a runner's JIT configuration.
 - Bypassing the admission policies that enforce the runner Pod template or
   restrict the Secrets the listener may write.
 - A NetworkPolicy that fails to restrict runner Pod traffic as documented.

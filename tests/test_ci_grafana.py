@@ -53,13 +53,20 @@ ALERTS_TEMPLATE = "ci-runner-alerts.yaml.j2"
 API_SCRIPT = FILES / "grafana_api.py"
 Task = dict[str, Any]
 
-UIDS = [
-    "ci-runner-probe-failing",
-    "ci-runner-probe-cycle-missing",
+LIVE_UIDS = [
+    "ci-runner-listener-not-polling",
+    "ci-runner-pod-retries-exhausted",
+    "ci-runner-job-start-overdue",
+    "ci-runner-demand-read-failing",
+    "ci-runner-reconcile-missing",
     "ci-runner-job-stuck",
     "ci-runner-queue-slo",
     "ci-runner-pod-unschedulable",
 ]
+# Retired probe rules, listed under deleteRules in the alert file
+DELETED_UIDS = ["ci-runner-probe-failing", "ci-runner-probe-cycle-missing"]
+# The removal deletes both: the rules in the file and the ones under deleteRules
+UIDS = LIVE_UIDS + DELETED_UIDS
 BOTH = "grafana grafana-init-sc-alerts grafana-init-sc-dashboard"
 # Rule state queried before removal: rc 1 means rules still exist, rc 0 means they are all gone
 PRESENT = {"github_runner_grafana_rules_present": {"rc": 1}}
@@ -233,6 +240,7 @@ def test_the_uids_to_delete_are_read_from_the_alert_file_not_typed_twice() -> No
     assert ALERTS_TEMPLATE in expression
     variables = _vars()
     found = render_string(expression, **variables, lookup=_lookup(variables))
+    # Rules in the file first, then the uids under deleteRules (the retired probe rules)
     assert yaml.safe_load(found) == UIDS
 
 
@@ -267,7 +275,7 @@ def test_present_checks_grafana_before_it_changes_anything_and_applies_at_the_en
     # after the whole shared pool is deployed
     assert names.index("Stop when there is no listener PAT") < names.index(check)
     assert names.index(check) < names.index("Import the runner image from the bundle")
-    assert names.index(apply) > names.index("Deploy the probe")
+    assert names.index(apply) > names.index("Deploy the reconcile CronJob")
 
 
 def test_the_check_is_read_only_and_survives_a_missing_cluster() -> None:

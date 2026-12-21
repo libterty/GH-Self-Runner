@@ -11,7 +11,7 @@
           No subresources at all: no pods/exec, pods/attach, pods/log, and no pods/ephemeralcontainers.
       - The ClusterRole only reads node utilization: nodes/stats get (the kubelet's /stats/summary) and nodes get (the Node's status.capacity).
           It does not get nodes/proxy (which leads to running commands in containers via the kubelet).
-      - Deployment: 1 replica, strategy Recreate (the quota's 22 Pods are full when 20 runners, the listener and the probe are all present,
+      - Deployment: 1 replica, strategy Recreate (the quota's 22 Pods are full when 20 runners, the listener and the reconcile job are all present,
           so the extra Pod from RollingUpdate would be blocked by the quota). The PAT is mounted as a file only from the Secret ci-listener-pat, not through environment variables.
       - Like the runner, DNS uses public nameservers (dnsPolicy: None) and does not depend on CoreDNS; the NetworkPolicy allows port 53 to those addresses. #}
 {% set res = github_runner_listener_resources %}

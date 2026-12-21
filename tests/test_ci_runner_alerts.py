@@ -19,35 +19,57 @@ from typing import Any
 
 import pytest
 import yaml
-from ci_events import EVENT_FIELDS, PROBE_RESULTS, contract_violations, events_in, fields_in
+from ci_events import EVENT_FIELDS, contract_violations, events_in
 from helpers import ROLES, group_vars, pool_vars, render_template
 
 ROLE = ROLES / "github_runner"
 TEMPLATE = "ci-runner-alerts.yaml.j2"
 RULES_FILE = ROLE / "templates" / TEMPLATE
+DELETED_UIDS = ["ci-runner-probe-failing", "ci-runner-probe-cycle-missing"]
+SAMPLE_PREFIX = "ex-"
 SAMPLE_REPOS = [
     {"name": "example-repo", "url": "https://github.com/example-org/example-repo"},
     {"name": "other-repo", "url": "https://github.com/example-org/other-repo"},
 ]
 
 
-def _render(repos: list[dict[str, str]] | None = None) -> str:
-    repos = pool_vars()["github_runner_repos"] if repos is None else repos
-    return render_template("github_runner", TEMPLATE, github_runner_repos=repos)
+def _render(
+    repos: list[dict[str, str]] | None = None, prefix: str = "", demand_interval: str | None = None
+) -> str:
+    variables = pool_vars()
+    if repos is not None:
+        variables["github_runner_repos"] = repos
+    settings = {**variables["github_runner_listener_settings"], "scaleSetPrefix": prefix}
+    if demand_interval is not None:
+        settings["demandInterval"] = demand_interval
+    variables["github_runner_listener_settings"] = settings
+    return render_template("github_runner", TEMPLATE, **variables)
 
 
 FOLDER = "CI"
 LOKI_UID = "loki"
 EXPECTED_UIDS = {
-    "ci-runner-probe-failing",
-    "ci-runner-probe-cycle-missing",
+    "ci-runner-listener-not-polling",
+    "ci-runner-pod-retries-exhausted",
+    "ci-runner-job-start-overdue",
+    "ci-runner-demand-read-failing",
+    "ci-runner-reconcile-missing",
     "ci-runner-job-stuck",
     "ci-runner-queue-slo",
     "ci-runner-pod-unschedulable",
 }
 # Events printed by the listener: read only from the listener container, for the same reason as the
-# probe (the runner's stdout is the job's output)
-LISTENER_EVENTS = {"slot_repo_capped", "repo_slots", "pod_unschedulable"}
+# reconcile (the runner's stdout is the job's output)
+LISTENER_EVENTS = {
+    "slot_repo_capped",
+    "repo_slots",
+    "pod_unschedulable",
+    "poll_ok",
+    "job_start_overdue",
+    "pod_retries_exhausted",
+    "demand_read_failed",
+}
+RECONCILE_EVENTS = {"reconcile_cycle", "job_queue_time", "job_cancelled_before_start"}
 PAUSED_UID = "ci-runner-queue-slo"
 
 
@@ -82,8 +104,9 @@ def _exprs(rule: dict[str, Any]) -> list[str]:
 def test_the_file_is_a_grafana_file_provisioning_document_with_only_rule_groups() -> None:
     document = _load()
     assert document["apiVersion"] == 1
-    # No contact point, notification policy, mute timing or template
-    assert set(document) == {"apiVersion", "groups"}
+    # No contact point, notification policy, mute timing or template; deleteRules removes the
+    # uids of the retired probe rules
+    assert set(document) == {"apiVersion", "groups", "deleteRules"}
     assert document["groups"]
     for group in document["groups"]:
         assert group["orgId"] == 1
@@ -93,11 +116,18 @@ def test_the_file_is_a_grafana_file_provisioning_document_with_only_rule_groups(
         assert group["rules"]
 
 
-def test_the_rules_are_the_four_expected_ones_with_unique_uids() -> None:
+def test_the_rules_are_the_eight_expected_ones_with_unique_uids() -> None:
     uids = [r["uid"] for r in _rules()]
     print(f"{len(uids)} rules: {uids}")
-    assert len(uids) == len(set(uids))
+    assert len(uids) == len(set(uids)) == 8
     assert set(uids) == EXPECTED_UIDS
+
+
+def test_delete_rules_hold_the_two_probe_uids_and_no_live_rule_uses_them() -> None:
+    """Grafana does not delete provisioned rules when they leave the file."""
+    deleted = _load()["deleteRules"]
+    assert deleted == [{"orgId": 1, "uid": uid} for uid in DELETED_UIDS]
+    assert not {d["uid"] for d in deleted} & {r["uid"] for r in _rules()}
 
 
 def test_no_rule_routes_to_a_contact_point() -> None:
@@ -177,11 +207,14 @@ def test_every_query_uses_only_contract_events_and_fields(uid: str) -> None:
 def test_the_contract_checker_catches_a_misnamed_event_or_field() -> None:
     good = (
         'sum by (repo) (count_over_time({namespace="ci-runners"} '
-        '| json | event="probe_sample" [5m]))'
+        '| json | event="demand_read_failed" [5m]))'
     )
     assert contract_violations(good) == []
-    misnamed = good.replace("probe_sample", "probe_samples")
-    assert "unknown event probe_samples" in contract_violations(misnamed)
+    misnamed = good.replace("demand_read_failed", "demand_read_fails")
+    assert "unknown event demand_read_fails" in contract_violations(misnamed)
+    assert "unknown event probe_sample" in contract_violations(
+        good.replace("demand_read_failed", "probe_sample")
+    )
     assert contract_violations(good.replace("by (repo)", "by (reop)")) == ["unknown field reop"]
     # queue_seconds is a field of job_queue_time, job_stuck does not have it
     assert contract_violations(
@@ -195,13 +228,17 @@ def test_every_query_selects_the_ci_runners_namespace() -> None:
             assert '{namespace="ci-runners"' in expr, expr
 
 
-def test_the_probe_queries_read_the_probe_container() -> None:
-    """Probe events are read only from the probe container: the runner Pod's stdout is the job's
-    output,
-    and a job that prints one line of fake JSON could trigger an alert or pollute the queue time."""
-    for uid in ("ci-runner-probe-failing", "ci-runner-probe-cycle-missing", "ci-runner-queue-slo"):
+def test_reconcile_queries_read_the_reconcile_container() -> None:
+    """Reconcile events are read only from the reconcile container: the runner Pod's stdout is the
+    job's output, and a job that prints one line of fake JSON could forge them."""
+    for uid in ("ci-runner-reconcile-missing", "ci-runner-queue-slo"):
         for expr in _exprs(_by_uid(uid)):
-            assert 'container="probe"' in expr, expr
+            assert 'container="reconcile"' in expr, expr
+    for rule in _rules():
+        for expr in _exprs(rule):
+            if events_in(expr) & RECONCILE_EVENTS:
+                assert 'container="reconcile"' in expr, expr
+            assert 'container="probe"' not in expr, expr
 
 
 def test_listener_queries_read_the_listener_container() -> None:
@@ -219,16 +256,6 @@ def test_the_unschedulable_rule_fires_on_any_event_in_15_minutes_and_is_zero_oth
     assert _threshold(rule) == {"type": "gt", "params": [0]}
 
 
-HEALTHY = 'result=~"success|covered"'
-
-
-def test_the_probe_success_value_is_a_contract_result() -> None:
-    """covered: this round was not probed because a real job had already run on the shared pool."""
-    assert {"success", "covered"} <= PROBE_RESULTS
-    for expr in _exprs(_by_uid("ci-runner-probe-failing")):
-        assert HEALTHY in expr or "result" not in fields_in(expr)
-
-
 # ---------------------------------------------------------------------------
 # Individual rules
 # ---------------------------------------------------------------------------
@@ -240,121 +267,179 @@ def _threshold(rule: dict[str, Any]) -> dict[str, Any]:
     return {"type": entry["evaluator"]["type"], "params": entry["evaluator"]["params"]}
 
 
-def test_the_probe_failing_rule_counts_successes_per_repo_over_three_rounds() -> None:
-    """The probe runs every 5 minutes, 3 rounds = 15 minutes (provisional). With no success or
-    covered during that time, it fires."""
-    rule = _by_uid("ci-runner-probe-failing")
-    (query,) = _queries(rule)
-    expr = query["model"]["expr"]
-    assert 'event="probe_sample"' in expr
-    assert HEALTHY in expr
-    assert "[15m]" in expr
-    assert "by (repo)" in expr
-    assert query["relativeTimeRange"]["from"] >= 15 * 60
-    assert _threshold(rule) == {"type": "lt", "params": [1]}
-    assert rule["for"] == "0s"
-
-
-# label_replace(vector(0), "repo", "<owner/name>", "", ""): one series of value 0 for every repo
-# that should have a probe
-_ZERO_SERIES = re.compile(
-    r'label_replace\(\s*vector\(0\)\s*,\s*"repo"\s*,\s*"([^"]+)"\s*,\s*""\s*,\s*""\s*\)'
-)
-
-
-def _probe_failing_expr(repos: list[dict[str, str]] | None = None) -> str:
-    rendered = yaml.safe_load(_render(repos))
-    (rule,) = [
-        r for g in rendered["groups"] for r in g["rules"] if r["uid"] == "ci-runner-probe-failing"
-    ]
+def _expr_of(uid: str, repos: list[dict[str, str]] | None = None, prefix: str = "") -> str:
+    rendered = yaml.safe_load(_render(repos, prefix))
+    (rule,) = [r for g in rendered["groups"] for r in g["rules"] if r["uid"] == uid]
     (expr,) = _exprs(rule)
     return expr
 
 
-def _owner_name(repos: list[dict[str, str]]) -> set[str]:
-    """The repo field of a probe sample is owner/name.
+def _zero_series(expr: str, label: str) -> list[str]:
+    """Values of `or label_replace(vector(0), "<label>", "<value>", "", "")`: one series of value 0
+    for each scale set or repo that should report."""
+    pattern = (
+        r'label_replace\(\s*vector\(0\)\s*,\s*"'
+        + label
+        + r'"\s*,\s*"([^"]+)"\s*,\s*""\s*,\s*""\s*\)'
+    )
+    return re.findall(pattern, expr)
 
-    Taken from the url, with the same algorithm as ci-probe.yaml.j2 uses to build PROBE_REPOS.
-    """
+
+def _scale_sets(repos: list[dict[str, str]], prefix: str) -> set[str]:
+    return {f"{prefix}{r['name']}-{kind}" for r in repos for kind in ("push", "pr")}
+
+
+def _owner_name(repos: list[dict[str, str]]) -> set[str]:
     return {re.sub(r"^https://github[.]com/", "", repo["url"]) for repo in repos}
 
 
-def _evaluate_probe_failing(expr: str, successes: dict[str, int]) -> dict[str, bool]:
-    """Compute, following LogQL's `or` semantics, whether each repo is Firing: the left side is the
-    counts of repos that have a success,
-    the right side adds the repos missing on the left, with value 0. A repo with count 0 in
-    successes never has a series in Loki at all."""
-    series = {repo: float(n) for repo, n in successes.items() if n > 0}
-    for repo in _ZERO_SERIES.findall(expr):
-        series.setdefault(repo, 0.0)
-    return {repo: value < 1 for repo, value in series.items()}
+def _check_rule(
+    uid: str,
+    title: str,
+    event: str,
+    window: str,
+    threshold: dict[str, Any],
+    container: str,
+) -> dict[str, Any]:
+    rule = _by_uid(uid)
+    assert rule["title"] == title
+    (query,) = _queries(rule)
+    expr = query["model"]["expr"]
+    assert f'event="{event}"' in expr
+    assert f'container="{container}"' in expr
+    assert f"[{window}]" in expr
+    minutes = int(window.removesuffix("m"))
+    assert query["relativeTimeRange"]["from"] == minutes * 60
+    assert _threshold(rule) == threshold
+    assert rule["for"] == "0s"
+    assert rule["noDataState"] == "Alerting"
+    return rule
+
+
+def test_rule_1_listener_is_not_polling_per_scale_set_over_20_minutes() -> None:
+    rule = _check_rule(
+        "ci-runner-listener-not-polling",
+        "Listener is not polling",
+        "poll_ok",
+        "20m",
+        {"type": "lt", "params": [1]},
+        "listener",
+    )
+    assert "by (scale_set)" in _exprs(rule)[0]
+
+
+def test_rule_2_pod_retries_exhausted_in_15_minutes() -> None:
+    rule = _check_rule(
+        "ci-runner-pod-retries-exhausted",
+        "Runner Pods keep failing",
+        "pod_retries_exhausted",
+        "15m",
+        {"type": "gt", "params": [0]},
+        "listener",
+    )
+    expr = _exprs(rule)[0]
+    assert "by (scale_set)" in expr
+    assert expr.rstrip().endswith("or vector(0)") or "* 0" in expr
+
+
+def test_rule_3_job_start_overdue_in_15_minutes_keeps_the_old_title() -> None:
+    rule = _check_rule(
+        "ci-runner-job-start-overdue",
+        "Runner cannot pick up jobs",
+        "job_start_overdue",
+        "15m",
+        {"type": "gt", "params": [0]},
+        "listener",
+    )
+    expr = _exprs(rule)[0]
+    assert "by (scale_set)" in expr
+    assert expr.rstrip().endswith("or vector(0)") or "* 0" in expr
+
+
+def test_rule_4_demand_read_failing_needs_60_failures_per_repo_in_20_minutes() -> None:
+    rule = _check_rule(
+        "ci-runner-demand-read-failing",
+        "Listener cannot read the queue",
+        "demand_read_failed",
+        "20m",
+        {"type": "gt", "params": [59]},
+        "listener",
+    )
+    assert "by (repo)" in _exprs(rule)[0]
+
+
+@pytest.mark.parametrize(
+    ("demand_interval", "at_least"),
+    [("15s", 60), ("30s", 30), ("1m", 15), ("2m", 7), ("5m", 3)],
+)
+def test_rule_4_threshold_is_three_quarters_of_the_reads_in_20_minutes(
+    demand_interval: str, at_least: int
+) -> None:
+    """demand_read_failed is printed at most once per repo per demand tick, so a fixed count would
+    never be reached with a longer demandInterval and the rule would stay Normal."""
+    rendered = yaml.safe_load(_render(demand_interval=demand_interval))
+    rules = [r for g in rendered["groups"] for r in g["rules"]]
+    rule = next(r for r in rules if r["uid"] == "ci-runner-demand-read-failing")
+    assert _threshold(rule) == {"type": "gt", "params": [at_least - 1]}
+
+
+def test_rule_5_reconcile_is_missing_after_20_minutes_without_a_cycle() -> None:
+    rule = _check_rule(
+        "ci-runner-reconcile-missing",
+        "Reconcile is not running",
+        "reconcile_cycle",
+        "20m",
+        {"type": "lt", "params": [1]},
+        "reconcile",
+    )
+    # An empty result is No Data, which is Alerting
+    assert "vector(0)" not in _exprs(rule)[0]
+
+
+def test_the_demand_rule_threshold_means_60_or_more() -> None:
+    """Grafana's gt 59 is the PRD's count >= 60 on an integer count."""
+    assert _threshold(_by_uid("ci-runner-demand-read-failing"))["params"] == [59]
 
 
 @pytest.mark.parametrize("count", [1, 2])
-def test_the_probe_failing_rule_has_a_zero_series_for_every_configured_repo(count: int) -> None:
-    """Grafana's No Data fires only when every series is empty. With `sum by (repo)` alone, when one
-    repo stops producing
-    probe_sample (ci-probe.yml is gone, or PROBE_REPOS lost it) while the other repos are fine, that
-    repo's series
-    just disappears and nothing alerts. So each repo gets its own 0, and the list is rendered from
-    github_runner_repos."""
+def test_rule_1_has_one_zero_series_per_scale_set(count: int) -> None:
+    """With `sum by (scale_set)` alone, a scale set that never polls has no series and nothing
+    fires while the others are healthy. Each scale set (push and pr per repo) gets its own 0."""
     repos = SAMPLE_REPOS[:count]
-    expr = _probe_failing_expr(repos)
-    found = _ZERO_SERIES.findall(expr)
-    print(f"repos in the rule: {len(found)}: {sorted(found)}; github_runner_repos: {count}")
-    print(f"rendered expr: {expr}")
-    assert len(found) == count
-    assert set(found) == _owner_name(repos)
+    expr = _expr_of("ci-runner-listener-not-polling", repos, SAMPLE_PREFIX)
+    found = _zero_series(expr, "scale_set")
+    print(f"scale sets in rule 1: {len(found)}: {sorted(found)}; repos: {count}")
+    assert len(found) == 2 * count
+    assert set(found) == _scale_sets(repos, SAMPLE_PREFIX)
 
 
-def test_the_rendered_alerts_do_not_depend_on_a_hardcoded_repo() -> None:
-    """Change the list and the repos in the rule change with it; when the list is empty there is not
-    a single zero series."""
+def test_rule_1_scale_set_names_follow_the_prefix() -> None:
+    repos = SAMPLE_REPOS[:1]
+    assert set(_zero_series(_expr_of("ci-runner-listener-not-polling", repos), "scale_set")) == {
+        "example-repo-push",
+        "example-repo-pr",
+    }
+
+
+def test_rule_4_has_one_zero_series_per_repo() -> None:
+    expr = _expr_of("ci-runner-demand-read-failing", SAMPLE_REPOS)
+    found = _zero_series(expr, "repo")
+    print(f"repos in rule 4: {len(found)}: {sorted(found)}")
+    assert len(found) == 2
+    assert set(found) == _owner_name(SAMPLE_REPOS)
+
+
+def test_zero_series_follow_the_repo_list_and_are_empty_for_no_repos() -> None:
     other = [{"name": "zzz", "url": "https://github.com/acme/zzz"}]
-    assert _ZERO_SERIES.findall(_probe_failing_expr(other)) == ["acme/zzz"]
-    assert _ZERO_SERIES.findall(_probe_failing_expr([])) == []
+    assert _zero_series(_expr_of("ci-runner-demand-read-failing", other), "repo") == ["acme/zzz"]
+    assert _zero_series(_expr_of("ci-runner-demand-read-failing", []), "repo") == []
+    assert _zero_series(_expr_of("ci-runner-listener-not-polling", []), "scale_set") == []
     assert "example-repo" not in _render(other)
 
 
-def test_a_repo_without_any_probe_sample_fires_while_the_others_are_healthy() -> None:
-    expr = _probe_failing_expr(SAMPLE_REPOS)
-    repos = sorted(_owner_name(SAMPLE_REPOS))
-    missing, *healthy = repos
-    state = _evaluate_probe_failing(expr, {repo: 3 for repo in healthy})
-    print(f"evaluated {len(state)} repos, Firing: {sorted(r for r, f in state.items() if f)}")
-    assert set(state) == set(repos)
-    assert state[missing] is True
-    assert not any(state[repo] for repo in healthy)
-
-
-def test_every_repo_fires_when_there_are_no_probe_samples_at_all() -> None:
-    """When the probe is fully stopped the query is not empty (every repo has a 0), so the
-    threshold, not No Data, brings it to Firing."""
-    state = _evaluate_probe_failing(_probe_failing_expr(SAMPLE_REPOS), {})
-    assert set(state) == _owner_name(SAMPLE_REPOS)
-    assert all(state.values())
-
-
-def test_the_zero_series_matcher_recognises_a_missing_repo() -> None:
-    """A check of the model itself: a repo without the zero fill does not show up in the result,
-    which is what makes the tests above meaningful."""
-    expr = 'sum by (repo) (count_over_time({namespace="ci-runners"} | json [15m]))'
-    assert _evaluate_probe_failing(expr, {"o/a": 0, "o/b": 2}) == {"o/b": False}
-    with_zero = expr + ' or label_replace(vector(0), "repo", "o/a", "", "")'
-    assert _evaluate_probe_failing(with_zero, {"o/a": 0, "o/b": 2}) == {"o/a": True, "o/b": False}
-
-
-def test_the_probe_cycle_rule_fires_when_no_cycle_shows_up_in_20_minutes() -> None:
-    rule = _by_uid("ci-runner-probe-cycle-missing")
-    (query,) = _queries(rule)
-    expr = query["model"]["expr"]
-    assert 'event="probe_cycle"' in expr
-    assert "[20m]" in expr
-    assert query["relativeTimeRange"]["from"] >= 20 * 60
-    # When there is no round at all the query returns empty, and No Data -> Alerting handles it;
-    # when there is, >= 1 is Normal
-    assert _threshold(rule) == {"type": "lt", "params": [1]}
-    assert rule["noDataState"] == "Alerting"
+def test_the_other_rules_have_no_per_repo_zero_series() -> None:
+    for uid in ("ci-runner-pod-retries-exhausted", "ci-runner-reconcile-missing"):
+        assert "label_replace" not in _expr_of(uid, SAMPLE_REPOS)
 
 
 def test_the_job_stuck_rule_fires_on_the_job_stuck_event() -> None:
@@ -419,4 +504,13 @@ def test_no_contact_point_or_policy_is_provisioned_either() -> None:
 
 
 def test_the_contract_has_the_events_the_rules_depend_on() -> None:
-    assert {"probe_sample", "probe_cycle", "job_queue_time", "job_stuck"} <= EVENT_FIELDS.keys()
+    assert {
+        "poll_ok",
+        "job_start_overdue",
+        "pod_retries_exhausted",
+        "demand_read_failed",
+        "reconcile_cycle",
+        "job_queue_time",
+        "job_stuck",
+    } <= EVENT_FIELDS.keys()
+    assert not [e for e in EVENT_FIELDS if e.startswith("probe_")]

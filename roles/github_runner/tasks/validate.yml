@@ -25,6 +25,20 @@
   loop_control:
     label: "{{ item.name }}"
 
+# The "Listener cannot read the queue" alert derives its threshold from demandInterval (ci-runner-alerts.yaml.j2),
+# which only understands whole seconds or minutes; up to 5m keeps at least 3 failures in its 20-minute window
+- name: Check the queue read interval
+  ansible.builtin.assert:
+    that:
+      - (github_runner_listener_settings.demandInterval | string) is match('^[1-9][0-9]*[sm]$')
+      - >-
+        ((github_runner_listener_settings.demandInterval | string)[:-1] | int)
+        * (60 if (github_runner_listener_settings.demandInterval | string)[-1:] == 'm' else 1) <= 300
+    fail_msg: >-
+      github_runner_listener_settings.demandInterval must be whole seconds or minutes ("15s", "1m") and at most 5m, got
+      "{{ github_runner_listener_settings.demandInterval }}". Nothing was changed.
+    quiet: true
+
 # Per-repo slot cap (docs/spec/ci-runner.md#per-repository-cap). The listener also rejects bad values at startup, but stopping before deployment
 # avoids leaving a listener that never starts
 - name: Check the per-repo slot caps
@@ -48,44 +62,44 @@
     quiet: true
 
 # With a ResourceQuota, a Pod that does not fit the total is silently never created, so calculate before applying:
-# at most github_runner_max_runners runner Pods, plus one listener and one probe
+# at most github_runner_max_runners runner Pods, plus one listener and one reconcile job
 - name: Stop when the pool does not fit in the quota
   ansible.builtin.assert:
     that:
       - >-
         github_runner_max_runners * github_runner_pod_resources.limits.cpu_millicores
         + github_runner_listener_resources.limits.cpu_millicores
-        + github_runner_probe_resources.limits.cpu_millicores <= github_runner_quota_cpu_millicores
+        + github_runner_reconcile_resources.limits.cpu_millicores <= github_runner_quota_cpu_millicores
       - >-
         github_runner_max_runners * github_runner_pod_resources.limits.memory_mib
         + github_runner_listener_resources.limits.memory_mib
-        + github_runner_probe_resources.limits.memory_mib <= github_runner_quota_memory_mib
+        + github_runner_reconcile_resources.limits.memory_mib <= github_runner_quota_memory_mib
       - >-
         github_runner_max_runners * github_runner_pod_resources.requests.ephemeral_storage_mib
         + github_runner_listener_resources.requests.ephemeral_storage_mib
-        + github_runner_probe_resources.requests.ephemeral_storage_mib
+        + github_runner_reconcile_resources.requests.ephemeral_storage_mib
         <= github_runner_quota_ephemeral_storage_requests_mib
       - >-
         github_runner_max_runners * github_runner_pod_resources.limits.ephemeral_storage_mib
         + github_runner_listener_resources.limits.ephemeral_storage_mib
-        + github_runner_probe_resources.limits.ephemeral_storage_mib
+        + github_runner_reconcile_resources.limits.ephemeral_storage_mib
         <= github_runner_quota_ephemeral_storage_limits_mib
     fail_msg: >-
       {{ github_runner_max_runners }} runner Pods (each limited to {{ github_runner_pod_resources.limits.cpu_millicores }}m,
-      {{ github_runner_pod_resources.limits.memory_mib }}Mi) plus the limits of the listener and probe Pods
+      {{ github_runner_pod_resources.limits.memory_mib }}Mi) plus the limits of the listener and reconcile Pods
       exceed the ci-runners quota (cpu {{ github_runner_quota_cpu_millicores }}m, memory {{ github_runner_quota_memory_mib }}Mi,
       ephemeral-storage requests {{ github_runner_quota_ephemeral_storage_requests_mib }}Mi,
       limits {{ github_runner_quota_ephemeral_storage_limits_mib }}Mi). Reduce github_runner_max_runners
       or lower each Pod's limits. Nothing was changed.
     quiet: true
 
-# Pod count: runner Pods, plus one listener and one probe. Extra Pods are likewise never created
+# Pod count: runner Pods, plus one listener and one reconcile job. Extra Pods are likewise never created
 - name: Stop when the pool exceeds the Pod count of the quota
   ansible.builtin.assert:
     that:
       - github_runner_max_runners + 2 <= github_runner_quota_pods
     fail_msg: >-
-      {{ github_runner_max_runners }} runner Pods plus the listener and probe make {{ github_runner_max_runners + 2 }} Pods,
+      {{ github_runner_max_runners }} runner Pods plus the listener and reconcile make {{ github_runner_max_runners + 2 }} Pods,
       which exceeds the ci-runners Pod limit of {{ github_runner_quota_pods }}. Reduce github_runner_max_runners
       or raise github_runner_quota_pods. Nothing was changed.
     quiet: true

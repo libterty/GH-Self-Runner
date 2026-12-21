@@ -2,7 +2,7 @@
 
 # 詞彙表
 
-GH-Self-Runner 是 GitHub Actions 的 self-hosted runner 共用池：用 Ansible 從 Mac 經 SSH 在一台 Linux 主機上裝好 k3s，把 listener、runner Pod 與探測部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件。
+GH-Self-Runner 是 GitHub Actions 的 self-hosted runner 共用池：用 Ansible 從 Mac 經 SSH 在一台 Linux 主機上裝好 k3s，把 listener、runner Pod 與對帳 CronJob 部署進 `ci-runners` namespace，另外裝 Alloy、Loki、Grafana 收共用池的事件。
 
 這份只收會被誤用或有歧義的詞。每個詞有一段定義、它的英文名稱，以及 _Avoid_：不要用的說法與原因。最後的[中英對照表](#中英對照表)列出每個詞的譯名，翻譯 `.zh-TW.md` 頁面時照這些譯名寫。
 
@@ -34,7 +34,7 @@ _Avoid_：「cluster」與「k8s」混著用（中文寫「叢集」，講具體
 
 ### 共用池
 
-`ci-runners` namespace 裡的 listener、runner Pod 與探測，由 `deploy_runner.yml` 部署。所有被服務的 repo 共用同一批名額。只服務 private repo：public repo 的 fork 開 PR 就能在 runner Pod 裡執行任意程式碼。
+`ci-runners` namespace 裡的 listener、runner Pod 與對帳 CronJob，由 `deploy_runner.yml` 部署。所有被服務的 repo 共用同一批名額。只服務 private repo：public repo 的 fork 開 PR 就能在 runner Pod 裡執行任意程式碼。
 
 English: shared pool
 
@@ -96,17 +96,17 @@ English: priority class
 
 _Avoid_：「PriorityClass」（那是 Kubernetes 決定逐出順序的設定，跟 job 的先後無關）
 
-### 探測 job
+### 對帳
 
-CronJob `ci-probe` 每 5 分鐘對每個被服務的 repo 觸發一次的小 workflow，量 runner 能不能接 job，不拿來算排隊時間。最近 10 分鐘內（略過窗口）有真實 job 在共用池上開始的 repo，這一輪不探測；成功的探測 run 跑完就刪掉。CronJob 本身叫探測。
+`ci-runners` 裡的 CronJob `ci-reconcile`，每 5 分鐘跑一次。它只用 `GET` 請求列出每個被服務 repo 的 run 與 job，印出上一個對齊時鐘的 5 分鐘窗口裡、在共用池上跑的真實 job 的排隊時間。它不觸發任何東西，也不會在被服務的 repo 建立 run。它用的憑證是探測的 PAT（見 [PAT](#pat)）。v0.4.0 以前有一個探測 CronJob `ci-probe`，會對每個被服務的 repo 觸發合成的 workflow；它已經拿掉，部署時會刪掉它的物件。
 
-English: probe job（CronJob 是 probe）
+English: reconcile
 
-_Avoid_：「health check」（它量的是「GitHub 指派 job → runner 接走」整條路，不是某個 Pod 活著沒）
+_Avoid_：用「探測」稱呼對帳（探測會觸發 job，對帳只讀）；「health check」（它回報真實 job 的排隊時間，共用池的健康看的是 listener 與對帳事件上的告警）
 
 ### PAT
 
-GitHub 的 fine-grained personal access token。共用池用兩把：listener 的（Administration 寫入、Actions 讀取）與探測的（Actions 寫入、Metadata 讀取）。各自只涵蓋被服務的 repo，在叢集裡各放一個 Secret，只掛給各自的 Pod。
+GitHub 的 fine-grained personal access token。共用池用兩把：listener 的（Administration 寫入、Actions 讀取），以及給對帳用的探測的 PAT（Actions 讀取、Metadata 讀取）。探測的 PAT 沿用已拿掉的探測的名字：加密檔的 `probe` 鍵、`CI_PROBE_PAT` 與 `make ci-pat-store FOR=probe`；部署把它放進 Secret `ci-reconcile-pat`。各自只涵蓋被服務的 repo，在叢集裡各放一個 Secret，只掛給各自的 Pod。
 
 English: PAT（中文也寫英文）
 
@@ -188,15 +188,14 @@ _Avoid_：「admin」單獨使用（分不清是管理者還是 Kubernetes 的 c
 | per-repository cap | repo 上限 | `perRepoMax`、`repoMax` |
 | node usage | 節點使用率 | [節點使用率](#節點使用率) |
 | priority class (of a job) | 優先級 | [優先級](#優先級) |
-| probe | 探測 | CronJob `ci-probe` |
-| probe job | 探測 job | [探測 job](#探測-job) |
-| skip window | 略過窗口 | `github_runner_probe_skip_window_minutes` |
+| reconcile | 對帳 | [對帳](#對帳)，CronJob `ci-reconcile` |
+| probe | 探測 | v0.4.0 以前的 CronJob `ci-probe` |
 | switch | 切換開關 | `CI_SELF_HOSTED` |
 | repository list | repo 清單 | `github_runner_repos` |
 | valid environment | 合法的環境 | `roles/preflight/tasks/environment.yml` |
 | JIT config | JIT 設定 | |
 | PAT | PAT | 中文也寫英文。[PAT](#pat) |
-| listener PAT, probe PAT | listener 的 PAT、探測的 PAT | |
+| listener PAT, probe PAT | listener 的 PAT、探測的 PAT | 探測的 PAT 是對帳用的憑證 |
 | PAT vault file | PAT 加密檔 | [PAT 加密檔](#pat-加密檔) |
 | vault password | vault 密碼 | [vault 密碼](#vault-密碼) |
 | bundle (noun and verb) | 打包 | [打包](#打包) |

@@ -11,14 +11,14 @@ Every variable of the shared runner pool (`roles/github_runner`, deployed by `de
 | Variable | Default | Description |
 |---|---|---|
 | `github_runner_state` | `present` | `present` deploys the pool; `absent` deletes the namespace and the cluster-scoped objects. `make remove-runner ENV=<env>` sets `absent` |
-| `github_runner_namespace` | `ci-runners` | Namespace of the listener, runner Pods and probe (Pod Security `restricted`) |
-| `github_runner_repos` | `[]` | Served repositories, set in `inventories/<env>/host_vars/<host>.yml` (not under version control, see [The repository list](inventory.md#the-repository-list)); deployment stops while the list is empty. `name` is the repository name on GitHub (lowercase letters, digits and hyphens) and gives the scale set names `<name>-push` and `<name>-pr`; `url` is the repository URL (repository level, not organization level). Each repository must be private: deployment queries the GitHub API without credentials and proceeds only on a 404. The zero series of the alert `ci-runner-probe-failing` are generated from this list, so adding or removing a repository needs no other edit |
+| `github_runner_namespace` | `ci-runners` | Namespace of the listener, runner Pods and the reconcile job (Pod Security `restricted`) |
+| `github_runner_repos` | `[]` | Served repositories, set in `inventories/<env>/host_vars/<host>.yml` (not under version control, see [The repository list](inventory.md#the-repository-list)); deployment stops while the list is empty. `name` is the repository name on GitHub (lowercase letters, digits and hyphens) and gives the scale set names `<name>-push` and `<name>-pr`; `url` is the repository URL (repository level, not organization level). Each repository must be private: deployment queries the GitHub API without credentials and proceeds only on a 404. The zero series of the alerts `ci-runner-listener-not-polling` (per scale set) and `ci-runner-demand-read-failing` (per repository) are generated from this list, so adding or removing a repository needs no other edit |
 
 ## Slots
 
 | Variable | Default | Description |
 |---|---|---|
-| `github_runner_max_runners` | `20` | Hard max of runner Pods in the pool at once, across all repositories (the listener's `hardMax`). The limits of 20 runners are 40 cores and 40960Mi; the rest of the quota goes to the listener and the probe |
+| `github_runner_max_runners` | `20` | Hard max of runner Pods in the pool at once, across all repositories (the listener's `hardMax`). The limits of 20 runners are 40 cores and 40960Mi; the rest of the quota goes to the listener and the reconcile job |
 
 ## Listener settings
 
@@ -31,7 +31,7 @@ The listener's JSON config (ConfigMap `ci-listener-config`, read by `ci-schedule
 | `github_runner_listener_settings.memAvailableMinPercent` | `15` | When node available memory is below this percentage, the slot limit drops straight to `capacityMin` |
 | `github_runner_listener_settings.cpuMaxPercent` | `80` | When node CPU usage is above this percentage, the slot limit drops by one step |
 | `github_runner_listener_settings.capacityStep` | `1` | How much the slot limit moves up or down each time |
-| `github_runner_listener_settings.demandInterval` | `15s` | How often queued jobs are listed |
+| `github_runner_listener_settings.demandInterval` | `15s` | How often queued jobs are listed. Whole seconds or minutes up to `5m` (`30s`, `1m`); the "Listener cannot read the queue" threshold is derived from it |
 | `github_runner_listener_settings.usageInterval` | `30s` | How often node usage is read |
 | `github_runner_listener_settings.maxWait` | `15m` | A PR job that has queued longer than this gets the next free slot first |
 | `github_runner_listener_settings.perRepoMax` | `3` | Most slots one repository may hold at once (push and PR scale sets combined). Strict: when used up, the repository gets no slot even if the pool has free ones |
@@ -43,7 +43,7 @@ The quota is the sum of the limits of every Pod in the namespace. The playbook c
 
 | Variable | Default | Description |
 |---|---|---|
-| `github_runner_quota_cpu_millicores` | `40500` | ResourceQuota CPU limits total: 20 runners plus the listener and the probe |
+| `github_runner_quota_cpu_millicores` | `40500` | ResourceQuota CPU limits total: 20 runners plus the listener and the reconcile job |
 | `github_runner_quota_memory_mib` | `41472` | ResourceQuota memory limits total, same basis |
 | `github_runner_quota_pods` | `22` | Pod count limit, so the node's max pods (k3s default 110) is not used up |
 | `github_runner_quota_ephemeral_storage_requests_mib` | `41040` | ephemeral-storage requests total. With this and the next entry, a Pod without ephemeral-storage is rejected |
@@ -52,8 +52,8 @@ The quota is the sum of the limits of every Pod in the namespace. The playbook c
 | `github_runner_pod_resources.limits` | `{cpu_millicores: 2000, memory_mib: 2048, ephemeral_storage_mib: 25600}` | Limits of each runner Pod. The 25Gi ephemeral-storage limit is `_work` 20Gi + cache 5Gi + `/tmp` 1Gi at most, and must match `ci-scheduler/internal/kube/pod.go` |
 | `github_runner_listener_resources.requests` | `{cpu_millicores: 100, memory_mib: 128, ephemeral_storage_mib: 64}` | Requests of the listener |
 | `github_runner_listener_resources.limits` | `{cpu_millicores: 200, memory_mib: 256, ephemeral_storage_mib: 128}` | Limits of the listener |
-| `github_runner_probe_resources.requests` | `{cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}` | Requests of the probe Pod |
-| `github_runner_probe_resources.limits` | `{cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}` | Limits of the probe Pod: what is left of the quota after 20 runners and the listener |
+| `github_runner_reconcile_resources.requests` | `{cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}` | Requests of the reconcile Pod |
+| `github_runner_reconcile_resources.limits` | `{cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}` | Limits of the reconcile Pod: what is left of the quota after 20 runners and the listener |
 | `github_runner_priority_class` | `ci-runner-low` | PriorityClass of runner Pods: lower than the default and non-preempting, so runners wait when resources run short and are evicted first under memory pressure. It cannot be changed after creation. The name is also hard-coded in `ci-scheduler/internal/kube/pod.go` (`priorityClass`), and the admission policy requires this name, so changing only this variable makes every runner Pod rejected. To rename it: change both this variable and `pod.go`, run `make deploy-bundle` to rebuild the tools image, `make deploy-runner`, then delete the old PriorityClass by hand |
 | `github_runner_priority_value` | `-100` | Value of that PriorityClass |
 
@@ -73,18 +73,9 @@ The quota is the sum of the limits of every Pod in the namespace. The playbook c
 | `github_runner_image_dir` | `{{ playbook_dir }}/images/ci-runner` | Build directory of the runner image |
 | `github_runner_image_record` | `ci-runner-image` | File under `bundle/` where `bundle.yml` writes the runner image's name and tag; `deploy_runner.yml` reads it instead of computing the tag |
 | `github_runner_uid` | `1001` | uid of the runner user in the runner image. The Pod uses the number because the kubelet cannot confirm that the name `runner` is not root |
-| `github_runner_tools_image_name` | `gh-self-runner-tools` | Name of the tools image built from `ci-scheduler/` (the `/listener` and `/probe` binaries) |
+| `github_runner_tools_image_name` | `gh-self-runner-tools` | Name of the tools image built from `ci-scheduler/` (the `/listener` and `/reconcile` binaries) |
 | `github_runner_tools_image_record` | `ci-tools-image` | File under `bundle/` that records the tools image's name and tag |
 | `github_runner_listener_uid` | `65532` | uid of the tools image (distroless static nonroot) |
-
-## Probe
-
-| Variable | Default | Description |
-|---|---|---|
-| `github_runner_probe_timeout_minutes` | `15` | How long the probe waits for each repository at most (`PROBE_TIMEOUT`). The Job's `activeDeadlineSeconds` is number of repositories × (this value + 1) + 5 minutes |
-| `github_runner_probe_skip_window_minutes` | `10` | A repository where a real job started on the pool within this many minutes is not probed, and the result `covered` is printed. `0` probes every round. A successful probe run is deleted once its sample is printed |
-| `github_runner_probe_refs` | `{}` | Branch for the probe's `workflow_dispatch`, by repository name. If it is wrong, the probe reports `dispatch_failed` |
-| `github_runner_probe_default_ref` | `main` | Branch for repositories not in `github_runner_probe_refs` |
 
 ## Grafana content
 

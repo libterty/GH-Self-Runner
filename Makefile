@@ -25,7 +25,7 @@ ANSIBLE_PLAYBOOK ?= uvx --from ansible-core==$(ANSIBLE_CORE_VERSION) ansible-pla
 SECRETS_PYTHON := >=3.13
 PYYAML_VERSION := 6.0.4
 SECRETS_TOOL ?= uv run --no-project --python '$(SECRETS_PYTHON)' --with ansible-core==$(ANSIBLE_CORE_VERSION) --with pyyaml==$(PYYAML_VERSION) python scripts/secrets_vault.py
-# Which PAT ci-pat-store stores: listener, probe or both.
+# Which PAT ci-pat-store stores: listener, probe (the reconcile job's PAT, which keeps the probe name) or both.
 FOR ?=
 # deploy-runner and deploy-site: ask for the vault password only when this environment has an encrypted PAT file (without one, fall back to environment variables and a prompt).
 # remove-runner does not use it: removal does not read the encrypted file
@@ -71,7 +71,7 @@ help:
 	@echo "  make deploy-runner ENV=local         deploy_runner.yml: deploy or upgrade the shared pool (PATs are read from inventories/<env>/ci-runner.vault and the vault password is asked for; without an encrypted file, CI_LISTENER_PAT and CI_PROBE_PAT are read, or you are prompted)"
 	@echo "  make deploy-runner-check ENV=local   deploy_runner.yml --check --diff (no PAT prompt, no Secret created)"
 	@echo "  make remove-runner ENV=local         deploy_runner.yml -e github_runner_state=absent: remove the shared pool (no PAT needed, the encrypted file is not read, no vault password asked)"
-	@echo "  make ci-pat-store FOR=<listener|probe|both> [ENV=local]  read one GitHub PAT without echo and encrypt it into inventories/<env>/ci-runner.vault (not committed; back it up separately)"
+	@echo "  make ci-pat-store FOR=<listener|probe|both> [ENV=local]  read one GitHub PAT (probe is the reconcile job's) without echo and encrypt it into inventories/<env>/ci-runner.vault (not committed; back it up separately)"
 
 doctor:
 	@bash scripts/doctor.sh
@@ -99,7 +99,7 @@ shellcheck:
 	@command -v shellcheck >/dev/null || { echo "shellcheck: not installed. On macOS use brew install shellcheck."; exit 1; }
 	git ls-files -z 'scripts/*.sh' '.githooks/*' 'images/*.sh' | xargs -0 shellcheck
 
-# The CI runner listener and probe (ci-scheduler/). Any output from gofmt -l means unformatted files, and the target fails.
+# The CI runner listener and reconcile job (ci-scheduler/). Any output from gofmt -l means unformatted files, and the target fails.
 go-check:
 	@command -v go >/dev/null || { echo "go: not installed. On macOS use brew install go."; exit 1; }
 	@cd ci-scheduler && unformatted="$$(gofmt -l .)" && if [ -n "$$unformatted" ]; then echo "Not formatted: $$unformatted (run gofmt -w ci-scheduler)"; exit 1; fi

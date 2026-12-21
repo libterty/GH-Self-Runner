@@ -2,7 +2,7 @@
 
 # 機密
 
-部署需要哪些憑證、各放在哪裡，以及哪些東西絕對不能進 repo。部署需要兩把 GitHub PAT，listener 與探測各一把；Grafana 的管理者密碼在叢集裡產生。PAT 怎麼從 Mac 送進叢集，見[憑證](../spec/ci-runner.zh-TW.md#憑證)；存與換 PAT 的步驟見[共用池維運手冊](../operations/runner-pool.zh-TW.md#把-pat-存進加密檔)。
+部署需要哪些憑證、各放在哪裡，以及哪些東西絕對不能進 repo。部署需要兩把 GitHub PAT，listener 與對帳 job 各一把；Grafana 的管理者密碼在叢集裡產生。PAT 怎麼從 Mac 送進叢集，見[憑證](../spec/ci-runner.zh-TW.md#憑證)；存與換 PAT 的步驟見[共用池維運手冊](../operations/runner-pool.zh-TW.md#把-pat-存進加密檔)。
 
 ## 兩把 PAT
 
@@ -11,11 +11,13 @@
 | PAT | 加密檔裡的鍵 | 環境變數（沒有加密檔時） | 權限 | 放進叢集的 Secret |
 |---|---|---|---|---|
 | listener | `listener` | `CI_LISTENER_PAT` | Administration：Read and write；Actions：Read-only | `ci-listener-pat` |
-| 探測 | `probe` | `CI_PROBE_PAT` | Actions：Read and write；Metadata：Read-only | `ci-probe-pat` |
+| 探測（給對帳用） | `probe` | `CI_PROBE_PAT` | Actions：Read-only；Metadata：Read-only | `ci-reconcile-pat` |
+
+**對帳 job 讀的是存在 `probe` 鍵底下的 PAT**：這個鍵、`CI_PROBE_PAT`、Ansible 變數 `github_runner_probe_pat` 與 `make ci-pat-store FOR=probe` 沿用舊版探測的名字，部署把值複製進 Secret `ci-reconcile-pat`。它的權限是 Actions: Read-only 與 Metadata: Read-only。部署不檢查權限；舊版留下、還有 Actions 寫入的 PAT 照樣能用，所以要照[升級到 v0.4.0](../operations/runner-pool.zh-TW.md#升級到-v040) 縮減。
 
 注意：`actions/scaleset` 接不接受 fine-grained PAT 還沒實測，第一次部署時確認 listener 印出 `reconciled`。
 
-**PAT 不要貼進聊天室、issue、筆記或任何會留存的地方。** 探測的 PAT 可以觸發與取消被服務 repo 的任何 workflow；listener 的 PAT 可以管理那些 repo 的 runner。
+**PAT 不要貼進聊天室、issue、筆記或任何會留存的地方。** listener 的 PAT 可以管理被服務 repo 的 runner；探測的 PAT 可以讀它們的 run 與 job（從沒縮減過的話還能做更多）。
 
 ## PAT 放在哪裡
 
@@ -41,7 +43,7 @@ make ci-pat-store FOR=both
 | 2 | 環境變數 `CI_LISTENER_PAT` 與 `CI_PROBE_PAT` | 加密檔不存在，或裡面沒有那一把 |
 | 3 | 不回顯的提示 | 上面兩個都沒有 |
 
-沒有 listener 的 PAT 就停下，什麼都不改。沒有探測的 PAT 時照常部署 listener，跳過探測。`make remove-runner` 不需要 PAT，也不讀加密檔。
+沒有 listener 的 PAT 就停下，什麼都不改。沒有探測的 PAT 時照常部署 listener，跳過對帳 job。`make remove-runner` 不需要 PAT，也不讀加密檔。
 
 ## Grafana 的管理者密碼
 

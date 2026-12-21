@@ -31,7 +31,7 @@ github_runner_repos:
     url: https://github.com/<owner>/<repo>  # repository level, not organization level
 ```
 
-`roles/github_runner/tasks/validate.yml` stops `deploy_runner.yml` while the list is empty or an entry is invalid. Settings that name a repository go in the same file: `github_runner_probe_refs`, and a `repoMax` entry (copy the whole `github_runner_listener_settings` there, because Ansible does not merge dicts). The alert `ci-runner-probe-failing` is generated from this list at deployment, so adding a repository is this edit plus `make deploy-runner`; the full procedure is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md#step-5--add-the-repository-to-the-list).
+`roles/github_runner/tasks/validate.yml` stops `deploy_runner.yml` while the list is empty or an entry is invalid. Settings that name a repository go in the same file: a `repoMax` entry (copy the whole `github_runner_listener_settings` there, because Ansible does not merge dicts). The zero series of the alerts `ci-runner-listener-not-polling` and `ci-runner-demand-read-failing` are generated from this list at deployment, so adding a repository is this edit plus `make deploy-runner`; the full procedure is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md#step-5--add-the-repository-to-the-list).
 
 ## Where overrides go
 
@@ -83,7 +83,7 @@ The chart versions of the observability stack are in [`observability.md`](observ
 | `github_runner_max_runners` | `2` | Two runners at 2048Mi each take 4 GiB; there is no room for more |
 | `github_runner_quota_cpu_millicores` | `4500` | 2 × 2000 + 200 + 300 |
 | `github_runner_quota_memory_mib` | `4608` | 2 × 2048 + 256 + 256 |
-| `github_runner_quota_pods` | `4` | 2 runners + listener + probe |
+| `github_runner_quota_pods` | `4` | 2 runners + listener + reconcile |
 | `github_runner_quota_ephemeral_storage_requests_mib` | `4176` | 2 × 2048 + 64 + 16 |
 | `github_runner_quota_ephemeral_storage_limits_mib` | `51392` | 2 × 25600 + 128 + 64. Larger than the disk: the 25Gi per-runner cap is in `pod.go`; when a job fills the disk, kubelet eviction handles it |
 | `github_runner_listener_settings.capacityMin` | `1` | With a hard max of 2, a minimum of 2 would never move; starting at 1 shows `capacity_limit` going up |

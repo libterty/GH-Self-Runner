@@ -2,7 +2,7 @@
 
 # Secrets
 
-What credentials a deployment needs, where each one is kept, and what must never go into the repository. A deployment needs two GitHub PATs, one for the listener and one for the probe; the Grafana admin password is generated in the cluster. How the PATs flow from the Mac to the cluster is in [Credentials](../spec/ci-runner.md#credentials); the steps to store and rotate them are in the [runner pool operations](../operations/runner-pool.md#store-a-pat-in-the-encrypted-file).
+What credentials a deployment needs, where each one is kept, and what must never go into the repository. A deployment needs two GitHub PATs, one for the listener and one for the reconcile job; the Grafana admin password is generated in the cluster. How the PATs flow from the Mac to the cluster is in [Credentials](../spec/ci-runner.md#credentials); the steps to store and rotate them are in the [runner pool operations](../operations/runner-pool.md#store-a-pat-in-the-encrypted-file).
 
 ## The two PATs
 
@@ -11,11 +11,13 @@ Both are fine-grained PATs, created on the account that owns the served reposito
 | PAT | Key in the vault file | Environment variable (without a vault file) | Permissions | Secret in the cluster |
 |---|---|---|---|---|
 | Listener | `listener` | `CI_LISTENER_PAT` | Administration: Read and write; Actions: Read-only | `ci-listener-pat` |
-| Probe | `probe` | `CI_PROBE_PAT` | Actions: Read and write; Metadata: Read-only | `ci-probe-pat` |
+| Probe (used by the reconcile) | `probe` | `CI_PROBE_PAT` | Actions: Read-only; Metadata: Read-only | `ci-reconcile-pat` |
+
+**The reconcile job reads the PAT stored under the `probe` key**: the key, `CI_PROBE_PAT`, the Ansible variable `github_runner_probe_pat` and `make ci-pat-store FOR=probe` keep the name of the probe that earlier versions ran, and the deploy copies the value into the Secret `ci-reconcile-pat`. Its permissions are Actions: Read-only and Metadata: Read-only. Nothing in the deploy checks them; a PAT left with Actions write from an earlier version keeps working, so narrow it as in [Upgrade to v0.4.0](../operations/runner-pool.md#upgrade-to-v040).
 
 Note: whether `actions/scaleset` accepts a fine-grained PAT has not been tested yet; on the first deployment, confirm that the listener prints `reconciled`.
 
-**Never paste a PAT into a chat, an issue, a note or anywhere else that keeps it.** The probe PAT can dispatch and cancel any workflow of the served repositories; the listener PAT can manage their runners.
+**Never paste a PAT into a chat, an issue, a note or anywhere else that keeps it.** The listener PAT can manage the served repositories' runners; the probe PAT can read their runs and jobs (and more, if it was never narrowed).
 
 ## Where the PATs are kept
 
@@ -41,7 +43,7 @@ make ci-pat-store FOR=both
 | 2 | The environment variables `CI_LISTENER_PAT` and `CI_PROBE_PAT` | The vault file does not exist, or it lacks that key |
 | 3 | A prompt without echo | Neither of the above |
 
-Without the listener PAT the run stops and changes nothing. Without the probe PAT the listener is still deployed and the probe is skipped. `make remove-runner` needs no PAT and never reads the vault file.
+Without the listener PAT the run stops and changes nothing. Without the probe PAT the listener is still deployed and the reconcile job is skipped. `make remove-runner` needs no PAT and never reads the vault file.
 
 ## Grafana admin password
 

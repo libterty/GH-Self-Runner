@@ -8,13 +8,13 @@
 
 ![全景：job 跑在主機上的 k3s，跟 GitHub 的連線都由叢集往外發起](../images/ci-runner-architecture/ci-runner-overview.svg)
 
-圖：listener、runner Pod、探測各自往外連 GitHub。兩把 PAT 以檔案掛給 listener 與探測，`jit-` Secret 以環境變數交給 runner。JSON 事件經 Alloy 進 Loki，Grafana 只查 Loki。
+圖：listener、runner Pod、對帳各自往外連 GitHub。兩把 PAT 以檔案掛給 listener 與對帳，`jit-` Secret 以環境變數交給 runner。JSON 事件經 Alloy 進 Loki，Grafana 只查 Loki。
 
-- **listener、runner、探測都是自己往外連 GitHub，GitHub 不會連進叢集。** 沒有 webhook，網路只放行往外連。
+- **listener、runner、對帳都是自己往外連 GitHub，GitHub 不會連進叢集。** 沒有 webhook，網路只放行往外連。
 - 每個 repo 兩個 scale set，名稱同時是 `runs-on` 唯一的標籤。push 與 `workflow_dispatch` 進 `<repo>-push`，其他事件進 `<repo>-pr`。這個對應寫在被服務 repo 的 workflow 裡（範本在 [`examples/consumer-workflows/`](../../examples/consumer-workflows/)）。寫錯時 listener 檢查不到，job 照樣跑，只是進到另一級。
 - 目前服務的 repo 只有一個 private 的驗證 repo（清單在不進版控的 host_vars，見 [repo 清單](../configuration/inventory.zh-TW.md#repo-清單)），部署過的環境只有 `local`（Mac 上 OrbStack 的 arm64 機器），原生 amd64 主機的範例環境 `server` 還沒部署過。叢集是單節點，所以 spec 與 NetworkPolicy 裡的「節點 IP」就是這台主機的 IP。共用池由 `deploy_runner.yml` 部署，`site.yml` 最後也會跑它。
-- listener 與探測各用一把 GitHub PAT。`make ci-pat-store` 把兩把加密存在管理者 Mac 上的 `inventories/<環境>/ci-runner.vault`（不進 repo）。部署時在 Mac 上解密，經 Ansible 的 SSH 連線送到主機，分別放進 Secret `ci-listener-pat` 與 `ci-probe-pat`。見 [`../configuration/secrets.zh-TW.md`](../configuration/secrets.zh-TW.md)。
-- listener 與探測把每個動作印成一行 JSON，Alloy 收進 Loki；dashboard `ci-runner` 與告警都只查 Loki。告警不寄信也不送 Slack，只在 Grafana 的告警頁看得到。dashboard 與告警規則跟共用池一起由 `deploy_runner.yml` 放進 Grafana（`monitoring` 裡帶 label 的 ConfigMap，由 Grafana 的 sidecar 收進去），`make remove-runner` 會把它們連同 `CI` 資料夾一起清掉。
+- listener 與對帳各用一把 GitHub PAT；對帳那把仍以 `probe` 的名字存放。`make ci-pat-store` 把兩把加密存在管理者 Mac 上的 `inventories/<環境>/ci-runner.vault`（不進 repo）。部署時在 Mac 上解密，經 Ansible 的 SSH 連線送到主機，分別放進 Secret `ci-listener-pat` 與 `ci-reconcile-pat`。見 [`../configuration/secrets.zh-TW.md`](../configuration/secrets.zh-TW.md)。
+- listener 與對帳把每個動作印成一行 JSON，Alloy 收進 Loki；dashboard `ci-runner` 與告警都只查 Loki。告警不寄信也不送 Slack，只在 Grafana 的告警頁看得到。dashboard 與告警規則跟共用池一起由 `deploy_runner.yml` 放進 Grafana（`monitoring` 裡帶 label 的 ConfigMap，由 Grafana 的 sidecar 收進去），`make remove-runner` 會把它們連同 `CI` 資料夾一起清掉。
 
 細節見[共用一池與 listener](../spec/ci-runner.zh-TW.md#共用一池與-listener)與 [`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md#ci-的告警與-dashboard)。
 
@@ -49,13 +49,13 @@
 
 ![權限與隔離：三個身分各能做什麼，誰在擋](../images/ci-runner-architecture/ci-runner-permissions.svg)
 
-圖：上半是 listener、runner、探測三個身分能做與不能做的事，下半是擋住它們的 admission 規則、Pod 設定與 NetworkPolicy。
+圖：上半是 listener、runner、對帳三個身分能做與不能做的事，下半是擋住它們的 admission 規則、Pod 設定與 NetworkPolicy。
 
 - 可能跑在共用池的 job **不得**部署、執行 `sudo`、引用 secret，生效的 `permissions` 也不能有 `write`。這個 repo 的 `tests/test_ci_workflow.py` 用這套規則檢查 [`examples/consumer-workflows/`](../../examples/consumer-workflows/) 的範本。被服務的 repo 要自己守住這些規則；它們是防手誤的護欄，不是隔離邊界。
 - listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret，所以 `ci-runner-pod-template` 把它建的 Pod 鎖在固定範本。Pod Security `restricted` 不檢查 `automountServiceAccountToken` 與資源上限，漏了的 Pod 照樣跑得起來，這個缺口靠 admission 規則、`tests/` 的範本測試與隔離自我檢查（`runner-selftest.yml`）補上。
 - runner Pod 不用 AppArmor（不是每個核心都有，OrbStack 就沒有），系統呼叫由 seccomp `RuntimeDefault` 限制，admission 只准這個值。核心有 AppArmor 的主機上，containerd 照樣會套它的預設設定檔，所以新主機要跑自我檢查，確認 kill 得了子程序。
 - 被服務 repo 的任何 repo admin 都能透過 PR 讓自己改過的 workflow 跑在這池 runner 上。repo 改成 public 之前，必須先從共用池拿掉；部署時也會不帶憑證查 GitHub API，repo 是 public 就停。
-- 探測的 PAT 本身做得到觸發、取消與刪除那個 repo 的任何 workflow run。只碰 `ci-probe.yml` 與自己的探測 run 是探測程式自己的檢查，不是權限邊界。
+- 對帳的 PAT 只有 Actions: Read-only 與 Metadata: Read-only，拿它觸發、取消、重跑或刪除 workflow run，GitHub 都會拒絕。部署不檢查這件事：還留著 Actions 寫入的 PAT 照樣能用，所以縮減權限要靠管理者自己做（[換 PAT](../operations/runner-pool.zh-TW.md#換掉-pat)）。
 
 ### 網路：誰能連到哪裡
 
@@ -72,7 +72,7 @@ listener（`ci-listener-egress`）只能連四個地方：
 
 主機的 IP 是部署時讀的。主機換了 IP 要重新部署，不然 listener 連不到 k3s API 與 kubelet。
 
-探測（`ci-probe-egress`）只能連公網的 443（觸發 `ci-probe.yml`、讀 run 與 job）與兩個 DNS 的 53。
+對帳（`ci-reconcile-egress`）只能連公網的 443（讀 run 與 job）與兩個 DNS 的 53。
 
 runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job 實際用到的是 443（GitHub、套件來源、setup action 的下載點）與 53（DNS）。「公網」是全部 IPv4 扣掉下面 6 個網段（`group_vars/all/github_runner.yml` 的 `github_runner_denied_networks`）：
 
@@ -110,7 +110,7 @@ runner（`ci-runner-public-egress-only`）只能連公網，不限 port；job �
 
 ## 改這些圖
 
-圖的原始檔是 [`ci-runner-architecture/`](../images/ci-runner-architecture/) 底下的 `.excalidraw`，這份文件引用同名的 `.svg`。兩種語言共用同一批圖，圖裡的文字是英文。改圖時在 [excalidraw.com](https://excalidraw.com) 打開 `.excalidraw`，改完存回原檔，再用 Export image 匯出 SVG（勾 Background、關 Dark mode）覆蓋同名檔，兩個檔一起 commit。README 的架構圖在 `docs/images/`，改法相同。README 的 dashboard 截圖 `docs/images/dashboard.png` 不是畫的，是在 `local` 上用 Grafana 淺色主題截下 `CI runner` dashboard 的四個面板（job 排隊時間 p95、每個 repo 的名額、探測成功率、探測的排隊秒數），截圖前先在頁面上把 repo 名稱換掉，再裁掉時間選擇器。檔案要小於 300 KB，這幾個面板改了就重截一次。圖裡的名稱與數字以 spec 為準，spec 改了要一起改圖。
+圖的原始檔是 [`ci-runner-architecture/`](../images/ci-runner-architecture/) 底下的 `.excalidraw`，這份文件引用同名的 `.svg`。兩種語言共用同一批圖，圖裡的文字是英文。改圖時在 [excalidraw.com](https://excalidraw.com) 打開 `.excalidraw`，改完存回原檔，再用 Export image 匯出 SVG（勾 Background、關 Dark mode）覆蓋同名檔，兩個檔一起 commit。README 的架構圖在 `docs/images/`，改法相同。README 的 dashboard 截圖 `docs/images/dashboard.png` 不是畫的，是在 `local` 上用 Grafana 淺色主題截下 `CI runner` dashboard 的四個面板（job 排隊時間 p95、每個 repo 的名額、Scale sets polling、Pool faults），截圖前先在頁面上把 repo 名稱換掉，再裁掉時間選擇器。檔案要小於 300 KB，這幾個面板改了就重截一次。圖裡的名稱與數字以 spec 為準，spec 改了要一起改圖。
 
 ## 延伸閱讀
 

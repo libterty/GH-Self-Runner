@@ -2,7 +2,7 @@
 """Collect job queue time, job duration and minutes from the GitHub REST API for one repository.
 
 Splits every job by runner kind (the shared pool or GitHub-hosted) and by event class (push or
-pr), using the same rules as the listener and the probe (docs/spec/ci-runner.md):
+pr), using the same rules as the listener and the reconcile job (docs/spec/ci-runner.md):
 
 - A job ran on the pool when its labels are exactly one of the repository's two scale sets,
   `<prefix><name>-push` or `<prefix><name>-pr`. Anything else counts as GitHub-hosted.
@@ -12,12 +12,12 @@ pr), using the same rules as the listener and the probe (docs/spec/ci-runner.md)
 - A runner took a job only when started_at and created_at are set, the job names a runner, and its
   status is in_progress or completed: GitHub fills started_at on queued jobs too
   (ghrest.Job.RunnerTook).
-- A run's path may end in @<ref>; it is cut off before matching an excluded workflow
-  (ghrest.Run.IsProbe).
+- A run's path may end in @<ref>; it is cut off before matching an excluded workflow.
 
 Jobs that cannot be measured are counted, not dropped: skipped, cancelled before they started, and
-not finished yet. Runs of the excluded workflows (by default ci-probe.yml, whose jobs are synthetic)
-are left out and counted. Only the latest attempt of each run is read.
+not finished yet. Runs of the excluded workflows are left out and counted. The default is
+ci-probe.yml: the pool no longer dispatches it (v0.4.0), but history from earlier versions still
+holds its synthetic runs. Only the latest attempt of each run is read.
 
 Minutes are each job's duration rounded up to a whole minute, the way GitHub bills a hosted job.
 For pool jobs that is the GitHub-hosted minutes those jobs would have been billed at the same

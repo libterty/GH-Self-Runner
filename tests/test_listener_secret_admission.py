@@ -4,7 +4,7 @@ Secrets named jit-*.
 The listener's Role has create and delete on secrets, and the Secret name is dynamic (jit-<Pod
 name>),
 so it cannot be restricted with resourceNames. Without this policy the listener could delete
-ci-listener-pat and ci-probe-pat
+ci-listener-pat and ci-reconcile-pat
 and recreate them with its own content, or create a kubernetes.io/service-account-token Secret
 and have the cluster sign the token of another ServiceAccount for it.
 
@@ -217,7 +217,9 @@ def test_other_identities_are_not_matched() -> None:
     gc = "system:serviceaccount:kube-system:generic-garbage-collector"
     assert _failed("CREATE", _secret("ci-listener-pat"), username=admin) == []
     assert (
-        _failed("UPDATE", _secret("ci-probe-pat"), username=admin, old=_secret("ci-probe-pat"))
+        _failed(
+            "UPDATE", _secret("ci-reconcile-pat"), username=admin, old=_secret("ci-reconcile-pat")
+        )
         == []
     )
     assert _failed("DELETE", _jit_secret(), username=gc) == []
@@ -228,13 +230,13 @@ def test_other_identities_are_not_matched() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["ci-listener-pat", "ci-probe-pat", "runner-abc12", "xjit-a"])
+@pytest.mark.parametrize("name", ["ci-listener-pat", "ci-reconcile-pat", "runner-abc12", "xjit-a"])
 @pytest.mark.parametrize("operation", ["CREATE", "DELETE"])
 def test_the_listener_cannot_touch_secrets_outside_jit(operation: str, name: str) -> None:
     assert _failed(operation, _secret(name)) != []
 
 
-@pytest.mark.parametrize("name", ["ci-listener-pat", "ci-probe-pat"])
+@pytest.mark.parametrize("name", ["ci-listener-pat", "ci-reconcile-pat"])
 def test_the_listener_cannot_overwrite_the_pat_secrets(name: str) -> None:
     assert _failed("UPDATE", _secret(name), old=_secret(name)) != []
 

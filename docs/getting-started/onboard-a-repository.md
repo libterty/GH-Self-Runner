@@ -8,7 +8,7 @@ Move another repository's CI onto the shared pool, or take a repository off it. 
 
 ## Before you start
 
-The pool's capacity is shared by all repositories, not given to each one. Adding a repository does not change the ResourceQuota or start more runners; one more repository shares the same slots (`github_runner_max_runners`). A repository uses at most 3 slots at a time by default (`perRepoMax`; `local` sets 2 because it only has 2 slots); a different cap goes in `github_runner_listener_settings.repoMax` as an `owner/name` entry, see [per-repository cap](../spec/ci-runner.md#per-repository-cap). When the listener starts it creates two scale sets for the new repository, `<repo>-push` and `<repo>-pr`, and the probe starts probing it.
+The pool's capacity is shared by all repositories, not given to each one. Adding a repository does not change the ResourceQuota or start more runners; one more repository shares the same slots (`github_runner_max_runners`). A repository uses at most 3 slots at a time by default (`perRepoMax`; `local` sets 2 because it only has 2 slots); a different cap goes in `github_runner_listener_settings.repoMax` as an `owner/name` entry, see [per-repository cap](../spec/ci-runner.md#per-repository-cap). When the listener starts it creates two scale sets for the new repository, `<repo>-push` and `<repo>-pr`, and the reconcile starts reporting the queue time of its jobs. The pool creates no run in the repository.
 
 ### Order of the steps
 
@@ -17,14 +17,14 @@ Onboarding touches the new repository, the GitHub PATs, the inventory on the Mac
 | Order | Where | What | CI afterwards | Step |
 | --- | --- | --- | --- | --- |
 | 1 | New repository | Every item in [Check the repository](#check-the-repository) holds, and each job is checked | Unchanged | Before you start, 1 |
-| 2 | Pull request in the new repository | `runs-on` follows `CI_SELF_HOSTED`; add `ci-probe.yml` and `runner-selftest.yml`; handle sudo and preinstalled tools | Unchanged: `CI_SELF_HOSTED` is not set, so everything runs on `ubuntu-latest` | 2, 3 |
-| 3 | GitHub | The listener and probe PATs cover the new repository | Unchanged | 4 |
+| 2 | Pull request in the new repository | `runs-on` follows `CI_SELF_HOSTED`; add `runner-selftest.yml`; handle sudo and preinstalled tools | Unchanged: `CI_SELF_HOSTED` is not set, so everything runs on `ubuntu-latest` | 2, 3 |
+| 3 | GitHub | The listener PAT and the probe PAT (the reconcile's) cover the new repository | Unchanged | 4 |
 | 4 | Mac | Add the repository to `github_runner_repos` in the environment's host_vars file (not under version control); a pull request in this repository only when `images/ci-runner/Dockerfile` must change | Unchanged | 5 |
-| 5 | Mac | `make deploy-runner ENV=<env>`: the listener creates the two scale sets, the probe starts probing, and the alert rule `ci-runner-probe-failing`, generated from the repository list, is updated in the same run | Unchanged (`CI_SELF_HOSTED` is not set, so the probe's job also runs on `ubuntu-latest`) | 6 |
+| 5 | Mac | `make deploy-runner ENV=<env>`: the listener creates the two scale sets, the reconcile adds the repository, and the alert rules `ci-runner-listener-not-polling` and `ci-runner-demand-read-failing`, whose zero series are generated from the repository list, are updated in the same run | Unchanged | 6 |
 | 6 | New repository | Run the self-test | Unchanged | 7 |
 | 7 | New repository | `CI_SELF_HOSTED=true` | The moved jobs run on the pool | 8 |
 
-**The pull request of order 2 MUST be merged into the new repository's default branch before the deployment of order 5.** The probe dispatches each repository's `ci-probe.yml`, and `workflow_dispatch` only finds files on the default branch; deploying first makes every probe round of the new repository end in `dispatch_failed`, and the "Runner cannot pick up jobs" alert keeps firing.
+**The pull request of order 2 MUST be merged into the new repository's default branch before the self-test of order 6:** `workflow_dispatch` only finds workflow files on the default branch.
 
 You can [roll back](#roll-back) at any time by setting `CI_SELF_HOSTED` to `false`, without a pull request.
 
@@ -51,7 +51,7 @@ The validation repository the pool already serves was onboarded with this page; 
 | No Actions secret reaches the repository | `gh secret list -R $owner/$repo`; `gh api repos/$owner/$repo/environments --jq '.environments[].name'`; when the owner is an organization, also `gh api orgs/$owner/actions/secrets --jq '.secrets[] \| {name, visibility}'` (needs organization admin) | The first two print nothing; no organization secret has `visibility` `all` or `private`, or selects this repository |
 | The jobs to move only run CI | Read the workflow, see [Step 1](#step-1--check-each-job-can-move) | No job to move uses `sudo`, docker, `services:`, secrets or `write` permissions, or deploys |
 | The jobs to move run on Linux | Look at `runs-on` | Currently `ubuntu-*`. Runners are Linux; `macos-*` jobs cannot move |
-| Default branch | `gh api repos/$owner/$repo --jq .default_branch` | `main`. Otherwise add `<repo>: <branch>` to `github_runner_probe_refs` in the host_vars file of [Step 5](#step-5--add-the-repository-to-the-list) |
+| Default branch | `gh api repos/$owner/$repo --jq .default_branch` | Note it: the self-test and the first run in [Step 8](#step-8--switch) are dispatched from it. The commands below assume `main` |
 | The pool can take the load | In Grafana's CI dashboard, look at the queue time of the existing repositories at peak | If jobs already queue often, one more repository makes it longer; agree with the administrator first |
 
 The repository must be private: a fork pull request on a public repository could run any code in a runner Pod. Before deploying, the playbook queries the GitHub API without credentials and stops when it can read the repository (public), see [deployment and registration](../spec/ci-runner.md#deployment-and-registration).
@@ -135,33 +135,26 @@ Open one pull request in the new repository. **Merging it does not change CI beh
    - Move summary jobs such as `ci-ok` too; otherwise they wait on GitHub-hosted runners while the pool is offline.
    - Leave the jobs that cannot move (macOS, docker, `release.yml`) as they are.
 2. Handle sudo steps and preinstalled tools as in [Step 2](#step-2--tools-missing-from-the-runner-image).
-3. Copy the two templates from [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md) into the new repository's `.github/workflows/`, replacing the placeholder name `example-repo` with the new repository's name. Run this from the root of a clone of the new repository (replace `<path to GH-Self-Runner>` with where this repository is on your Mac):
+3. Copy the self-test template from [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md) into the new repository's `.github/workflows/`, replacing the placeholder name `example-repo` with the new repository's name. Run this from the root of a clone of the new repository (replace `<path to GH-Self-Runner>` with where this repository is on your Mac):
 
    ```bash
    src=<path to GH-Self-Runner>/examples/consumer-workflows
-   for f in ci-probe.yml runner-selftest.yml; do
-     sed "s/example-repo-push/$repo-push/; s/example-repo-pr/$repo-pr/" \
-       "$src/$f" > ".github/workflows/$f"
-   done
-   grep -n "$repo-p" .github/workflows/ci-probe.yml .github/workflows/runner-selftest.yml
+   sed "s/example-repo-push/$repo-push/" "$src/runner-selftest.yml" > .github/workflows/runner-selftest.yml
+   grep -n "$repo-p" .github/workflows/runner-selftest.yml
    ```
 
-   For `ci-probe.yml` it prints the line with `'<repo>-push'` and `'<repo>-pr'`; for `runner-selftest.yml` it prints `runs-on: <repo>-push`. The probe recognizes its own runs by these three things, and a mismatch is logged as `id_mismatch` and the run is not cancelled, so change nothing but the scale set names:
-
-   - The file name is `ci-probe.yml`.
-   - The input is called `probe_id`.
-   - The run name is `ci-probe ${{ inputs.probe_id }}`.
+   It prints `runs-on: <repo>-push`. Change nothing else in the file. The repository needs no other file from this repository.
 4. Consider adding a guard-rail test to the new repository, modeled on the part of this repository's `tests/test_ci_workflow.py` that checks the templates: it rejects secrets, `write` permissions, `sudo` and dangerous triggers in jobs that may run on the pool; the rules are in [what the workflow tests block](../spec/ci-runner.md#what-the-workflow-tests-block). Note: it treats `deploy-` in `run` as a deployment, so adjust the rule if the new repository has render-only targets such as `make deploy-check`.
 5. Run that repository's checks and open the pull request. Say in the description that merging does not change CI behavior, and what happens after the merge. Merge it into the default branch.
 
 ## Step 4 — Extend the PAT
 
-The listener creates scale sets and reads queued jobs in the new repository, and the probe dispatches workflows there, so both PATs must cover it. Both are fine-grained PATs:
+The listener creates scale sets and reads queued jobs in the new repository, and the reconcile reads its runs and jobs with the probe PAT, so both PATs must cover it. Both are fine-grained PATs:
 
 | PAT | Permissions |
 | --- | --- |
 | Listener | Administration: Read and write; Actions: Read-only |
-| Probe | Actions: Read and write; Metadata: Read-only |
+| Probe (used by the reconcile) | Actions: Read-only; Metadata: Read-only |
 
 1. Ask whoever created the PATs to add the new repository to the Repository access of both, under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**. That account must be admin of the new repository (the listener creates scale sets).
 2. When the new repository belongs to an organization, the organization may require approval for PAT access; look for a pending request under the organization's **Settings → Personal access tokens**. A personal account has no such step.
@@ -181,15 +174,14 @@ The repository list is not under version control: served repositories are privat
        url: https://github.com/<owner>/<repo>
    ```
 
-   There is no Pod count and the quota does not change. If the default branch is not `main`, add `<repo>: <branch>` to `github_runner_probe_refs` in the same file.
-2. Nothing else changes for the alert: `make deploy-runner` renders `roles/github_runner/templates/ci-runner-alerts.yaml.j2`, which generates the zero series of `ci-runner-probe-failing` (one `or label_replace(vector(0), "repo", "<owner>/<repo>", "", "")` per repository) from `github_runner_repos`. That zero series is what makes the alert fire when the new repository has no probe samples at all.
+   There is no Pod count and the quota does not change.
+2. Nothing else changes for the alerts: `make deploy-runner` renders `roles/github_runner/templates/ci-runner-alerts.yaml.j2`, which generates from `github_runner_repos` the zero series of `ci-runner-listener-not-polling` (one per scale set, `<repo>-push` and `<repo>-pr`) and of `ci-runner-demand-read-failing` (one per repository, `<owner>/<repo>`). Those zero series are what make "Listener is not polling" fire when a new scale set prints no `poll_ok` at all.
 3. Only when the Dockerfile must change ([jobs with a sudo step](#jobs-with-a-sudo-step)): branch from `main`, change it, run `make check`, open a pull request and merge it into `main`.
 
 ## Step 6 — Deploy
 
-**All three must hold first:**
+**Both must hold first:**
 
-- The pull request of [Step 3](#step-3--update-the-workflows) is merged into the new repository's default branch.
 - The host_vars file of [Step 5](#step-5--add-the-repository-to-the-list) lists the new repository, and the Dockerfile pull request, if any, is merged into `main`.
 - Both PATs cover the new repository.
 
@@ -201,10 +193,10 @@ The repository list is not under version control: served repositories are privat
 
    The diff must show:
    - `<owner>/<repo>` added to `repos` in the ConfigMap `ci-listener-config`;
-   - `<owner>/<repo>@main` added to `PROBE_REPOS` of the CronJob `ci-probe`, and `activeDeadlineSeconds` grown by one repository's time (`(github_runner_probe_timeout_minutes + 1) × 60` seconds).
+   - `<owner>/<repo>` added to `RECONCILE_REPOS` of the CronJob `ci-reconcile` (the dry run does not read the encrypted file, so it shows this only when `CI_PROBE_PAT` is set; `activeDeadlineSeconds` stays 240).
 
    Stopping at the private check means the new repository is not private or cannot be found.
-2. Run it for real. **Give both the listener and the probe PAT:** without the probe PAT the playbook skips the probe and the CronJob keeps the old repository list.
+2. Run it for real. **Give both the listener and the probe PAT:** without the probe PAT the playbook skips the reconcile and its CronJob keeps the old repository list.
 
    ```bash
    make deploy-runner ENV=local
@@ -220,9 +212,9 @@ The repository list is not under version control: served repositories are privat
    ```
 
    There are two new lines, `<repo>-push` and `<repo>-pr`. If the listener does not come up, see [`../operations/troubleshooting.md`](../operations/troubleshooting.md#find-your-symptom); the most common cause is a PAT without Administration write on the new repository (`session_open_giving_up`, or a failure creating the scale set).
-4. Wait for the next probe round (the CronJob runs every 5 minutes, plus the time a round takes) and check as in [`../operations/runner-pool.md`](../operations/runner-pool.md#check-health): the new repository has a `probe_sample` with `result` `success`. `dispatch_failed` means going back to item 3 of [Step 3](#step-3--update-the-workflows).
+4. Within 10 minutes, check as in steps 3 and 5 of [`../operations/runner-pool.md`](../operations/runner-pool.md#check-health): both new scale sets print `poll_ok`, and the next `reconcile_cycle` counts one more repository in `repos` with `gaps` 0. A `reconcile_gap` for the new repository means the probe PAT does not cover it yet; go back to [Step 4](#step-4--extend-the-pat).
 
-   **This `success` only proves that `ci-probe.yml` can be dispatched:** `CI_SELF_HOSTED` is not set yet, so the probe ran on `ubuntu-latest`. Whether the pool can take the new repository's jobs is only known after [Step 7](#step-7--run-the-self-test).
+   **This only proves that the listener and the reconcile can reach the new repository.** Whether the pool can take its jobs is only known after [Step 7](#step-7--run-the-self-test).
 
 ## Step 7 — Run the self-test
 
@@ -282,8 +274,8 @@ gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 To remove the last repository, follow [`../operations/runner-pool.md`](../operations/runner-pool.md#remove-everything) instead.
 
 1. [Roll back](#roll-back) first: set `CI_SELF_HOSTED` to `false` and cancel queued runs.
-2. On the Mac, remove the entry from `github_runner_repos` in the host_vars file of [Step 5](#step-5--add-the-repository-to-the-list) (and from `github_runner_probe_refs` if it is there). The alert needs no edit. The new repository's `runs-on`, `ci-probe.yml` and `runner-selftest.yml` can stay: with `CI_SELF_HOSTED` at `false` they are unused, and the probe no longer dispatches there.
-3. Follow [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy): run `make deploy-runner-check ENV=local` (the diff removes the repository from `repos` in `ci-listener-config` and from `PROBE_REPOS` of `ci-probe`), then `make deploy-runner ENV=local` with **both** PATs; it ends with `failed=0`. The alert rule, generated again without the removed repository, is updated in the same deployment.
+2. On the Mac, remove the entry from `github_runner_repos` in the host_vars file of [Step 5](#step-5--add-the-repository-to-the-list) The alerts need no edit. The repository's `runs-on` and `runner-selftest.yml` can stay: with `CI_SELF_HOSTED` at `false` they are unused.
+3. Follow [`../operations/runner-pool.md`](../operations/runner-pool.md#deploy-or-redeploy): run `make deploy-runner-check ENV=local` (the diff removes the repository from `repos` in `ci-listener-config` and, when `CI_PROBE_PAT` is set, from `RECONCILE_REPOS` of `ci-reconcile`), then `make deploy-runner ENV=local` with **both** PATs; it ends with `failed=0`. The alert rules, generated again without the removed repository, are updated in the same deployment.
 4. Confirm:
 
    ```bash

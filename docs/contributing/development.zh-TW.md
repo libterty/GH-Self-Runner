@@ -48,7 +48,7 @@ bug 是指行為跟 [`docs/spec/`](../spec/) 寫的不一樣。spec 沒寫到的
 
 單元測試會 mock 掉 GitHub API 與叢集，所以權限、NetworkPolicy、冷啟動、GitHub 的實際行為，只有真的部署才看得到。改動牽涉這些時，部署到 `local`（Mac 上 OrbStack 的機器）打一次真實請求，才算做完。
 
-**用自己的 CLI 登入手動驗證，可能通過了、服務卻會失敗。** 你的帳號通常是管理員，listener 與探測各用自己的 PAT。CLI 過了只證明設定對，不證明服務有權限這樣呼叫。
+**用自己的 CLI 登入手動驗證，可能通過了、服務卻會失敗。** 你的帳號通常是管理員，listener 與對帳 job 各用自己的 PAT。CLI 過了只證明設定對，不證明服務有權限這樣呼叫。
 
 外部貢獻者沒有共用池可以測。要實機驗證的項目列在 PR 的 Deployment notes，由維護者在 `local` 補驗。
 
@@ -116,7 +116,7 @@ commit 用精簡版的 [Conventional Commits](https://www.conventionalcommits.or
 | `chore` | 建置、工具、依賴與其他雜項 |
 | `style` | 只改格式，不影響邏輯 |
 
-- **scope** 是受影響的模組或文件類別，例如 `runner`、`probe`、`spec`、`ci`。範圍橫跨整個 repo 時省略。
+- **scope** 是受影響的模組或文件類別，例如 `runner`、`reconcile`、`spec`、`ci`。範圍橫跨整個 repo 時省略。
 - **subject** 用英文、祈使句、小寫開頭、不加句號，50 個字元以內。
 - **body** 選填，寫**為什麼**：原因、取捨、依據的決定。不要把 subject 換句話再講一次。
 - 一個 commit 是一個單獨看得懂、完整的變更。

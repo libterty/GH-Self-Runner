@@ -16,9 +16,9 @@ Doc = dict[str, Any]
 TOOLS_IMAGE = "gh-self-runner-tools:0123456789ab"
 NODE_IP = "192.0.2.10"
 PAT_SHA256 = "0" * 64
-# Probe Pod limits budget: what remains of the quota after 20 runners and the listener
-PROBE_CPU_MILLICORES = 300
-PROBE_MEMORY_MIB = 256
+# Reconcile Pod limits budget: what remains of the quota after 20 runners and the listener
+RECONCILE_CPU_MILLICORES = 300
+RECONCILE_MEMORY_MIB = 256
 
 
 def _vars(**overrides: Any) -> dict[str, Any]:
@@ -215,7 +215,7 @@ def test_the_pat_is_mounted_as_a_read_only_file_from_its_own_secret_and_never_an
     assert mount["readOnly"] is True
     assert "envFrom" not in container
     assert not any("PAT" in e["name"] or "TOKEN" in e["name"] for e in container.get("env", []))
-    assert "ci-probe-pat" not in str(pod)
+    assert "ci-reconcile-pat" not in str(pod)
 
 
 def test_the_writable_paths_are_a_small_emptydir_since_the_root_is_read_only() -> None:
@@ -245,24 +245,24 @@ def test_twenty_runners_plus_the_listener_and_the_probe_fit_the_quota() -> None:
     cpu = (
         runners * runner_limits["cpu_millicores"]
         + listener["cpu_millicores"]
-        + PROBE_CPU_MILLICORES
+        + RECONCILE_CPU_MILLICORES
     )
-    memory = runners * runner_limits["memory_mib"] + listener["memory_mib"] + PROBE_MEMORY_MIB
+    memory = runners * runner_limits["memory_mib"] + listener["memory_mib"] + RECONCILE_MEMORY_MIB
     assert cpu <= values["github_runner_quota_cpu_millicores"] == 40500
     assert memory <= values["github_runner_quota_memory_mib"] == 41472
-    # Pod count: 20 runners, 1 listener, 1 probe
+    # Pod count: 20 runners, 1 listener, 1 reconcile
     assert runners + 1 + 1 <= values["github_runner_quota_pods"] == 22
 
 
-def test_the_listener_limits_leave_room_for_the_probe_pod() -> None:
+def test_the_listener_limits_leave_room_for_the_reconcile_pod() -> None:
     values = group_vars("github_runner.yml")
     runners = values["github_runner_max_runners"]
     left_cpu = values["github_runner_quota_cpu_millicores"] - runners * 2000
     left_memory = values["github_runner_quota_memory_mib"] - runners * 2048
     listener = values["github_runner_listener_resources"]["limits"]
     assert (left_cpu, left_memory) == (500, 512)
-    assert listener["cpu_millicores"] + PROBE_CPU_MILLICORES <= left_cpu
-    assert listener["memory_mib"] + PROBE_MEMORY_MIB <= left_memory
+    assert listener["cpu_millicores"] + RECONCILE_CPU_MILLICORES <= left_cpu
+    assert listener["memory_mib"] + RECONCILE_MEMORY_MIB <= left_memory
 
 
 def test_the_listener_requests_never_exceed_its_limits() -> None:
@@ -279,7 +279,10 @@ LISTENER_SELECTOR = {
     "app.kubernetes.io/name": "ci-runner",
     "app.kubernetes.io/component": "listener",
 }
-PROBE_SELECTOR = {"app.kubernetes.io/name": "ci-runner", "app.kubernetes.io/component": "probe"}
+RECONCILE_SELECTOR = {
+    "app.kubernetes.io/name": "ci-runner",
+    "app.kubernetes.io/component": "reconcile",
+}
 
 
 def _ports(rule: Doc) -> set[tuple[str, int]]:
@@ -292,12 +295,12 @@ def _is_public_443(rule: Doc) -> bool:
 
 def test_only_the_listener_and_probe_policies_are_added() -> None:
     policies = _netpols()
-    assert set(policies) == {"ci-listener-egress", "ci-probe-egress"}
+    assert set(policies) == {"ci-listener-egress", "ci-reconcile-egress"}
     namespace_docs = render_docs("github_runner", "ci-runner-namespace.yaml.j2", **_vars())
     existing = [d for d in namespace_docs if d["kind"] == "NetworkPolicy"]
     assert [d["metadata"]["name"] for d in existing] == ["ci-runner-public-egress-only"]
     # The runner's one selects only component: runner, so it does not select the listener or the
-    # probe
+    # reconcile
     runner_selector = existing[0]["spec"]["podSelector"]["matchLabels"]
     assert runner_selector["app.kubernetes.io/component"] == "runner"
 
@@ -306,7 +309,7 @@ def test_both_policies_select_their_own_pods_and_deny_all_ingress() -> None:
     policies = _netpols()
     for name, selector in (
         ("ci-listener-egress", LISTENER_SELECTOR),
-        ("ci-probe-egress", PROBE_SELECTOR),
+        ("ci-reconcile-egress", RECONCILE_SELECTOR),
     ):
         doc = policies[name]
         assert doc["metadata"]["namespace"] == "ci-runners"
@@ -329,7 +332,7 @@ def test_the_node_ip_comes_from_the_variable() -> None:
 
 
 def test_the_listener_and_probe_resolve_dns_only_through_the_public_nameservers() -> None:
-    for name in ("ci-listener-egress", "ci-probe-egress"):
+    for name in ("ci-listener-egress", "ci-reconcile-egress"):
         rules = _netpols()[name]["spec"]["egress"]
         (dns,) = [r for r in rules if _ports(r) == {("UDP", 53), ("TCP", 53)}]
         assert [t["ipBlock"]["cidr"] for t in dns["to"]] == ["1.1.1.1/32", "8.8.8.8/32"], name
@@ -337,7 +340,7 @@ def test_the_listener_and_probe_resolve_dns_only_through_the_public_nameservers(
 
 def test_the_public_rule_is_443_only_and_excludes_every_private_network() -> None:
     denied = group_vars("github_runner.yml")["github_runner_denied_networks"]
-    for name in ("ci-listener-egress", "ci-probe-egress"):
+    for name in ("ci-listener-egress", "ci-reconcile-egress"):
         rules = _netpols()[name]["spec"]["egress"]
         (public,) = [r for r in rules if _is_public_443(r)]
         assert _ports(public) == {("TCP", 443)}, name
@@ -348,8 +351,8 @@ def test_the_public_rule_is_443_only_and_excludes_every_private_network() -> Non
     assert any(ipaddress.ip_address("192.168.1.10") in ipaddress.ip_network(n) for n in denied)
 
 
-def test_the_probe_reaches_only_dns_and_public_443() -> None:
-    rules = _netpols()["ci-probe-egress"]["spec"]["egress"]
+def test_the_reconcile_reaches_only_dns_and_public_443() -> None:
+    rules = _netpols()["ci-reconcile-egress"]["spec"]["egress"]
     assert len(rules) == 2
     blob = str(rules)
     assert NODE_IP not in blob

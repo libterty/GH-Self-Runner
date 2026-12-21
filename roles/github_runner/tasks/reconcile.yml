@@ -1,13 +1,14 @@
-# The probe CronJob and its PAT (templates/ci-probe.yaml.j2; see ci-scheduler/cmd/probe for the probe program).
-# The PAT (fine-grained, for the probe only): the environment variable CI_PROBE_PAT (github_runner_probe_pat), or a prompt (no echo) if it is not set.
-# If none is given, the whole section is skipped with one line of explanation, so the deployment does not fail; an existing probe in the
+# The reconcile CronJob and its PAT (templates/ci-reconcile.yaml.j2; see ci-scheduler/cmd/reconcile for the program).
+# The PAT (fine-grained, read-only Actions, for this job only): the environment variable CI_PROBE_PAT (github_runner_probe_pat; the credential
+# keeps its old name), or a prompt (no echo) if it is not set. It is stored in the Secret ci-reconcile-pat.
+# If none is given, the whole section is skipped with one line of explanation, so the deployment does not fail; an existing reconcile job in the
 # cluster is left as is.
 # The PAT only goes to kubectl over stdin, never on the command line or into a file on the host; uses server-side apply,
 # since client-side apply would leave the whole Secret in the last-applied annotation. Every task that touches the PAT value uses no_log.
-- name: Ask for the probe PAT
+- name: Ask for the reconcile PAT
   ansible.builtin.pause:
     prompt: >-
-      The fine-grained PAT for the probe (input is not shown; press Enter if you have none, which skips deploying the probe.
+      The fine-grained PAT for the reconcile job (input is not shown; press Enter if you have none, which skips deploying the reconcile job.
       You can also export CI_PROBE_PAT first)
     echo: false
   register: github_runner_probe_pat_input
@@ -16,34 +17,34 @@
     - github_runner_probe_pat | length == 0
     - not ansible_check_mode
 
-- name: Keep the probe PAT that was typed in
+- name: Keep the reconcile PAT that was typed in
   ansible.builtin.set_fact:
     github_runner_probe_pat: "{{ github_runner_probe_pat_input.user_input | trim }}"
   no_log: true
   when: github_runner_probe_pat_input.user_input | default('') | length > 0
 
-- name: Say that the probe is skipped without a PAT
+- name: Say that reconcile is skipped without a PAT
   ansible.builtin.debug:
     msg: >-
-      [SKIPPED] No PAT for the probe (CI_PROBE_PAT is not set and nothing was entered at the prompt): the probe CronJob is not deployed,
-      and an existing probe in the cluster is left as is.
+      [SKIPPED] No PAT for the reconcile job (CI_PROBE_PAT is not set and nothing was entered at the prompt): the reconcile CronJob is not deployed,
+      and an existing one in the cluster is left as is.
   when: github_runner_probe_pat | length == 0
 
 # The tools image was already imported by present.yml (the listener uses it too)
 # Render into a variable first and then pass it to include_role (vars are evaluated lazily, and lookup would look for the template in roles
 # other than kube)
-- name: Render the probe service account and cronjob
+- name: Render the reconcile service account and cronjob
   ansible.builtin.set_fact:
-    github_runner_probe_manifest: "{{ lookup('ansible.builtin.template', 'ci-probe.yaml.j2') }}"
+    github_runner_reconcile_manifest: "{{ lookup('ansible.builtin.template', 'ci-reconcile.yaml.j2') }}"
   when: github_runner_probe_pat | length > 0
 
 # The Secret must be created before the CronJob: a Pod cannot start if the Secret it mounts does not exist
-- name: Apply the probe PAT Secret
+- name: Apply the reconcile PAT Secret
   ansible.builtin.command:
     argv: [k3s, kubectl, apply, --server-side, --filename, "-"]
     stdin: >-
       {{ {'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
-          'metadata': {'name': 'ci-probe-pat', 'namespace': github_runner_namespace,
+          'metadata': {'name': 'ci-reconcile-pat', 'namespace': github_runner_namespace,
                        'labels': {'gh-self-runner/managed-by': infra_managed_by}},
           'stringData': {'token': github_runner_probe_pat}} | to_json }}
   changed_when: true
@@ -52,11 +53,11 @@
     - github_runner_probe_pat | length > 0
     - not ansible_check_mode
 
-- name: Apply the probe service account and cronjob
+- name: Apply the reconcile service account and cronjob
   ansible.builtin.include_role:
     name: kube
     tasks_from: apply.yml
   vars:
-    kube_manifest_name: ci-probe
-    kube_manifest: "{{ github_runner_probe_manifest }}"
+    kube_manifest_name: ci-reconcile
+    kube_manifest: "{{ github_runner_reconcile_manifest }}"
   when: github_runner_probe_pat | length > 0

@@ -4,7 +4,7 @@
 
 適用對象：維護 CI runner 共用池的管理者。會用 SSH、sudo、kubectl 與 `gh`；改 repo variable 與建 fine-grained PAT 要被服務 repo 的 admin。
 
-部署或升版共用池、存或換 GitHub PAT、確認健康、調整並行數、跑隔離的自我檢查、把 CI 退回 GitHub-hosted，或把整個共用池拿掉時看這份。出問題時看 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節)。加一個 repo 與拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；k3s、觀測元件與打包見 [`deploy.zh-TW.md`](deploy.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+部署或升版共用池（包括[升級到 v0.4.0](#升級到-v040)）、存或換 GitHub PAT、確認健康、調整並行數、跑隔離的自我檢查、把 CI 退回 GitHub-hosted，或把整個共用池拿掉時看這份。出問題時看 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節)。加一個 repo 與拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；k3s、觀測元件與打包見 [`deploy.zh-TW.md`](deploy.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 共用池在 2026-12-18 於 `local`（Mac 上 OrbStack 的 arm64 機器）從頭部署過一次，驗到哪些見 [CI runner 的驗證狀態](../spec/ci-runner.zh-TW.md#驗證到哪裡)。目前還沒有正式主機。
 
@@ -13,10 +13,10 @@
 | 服務的 repo | 列在 `inventories/<環境>/host_vars/<主機>.yml`（不進版控）`github_runner_repos` 的 private repo。下面的指令把被服務的 repo 寫成 `<owner>/<repo>` |
 | listener | namespace `ci-runners` 的 Deployment `ci-listener`，1 個副本，映像 `gh-self-runner-tools:<12 碼>` |
 | runner | 每個 job 一個 Pod，名稱 `<scale set>-<5 碼>`（例如 `<repo>-push-<5 碼>`），映像 `gh-self-runner-runner:<runner 版本>-<12 碼>`。同時最多 `github_runner_max_runners` 個（預設 20，`local` 2），每個 repo 另有上限（`perRepoMax`，預設 3，`local` 2）；push 的 job 先拿到名額 |
-| 探測 | CronJob `ci-probe`，每 5 分鐘對每個 repo 觸發一次 `ci-probe.yml` |
-| 告警與 dashboard | Grafana 的 `CI` 資料夾：告警「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」，dashboard「CI runner」 |
+| 對帳 | CronJob `ci-reconcile`，每 5 分鐘讀一次（只用 `GET`）每個 repo 的 run 與 job，印出真實 job 的排隊時間。它不會在被服務的 repo 建立 run |
+| 告警與 dashboard | Grafana 的 `CI` 資料夾：健康告警「Listener is not polling」「Runner Pods keep failing」「Runner cannot pick up jobs」「Listener cannot read the queue」「Reconcile is not running」，加上「Runner Pod cannot be scheduled」與兩條暫停的規則；dashboard「CI runner」 |
 | 設定在哪 | `group_vars/all/github_runner.yml`，`local` 的覆寫在 `inventories/local/group_vars/local.yml`；repo 清單在 host_vars 檔；runner 版本在 `group_vars/all/versions.yml` |
-| PAT 放在哪 | 叢集的 Secret `ci-listener-pat`、`ci-probe-pat`；Mac 上的 `inventories/<環境>/ci-runner.vault`（ansible-vault 加密，不進版控，要另外備份） |
+| PAT 放在哪 | 叢集的 Secret `ci-listener-pat`、`ci-reconcile-pat`；Mac 上的 `inventories/<環境>/ci-runner.vault`（ansible-vault 加密，不進版控，要另外備份） |
 | 指令在哪跑 | `make` 與 `gh` 在 Mac 上 repo 的根目錄跑（Ansible 經 SSH 連主機）；`sudo k3s kubectl` 在主機上跑（`ssh gh-self-runner-arm64@orb`，見 `inventories/local/hosts.yml` 的 `ansible_user` 與 `ansible_host`） |
 
 **改設定一律走「改 `group_vars` → PR 合併 → 在 Mac 上 dry-run → `make deploy-runner`」。** 不要在叢集裡直接 `kubectl edit` listener 的 ConfigMap 或 Deployment：下次跑 playbook 會被改回去。
@@ -56,7 +56,7 @@
    | --- | --- |
    | diff 裡有 ConfigMap `ci-listener-config` 或 Deployment `ci-listener` 的變更 | 正式跑會重建 listener（見下面） |
    | 停在 `Stop when a repo is public or its visibility is unknown` | 某個 repo 不是 private，或不帶憑證查 GitHub API 沒回 404 |
-   | 停在 `Stop when the pool does not fit in the quota` 或 `Stop when the pool exceeds the Pod count of the quota` | 硬上限加 listener 與探測放不進 quota |
+   | 停在 `Stop when the pool does not fit in the quota` 或 `Stop when the pool exceeds the Pod count of the quota` | 硬上限加 listener 與對帳放不進 quota |
    | 停在環境的檢查之一，例如 `Check that the environment has its group_vars file` | `ENV` 指的不是合法的環境，見 [preflight](troubleshooting.zh-TW.md#preflight) |
 
    停下來時照訊息處理，不要繞過。
@@ -71,7 +71,8 @@
 
 - `inventories/local/ci-runner.vault` 存在時，make 會加 `--ask-vault-pass`，playbook 一開始就問 `Vault password:`。`deploy_runner.yml` 在 Mac 上解密，PAT 只經 Ansible 的 SSH 連線送到主機，再經 stdin 交給 kubectl，不上命令列，也不寫成主機上的檔案。
 - 沒有加密檔、或加密檔裡沒有那一把時，退回環境變數 `CI_LISTENER_PAT`、`CI_PROBE_PAT`，再沒有就提示輸入（不回顯）。
-- 沒有 listener 的 PAT 就停下，什麼都不改。沒有探測的 PAT 時照常部署 listener，探測那一段印 `[SKIPPED]`，叢集裡已有的探測維持原狀。
+- 沒有 listener 的 PAT 就停下，什麼都不改。沒有探測的 PAT（對帳用的憑證）時照常部署 listener，對帳那一段印 `[SKIPPED]`，叢集裡已有的對帳維持原狀。
+- 每次部署，不管有沒有探測的 PAT，都會刪掉還留著的舊探測物件（`cronjob/ci-probe`、`secret/ci-probe-pat`、`serviceaccount/ci-probe`、`networkpolicy/ci-probe-egress`）。刪除失敗或超過 120 秒，部署會停在 `Delete the old probe CronJob, PAT Secret, service account and network policy`，見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#告警與對帳)。
 - 設定沒變而重跑時，兩個 Secret 仍算 changed：server-side apply 每次都算。
 - 主機的 sudo 要密碼時加 `ANSIBLE_ARGS=-K`。
 
@@ -86,7 +87,8 @@
    ```
 
    - `deployment.apps/ci-listener` 是 `1/1`。
-   - `cronjob.batch/ci-probe` 的 `SUSPEND` 是 `False`、`LAST SCHEDULE` 在 5 分鐘內。
+   - `cronjob.batch/ci-reconcile` 的 `SUSPEND` 是 `False`、`LAST SCHEDULE` 在 5 分鐘內。
+   - 沒有 `cronjob.batch/ci-probe`。
    - `ci-listener-<雜湊>` 是 `1/1 Running`，`RESTARTS` 沒有一直增加。
    - 有 job 在跑時會看到 `<repo>-push-<5 碼>` 或 `<repo>-pr-<5 碼>` 的 Pod；閒置時沒有 runner Pod 是正常的。
 2. listener 最近一小時做了什麼：
@@ -95,14 +97,15 @@
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=1h | grep -o '"event":"[a-z_]*"' | sort | uniq -c
    ```
 
-   正常時只有 `slot_granted`、`pod_created`、`job_started`、`job_completed`，偶爾有 `capacity_limit`；listener 剛啟動時另有 `listener_start` 與 `reconciled`。看到 `session_*`、`poll_failed`、`demand_*`、`pod_create_failed`、`pod_*_reclaimed`、`pod_retries_exhausted`，照 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節) 處理。每個事件的意思見 [stdout 事件](../spec/ci-runner.zh-TW.md#stdout-事件)。
-3. 每個 scale set 都連上了（listener 啟動時每個印一筆 `reconciled`）：
+   正常時有 `poll_ok`（每個 scale set 至少每 5 分鐘一筆）、`slot_granted`、`pod_created`、`job_started`、`job_completed`，偶爾有 `capacity_limit`；listener 剛啟動時另有 `listener_start` 與 `reconciled`。看到 `session_*`、`poll_failed`、`demand_*`、`job_start_overdue`、`pod_create_failed`、`pod_*_reclaimed`、`pod_retries_exhausted`，照 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節) 處理。每個事件的意思見 [stdout 事件](../spec/ci-runner.zh-TW.md#stdout-事件)。
+3. 每個 scale set 都連上了，也還在 poll（listener 啟動時每個 scale set 印一筆 `reconciled`，之後每個 scale set 至少每 5 分鐘印一筆 `poll_ok`，閒置時也一樣）：
 
    ```bash
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener | grep '"event":"reconciled"'
+   sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=10m | grep '"event":"poll_ok"' | grep -o '"scale_set":"[^"]*"' | sort | uniq -c
    ```
 
-   每個被服務的 repo 要有兩行，`scale_set` 是 `<repo>-push`、`<repo>-pr`。
+   第一個指令每個被服務的 repo 要有兩行，`scale_set` 是 `<repo>-push`、`<repo>-pr`。第二個指令印出同樣的 scale set，每個的次數至少 1。第二個輸出裡少了哪個 scale set，就是它沒在 poll，見 [Listener is not polling](troubleshooting.zh-TW.md#告警與對帳)。
 4. 名額上限有沒有被壓住：
 
    ```bash
@@ -110,24 +113,24 @@
    ```
 
    最後一行的 `usage_ok` 是 `true`，`to` 在 `capacityMin`（預設 2，`local` 1）與硬上限（預設 20，`local` 2）之間。`to` 停在 `capacityMin` 而且 `usage_ok` 是 `false`，代表 listener 讀不到節點使用率，見 [CI 排隊或並行數不對](troubleshooting.zh-TW.md#ci-排隊或並行數不對)。
-5. 最近一輪探測：
+5. 最近一次對帳：
 
    ```bash
-   job=$(sudo k3s kubectl -n ci-runners get jobs --sort-by=.metadata.creationTimestamp -o name | grep ci-probe | tail -1)
-   sudo k3s kubectl -n ci-runners logs "$job" | grep -E '"event":"probe_(sample|cycle)"'
+   job=$(sudo k3s kubectl -n ci-runners get jobs --sort-by=.metadata.creationTimestamp -o name | grep ci-reconcile | tail -1)
+   sudo k3s kubectl -n ci-runners logs "$job" | grep -E '"event":"reconcile_(cycle|gap)"'
    ```
 
-   每個 repo 一筆 `probe_sample`，`result` 是 `success`（`queue_seconds` 在幾十秒內）或 `covered`（最近 10 分鐘內那個 repo 已經有真實 job 在共用池上跑過，這一輪沒探測），最後一行 `probe_cycle` 的 `failed` 是 0。成功的探測 run 印完樣本就會被刪掉（`probe_run_deleted`），GitHub 的 Actions 列表上看不到是正常的；有 `probe_delete_failed` 只是沒刪成，不影響健康。這一輪還在跑時 log 可能還沒有 `probe_cycle`，等幾分鐘再看。
+   最後一行是一筆 `reconcile_cycle`，`repos` 等於被服務的 repo 數、`gaps` 是 0，而且沒有 `reconcile_gap`。`gaps` 等於 `repos` 通常是探測的 PAT 讀不到 Actions，見 [Reconcile is not running 或回報缺漏](troubleshooting.zh-TW.md#告警與對帳)。一次最多跑 240 秒；最近一個 Job 還在跑時 log 裡還沒有 `reconcile_cycle`，等幾分鐘再看。對帳只讀資料，所以被服務 repo 的 Actions 列表上什麼都不會出現。
 6. quota 用了多少：
 
    ```bash
    sudo k3s kubectl -n ci-runners describe resourcequota ci-runners
    ```
 
-   `pods` 的 Used 是「listener 1 個 + 探測 0 或 1 個 + 正在跑或 Pending 的 runner」，不會超過 Hard（預設 22，`local` 4；看 inventory 有沒有覆寫 `github_runner_quota_pods`）。
+   `pods` 的 Used 是「listener 1 個 + 對帳 0 或 1 個 + 正在跑或 Pending 的 runner」，不會超過 Hard（預設 22，`local` 4；看 inventory 有沒有覆寫 `github_runner_quota_pods`）。
 7. Grafana：照 [`deploy.zh-TW.md`](deploy.zh-TW.md#grafana) 開 Grafana。
-   - **Alerting → Alert rules** 的 `CI` 資料夾裡「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」是 Normal（「Job may be stuck (not implemented)」與「Queue time exceeds SLO」是 Paused，正常）。
-   - **Dashboards → CI → CI runner** 的「Probe success rate」是 100%。
+   - **Alerting → Alert rules** 的 `CI` 資料夾裡「Listener is not polling」「Runner Pods keep failing」「Runner cannot pick up jobs」「Listener cannot read the queue」「Reconcile is not running」「Runner Pod cannot be scheduled」是 Normal（「Job may be stuck (not implemented)」與「Queue time exceeds SLO」是 Paused，正常）。沒有叫「Probe is not running」的規則。
+   - **Dashboards → CI → CI runner** 的「Scale sets polling」列出每個 scale set，「Pool faults」是空的。
 8. GitHub 上（在 Mac 上）：
 
    ```bash
@@ -138,7 +141,7 @@
 
 ## 量排隊時間與 job 執行時間
 
-`scripts/ci_benchmark.py` 從 GitHub REST API 讀一個 repo 的 run 與 job，依 runner（共用池或 GitHub-hosted）與事件類別（push，包含 `workflow_dispatch`；或 pr）分開，印出排隊時間與 job 執行時間的 p50、p95 與樣本數。判斷規則跟探測一樣：job 唯一的 label 是 `<repo>-push` 或 `<repo>-pr` 才算跑在共用池，排隊時間是 job 的 `created_at` 到 `started_at`，而且要有 runner 接手才算開始（排隊中的 job，GitHub 也會填 `started_at`）。在 Mac 上跑：
+`scripts/ci_benchmark.py` 從 GitHub REST API 讀一個 repo 的 run 與 job，依 runner（共用池或 GitHub-hosted）與事件類別（push，包含 `workflow_dispatch`；或 pr）分開，印出排隊時間與 job 執行時間的 p50、p95 與樣本數。判斷規則跟對帳一樣：job 唯一的 label 是 `<repo>-push` 或 `<repo>-pr` 才算跑在共用池，排隊時間是 job 的 `created_at` 到 `started_at`，而且要有 runner 接手才算開始（排隊中的 job，GitHub 也會填 `started_at`）。在 Mac 上跑：
 
 ```bash
 GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \
@@ -146,15 +149,15 @@ GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \
 ```
 
 - 輸出不會出現 repo 名稱，只印 `--label` 的值，所以表格可以直接公開。
-- 被略過的 job、開始前就取消的 job、還沒跑完的 job 各有一欄計數，不會被丟掉。`ci-probe.yml` 的 run 不算進去，另外計數。
+- 被略過的 job、開始前就取消的 job、還沒跑完的 job 各有一欄計數，不會被丟掉。`ci-probe.yml` 的 run 不算進去，另外計數：v0.4.0 以前的歷史裡還有探測的合成 run。
 - 每個 run 只讀最新一次 attempt。一個時間範圍最多回傳 1000 個 run，超過時腳本會警告，請把範圍切小。
 - 分鐘數是每個 job 的執行時間無條件進位到整分鐘，跟 GitHub 計算 hosted job 費用的方式相同。共用池那一列代表同樣的執行時間放在 GitHub-hosted 上會算多少分鐘，不是實測的 hosted 執行時間。
 - `local` 量到的數字只能證明腳本能跑：那邊的 job 透過 Rosetta 執行。
 
-探測沒能對帳的時段，REST API 看不到。用同一個時間範圍在 Grafana 的 Explore 數：
+對帳沒讀到的時段，REST API 看不到。用同一個時間範圍在 Grafana 的 Explore 數（v0.4.0 以前的資料在 `container="probe"` 底下）：
 
 ```logql
-sum(count_over_time({namespace="ci-runners", container="probe"} | json | event="reconcile_gap" [$__range]))
+sum(count_over_time({namespace="ci-runners", container="reconcile"} | json | event="reconcile_gap" [$__range]))
 ```
 
 ## 調整並行數
@@ -241,25 +244,70 @@ listener 把 runner 映像的名稱與 tag 寫進 runner Pod 的環境變數 `GH
 `ci-scheduler/` 或 `images/ci-tools/Dockerfile` 有改時，照[部署或重新部署](#部署或重新部署)打包、dry-run、部署即可，tag 會自動換。在主機上確認：
 
 ```bash
-sudo k3s kubectl -n ci-runners get deployment/ci-listener cronjob/ci-probe -o wide
+sudo k3s kubectl -n ci-runners get deployment/ci-listener cronjob/ci-reconcile -o wide
 ```
 
 兩列的 `IMAGES` 都是新的 `gh-self-runner-tools:<12 碼>`，再照[確認健康](#確認健康)的第 2 到 5 步檢查。
+
+## 升級到 v0.4.0
+
+v0.4.0 拿掉了探測：原本對每個被服務的 repo 觸發 `ci-probe.yml` 的 CronJob `ci-probe`，換成唯讀的 CronJob `ci-reconcile`，只回報排隊時間。共用池的健康改看 listener 與對帳的事件。每個環境從舊版升到 v0.4.0 時做一次。全部在 Mac 上的 repo 根目錄跑，用已 merge 的 `main`，`v0.4.0` tag 或之後的版本。
+
+1. 在 GitHub 縮減探測的 PAT。到 **Settings → Developer settings → Personal access tokens → Fine-grained tokens**，把存在 `probe` 底下的那把 PAT 的 repository 權限改成只有 **Actions: Read-only** 與 **Metadata: Read-only**，或在被服務的 repo 上建一把只有這兩個權限的新 PAT。PAT 仍叫 `probe`，只改權限。
+
+   關鍵：部署不檢查權限。還留著 Actions 寫入的 PAT 照樣能用，這時叢集裡仍然放著一把能在被服務的 repo 建立 run 的 token。
+2. 只有 token 的值變了（例如建了新的 PAT）才要重新存：
+
+   ```bash
+   make ci-pat-store FOR=probe
+   ```
+
+   會印出 `Stored the probe PAT in inventories/local/ci-runner.vault. …`。存完更新 repo 以外的那份備份。
+
+   還沒驗證：在 GitHub 修改既有 fine-grained PAT 的權限後，token 的值是否不變。改完後 GitHub 給了新的 token，就當成值變了，照上面存起來。
+3. 環境的 inventory 有設下面這些變數，就從 `inventories/<環境>/host_vars/<主機>.yml` 或 `inventories/<環境>/group_vars/<環境>.yml` 刪掉。它們已經拿掉，留著也會被忽略：
+
+   | 變數 | 怎麼處理 |
+   | --- | --- |
+   | `github_runner_probe_timeout_minutes`、`github_runner_probe_skip_window_minutes`、`github_runner_probe_refs`、`github_runner_probe_default_ref` | 刪掉 |
+   | `github_runner_probe_resources` | 改名成 `github_runner_reconcile_resources`（鍵一樣）；留著舊名會被忽略，改用預設值 |
+
+   `github_runner_probe_pat` 不改名。
+4. 重新打包（工具映像裡的 `/probe` 換成了 `/reconcile`），再 dry-run 與部署：
+
+   ```bash
+   make deploy-bundle
+   make deploy-runner-check ENV=local
+   make deploy-runner ENV=local
+   ```
+
+   每個都以 `failed=0` 結束。正式部署在 `Delete the old probe CronJob, PAT Secret, service account and network policy` 會報 `changed`：它刪掉 `cronjob/ci-probe`、`secret/ci-probe-pat`、`serviceaccount/ci-probe` 與 `networkpolicy/ci-probe-egress`，**刪不掉就停下**，所以還會觸發 run 的 CronJob 不會在沒人發現的情況下留著（見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#告警與對帳)）。dry-run 會跳過這個 task。部署也會經由規則檔裡的 `deleteRules`，從 Grafana 刪掉舊的告警規則 `ci-runner-probe-failing`（「Runner cannot pick up jobs」）與 `ci-runner-probe-cycle-missing`（「Probe is not running」）；「Runner cannot pick up jobs」改用新的 uid `ci-runner-job-start-overdue`。
+5. 第 1 步建了新的 PAT，就到 GitHub 的 **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 刪掉舊的。
+6. 照[確認健康](#確認健康)檢查共用池。在主機上確認舊物件都不在了：
+
+   ```bash
+   sudo k3s kubectl -n ci-runners get cronjob,secret,serviceaccount,networkpolicy | grep ci-probe
+   ```
+
+   什麼都不印。
+7. 通知被服務的 repo：`.github/workflows/ci-probe.yml` 隨時可以刪掉。已經沒有東西觸發或讀它，不刪也沒關係。
+
+沒有探測的 PAT 時 listener 照樣部署，對帳那一段印 `[SKIPPED]`，「Reconcile is not running」會一直響到給了 PAT 為止；舊的探測物件不管怎樣都會刪。排隊時間的面板與「Queue time exceeds SLO」改讀 `container="reconcile"`，所以升級前的資料（在 `container="probe"` 底下）不會再出現在 dashboard 上；Loki 會保留 720 小時。
 
 ## 換 PAT
 
 第一次存、PAT 快到期，或懷疑外洩時做。每種情況步驟都一樣。
 
-**PAT 不要貼進聊天室、issue、筆記或任何會留存的地方。** 探測的 PAT 可以觸發與取消被服務 repo 的任何 workflow；listener 的 PAT 可以管理那些 repo 的 runner。
+**PAT 不要貼進聊天室、issue、筆記或任何會留存的地方。** listener 的 PAT 可以管理被服務 repo 的 runner；探測的 PAT 可以讀它們的 run 與 job（從沒縮減過的話還能做更多）。
 
 ### 兩把 PAT 的權限
 
-兩把都是 fine-grained PAT，在 repo 擁有者的帳號建，Repository access 只選被服務的 repo（`github_runner_repos` 裡的 repo）：
+兩把都是 fine-grained PAT，在 repo 擁有者的帳號建，Repository access 只選被服務的 repo（`github_runner_repos` 裡的 repo）。第二把是對帳用的憑證，沿用舊版的探測這個名字：
 
 | PAT | 加密檔裡的鍵 | 環境變數（沒有加密檔時） | 權限 | 放進叢集的 Secret |
 | --- | --- | --- | --- | --- |
 | listener | `listener` | `CI_LISTENER_PAT` | Administration：Read and write；Actions：Read-only | `ci-listener-pat` |
-| 探測 | `probe` | `CI_PROBE_PAT` | Actions：Read and write；Metadata：Read-only | `ci-probe-pat` |
+| 探測（給對帳用） | `probe` | `CI_PROBE_PAT` | Actions：Read-only；Metadata：Read-only | `ci-reconcile-pat` |
 
 ### 把 PAT 存進加密檔
 
@@ -302,8 +350,8 @@ git check-ignore inventories/local/ci-runner.vault
    sudo k3s kubectl -n ci-runners get pods -l app.kubernetes.io/component=listener
    ```
 
-   第一行跟第 2 步記下的不同，listener Pod 的 `AGE` 對得上剛才的部署時間。只換了探測的 PAT 時雜湊不變、listener 也不會重建，這是預期的。探測每一輪都是新的 Pod，下一輪就會用新的 PAT。
-6. 照[確認健康](#確認健康)的第 2、3、5 步確認：有新的 `reconciled`、listener 接得到 job，下一輪探測都是 `success`。
+   第一行跟第 2 步記下的不同，listener Pod 的 `AGE` 對得上剛才的部署時間。只換了探測的 PAT 時雜湊不變、listener 也不會重建，這是預期的。對帳每次都是新的 Pod，下一次就會用新的 PAT。
+6. 照[確認健康](#確認健康)的第 2、3、5 步確認：有新的 `reconciled`、listener 接得到 job，下一次對帳印出的 `reconcile_cycle` 的 `gaps` 是 0。
 7. 在 GitHub 的 **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 刪掉舊的 PAT。
 
 **第 7 步不能省：舊的備份裡還有舊 PAT 的密文，有 vault 密碼的人解得開。** 只有在 GitHub 撤銷，舊的 PAT 才會失效。第 5、6 步還沒確認 listener 重建、接得到 job 就撤銷，問題會晚一點才出現（`session_open_giving_up` 或 `poll_failed`，CI 一直排隊）。
@@ -398,9 +446,9 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
    ```
 
    `runner_name` 是 `GitHub Actions <數字>` 這類名稱。
-4. 照 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節) 查原因。修好之後照[確認健康](#確認健康)的第 1 到 4 步檢查 listener，再把 `CI_SELF_HOSTED` 改回 `true`，然後看下一輪探測。
+4. 照 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節) 查原因。修好之後照[確認健康](#確認健康)的第 1 到 4 步檢查 listener，再把 `CI_SELF_HOSTED` 改回 `true`，然後看下一個 job 在共用池上開始跑。
 
-**回退期間探測也跑在 `ubuntu-latest`，它的 `success` 證明不了共用池修好了**，「Runner cannot pick up jobs」告警也不會響。探測每輪還會花 GitHub-hosted 的分鐘數。
+**回退期間共用池收不到 job，所以「Runner cannot pick up jobs」與「Runner Pods keep failing」沒響，證明不了共用池修好了。**「Listener is not polling」與「Listener cannot read the queue」仍然反映 listener 的狀況。
 
 ### 讓 listener 立刻停止分名額
 
@@ -417,7 +465,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
    make remove-runner ENV=local
    ```
 
-   移除不用 PAT，不讀加密檔，也不問 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。接著印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。最後清 Grafana 裡 CI 的內容：先刪掉五條告警規則並確認 Grafana 已經沒有（最多等 2 分鐘），才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失（最多 1 分鐘）後刪空的 `CI` 資料夾。這一步放在最後，所以 Grafana 有狀況時共用池已經刪乾淨，修好 Grafana 之後重跑同一個指令就好。
+   移除不用 PAT，不讀加密檔，也不問 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。接著印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。最後清 Grafana 裡 CI 的內容：先刪掉八條告警規則（還在的話，連同兩個舊探測的 uid）並確認 Grafana 已經沒有（最多等 2 分鐘），才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失（最多 1 分鐘）後刪空的 `CI` 資料夾。這一步放在最後，所以 Grafana 有狀況時共用池已經刪乾淨，修好 Grafana 之後重跑同一個指令就好。
    - Grafana 不存在：印 `[WARNING]`，跳過這一段。
    - `CI` 資料夾裡還有別人放的東西：不刪資料夾，印 `[WARNING]`。
    - Grafana 還是沒有 sidecar 的舊版：停下來。先跑 `make deploy-observability ENV=local` 升級，再重跑 `make remove-runner ENV=local`。
@@ -430,7 +478,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
    sudo k3s kubectl -n monitoring get configmap grafana-dashboard-ci-runner grafana-alert-ci-runner
    ```
 
-   每個指令都回 `Error from server (NotFound)`。Grafana 裡也沒有 `CI` 資料夾與那五條規則（經 [`deploy.zh-TW.md`](deploy.zh-TW.md#grafana) 的 port-forward 看 Alerting → Alert rules）。namespace 停在 `Terminating` 超過幾分鐘就停下來查，**不要手動拿掉 finalizer**。
+   每個指令都回 `Error from server (NotFound)`。Grafana 裡也沒有 `CI` 資料夾與那八條規則（經 [`deploy.zh-TW.md`](deploy.zh-TW.md#grafana) 的 port-forward 看 Alerting → Alert rules）。namespace 停在 `Terminating` 超過幾分鐘就停下來查，**不要手動拿掉 finalizer**。
 4. 刪 GitHub 上的 scale set：請 repo admin 到每個被服務 repo 的 **Settings → Actions → Runners**，刪掉 `<repo>-push` 與 `<repo>-pr`（這個畫面還沒實測，以 GitHub 實際的按鈕為準）。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在清單上。
 5. 在 GitHub 的 **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 刪掉兩把 PAT，再刪掉 Mac 上的 `inventories/local/ci-runner.vault` 與它的備份。**Secret 刪掉不代表 PAT 失效。**
 
