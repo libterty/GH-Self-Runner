@@ -32,17 +32,22 @@ func (c *Controller) pollOK(s *setState) {
 	c.log("poll_ok", "scale_set", s.ss.Name, "assigned", s.stats.TotalAssignedJobs, "running", s.stats.TotalRunningJobs)
 }
 
-// trackAssigned remembers when each job was first assigned.
-func (c *Controller) trackAssigned(s *setState, id int64) {
+// trackAssigned remembers when each job was first assigned. A job without an
+// ID could never be matched to its start, so it is not tracked: a possible
+// missed job_start_overdue, never a false one.
+func (c *Controller) trackAssigned(s *setState, id string) {
+	if id == "" {
+		return
+	}
 	if s.pending == nil {
-		s.pending = map[int64]*assignment{}
+		s.pending = map[string]*assignment{}
 	}
 	if _, ok := s.pending[id]; !ok {
 		s.pending[id] = &assignment{at: c.deps.Now()}
 	}
 }
 
-// checkStartOverdue logs job_start_overdue for each runner request that was
+// checkStartOverdue logs job_start_overdue for each job that was
 // assigned at least startOverdueAfter ago and neither started nor completed,
 // and again every startOverdueRepeat while it keeps waiting.
 func (c *Controller) checkStartOverdue() {
@@ -56,7 +61,7 @@ func (c *Controller) checkStartOverdue() {
 				continue
 			}
 			a.reported = now
-			c.log("job_start_overdue", "scale_set", s.ss.Name, "request_id", id, "waited_seconds", int(now.Sub(a.at).Seconds()))
+			c.log("job_start_overdue", "scale_set", s.ss.Name, "job_id", id, "waited_seconds", int(now.Sub(a.at).Seconds()))
 		}
 	}
 }

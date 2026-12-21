@@ -114,8 +114,8 @@ type setState struct {
 	// lastPollOK is when poll_ok was last logged (zero: never).
 	lastPollOK time.Time
 	// pending holds the jobs assigned to this scale set that no runner has
-	// started or finished yet, by runner request id.
-	pending map[int64]*assignment
+	// started or finished yet, by job ID.
+	pending map[string]*assignment
 }
 
 // Controller is not safe for concurrent use; Run is the only goroutine that
@@ -416,7 +416,7 @@ func (c *Controller) rebuildQueue() {
 // HandleMessage applies one batch of events from a scale set, then settles.
 func (c *Controller) HandleMessage(ctx context.Context, s *setState, m *source.Message) {
 	for _, j := range m.Assigned {
-		c.trackAssigned(s, j.RunnerRequestID)
+		c.trackAssigned(s, j.JobID)
 	}
 	if m.Stats != nil {
 		if d := m.Stats.TotalAssignedJobs - s.stats.TotalAssignedJobs; d > 0 {
@@ -432,12 +432,12 @@ func (c *Controller) HandleMessage(ctx context.Context, s *setState, m *source.M
 		s.endFailureStreak() // a runner really took a job: Pods work
 	}
 	for _, j := range m.Started {
-		delete(s.pending, j.RunnerRequestID)
-		c.log("job_started", "scale_set", s.ss.Name, "runner", j.RunnerName, "request_id", j.RunnerRequestID)
+		delete(s.pending, j.JobID)
+		c.log("job_started", "scale_set", s.ss.Name, "runner", j.RunnerName, "job_id", j.JobID)
 	}
 	for _, j := range m.Completed {
-		delete(s.pending, j.RunnerRequestID)
-		c.log("job_completed", "scale_set", s.ss.Name, "runner", j.RunnerName, "request_id", j.RunnerRequestID, "result", j.Result)
+		delete(s.pending, j.JobID)
+		c.log("job_completed", "scale_set", s.ss.Name, "runner", j.RunnerName, "job_id", j.JobID, "result", j.Result)
 		c.deleteRunnerPod(ctx, s, j.RunnerName)
 	}
 	c.Settle(ctx)

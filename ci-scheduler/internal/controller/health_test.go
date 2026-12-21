@@ -12,11 +12,11 @@ import (
 
 func (e *env) pollOK(name string) { e.c.pollOK(e.set(name)) }
 
-func (e *env) assign(name string, ids ...int64) {
+func (e *env) assign(name string, ids ...string) {
 	e.t.Helper()
 	m := &source.Message{ID: 1}
 	for _, id := range ids {
-		m.Assigned = append(m.Assigned, source.RunnerJob{RunnerRequestID: id})
+		m.Assigned = append(m.Assigned, source.RunnerJob{JobID: id})
 	}
 	e.c.HandleMessage(context.Background(), e.set(name), m)
 }
@@ -103,7 +103,7 @@ func TestRunLogsNoPollOKWhilePollsFail(t *testing.T) {
 func TestJobStartOverdueLogsAfterTenMinutesAndRepeatsWhileStuck(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 2)
 	e.setup()
-	e.assign("a-push", 42)
+	e.assign("a-push", "j42")
 	e.advance(startOverdueAfter - time.Second)
 	e.c.checkStartOverdue()
 	if n := e.count("job_start_overdue"); n != 0 {
@@ -114,14 +114,14 @@ func TestJobStartOverdueLogsAfterTenMinutesAndRepeatsWhileStuck(t *testing.T) {
 	if n := e.count("job_start_overdue"); n != 1 {
 		t.Fatalf("job_start_overdue = %d at 10 minutes, want 1\n%s", n, e.logs)
 	}
-	if !strings.Contains(e.logs.String(), `"event":"job_start_overdue","scale_set":"a-push","request_id":42,"waited_seconds":600`) {
-		t.Fatalf("job_start_overdue must carry scale_set, request_id and waited_seconds\n%s", e.logs)
+	if !strings.Contains(e.logs.String(), `"event":"job_start_overdue","scale_set":"a-push","job_id":"j42","waited_seconds":600`) {
+		t.Fatalf("job_start_overdue must carry scale_set, job_id and waited_seconds\n%s", e.logs)
 	}
 	// Still stuck: nothing more until startOverdueRepeat has passed, so the
 	// 15-minute alert window always holds an event while the job waits.
 	e.advance(startOverdueRepeat - time.Second)
 	e.c.checkStartOverdue()
-	e.assign("a-push", 42) // re-queued: still the same request
+	e.assign("a-push", "j42") // re-queued: still the same request
 	e.c.checkStartOverdue()
 	if n := e.count("job_start_overdue"); n != 1 {
 		t.Fatalf("job_start_overdue = %d before the repeat interval, want 1\n%s", n, e.logs)
@@ -131,7 +131,7 @@ func TestJobStartOverdueLogsAfterTenMinutesAndRepeatsWhileStuck(t *testing.T) {
 	if n := e.count("job_start_overdue"); n != 2 {
 		t.Fatalf("job_start_overdue = %d after the repeat interval, want 2\n%s", n, e.logs)
 	}
-	if !strings.Contains(e.logs.String(), `"request_id":42,"waited_seconds":1200`) {
+	if !strings.Contains(e.logs.String(), `"job_id":"j42","waited_seconds":1200`) {
 		t.Fatalf("the repeat must carry the time since the first assignment\n%s", e.logs)
 	}
 	if startOverdueRepeat >= 15*time.Minute {
@@ -142,9 +142,9 @@ func TestJobStartOverdueLogsAfterTenMinutesAndRepeatsWhileStuck(t *testing.T) {
 func TestJobStartOverdueKeepsTheFirstAssignmentTimeOnRequeue(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 2)
 	e.setup()
-	e.assign("a-push", 42)
+	e.assign("a-push", "j42")
 	e.advance(startOverdueAfter - time.Minute)
-	e.assign("a-push", 42)
+	e.assign("a-push", "j42")
 	e.advance(time.Minute)
 	e.c.checkStartOverdue()
 	if n := e.count("job_start_overdue"); n != 1 {
@@ -155,12 +155,12 @@ func TestJobStartOverdueKeepsTheFirstAssignmentTimeOnRequeue(t *testing.T) {
 func TestJobStartOverdueIsSilentWhenStartedOrCompletedFirst(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 2)
 	e.setup()
-	e.assign("a-push", 1, 2)
+	e.assign("a-push", "j1", "j2")
 	e.c.HandleMessage(context.Background(), e.set("a-push"), &source.Message{
-		ID: 2, Started: []source.RunnerJob{{RunnerRequestID: 1, RunnerName: "r1"}},
+		ID: 2, Started: []source.RunnerJob{{JobID: "j1", RunnerName: "r1"}},
 	})
 	e.c.HandleMessage(context.Background(), e.set("a-push"), &source.Message{
-		ID: 3, Completed: []source.RunnerJob{{RunnerRequestID: 2, RunnerName: "r2", Result: "succeeded"}},
+		ID: 3, Completed: []source.RunnerJob{{JobID: "j2", RunnerName: "r2", Result: "succeeded"}},
 	})
 	e.advance(startOverdueAfter + time.Minute)
 	e.c.checkStartOverdue()
@@ -175,7 +175,7 @@ func TestJobStartOverdueIsSilentWhenStartedOrCompletedFirst(t *testing.T) {
 func TestJobStartOverdueForgetsEverythingWhenNothingIsAssigned(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 2)
 	e.setup()
-	e.assign("a-push", 1, 2)
+	e.assign("a-push", "j1", "j2")
 	e.message("a-push", 0, 0)
 	if n := len(e.set("a-push").pending); n != 0 {
 		t.Fatalf("pending = %d after TotalAssignedJobs reached 0, want 0", n)
@@ -184,5 +184,44 @@ func TestJobStartOverdueForgetsEverythingWhenNothingIsAssigned(t *testing.T) {
 	e.c.checkStartOverdue()
 	if n := e.count("job_start_overdue"); n != 0 {
 		t.Fatalf("job_start_overdue = %d, want 0\n%s", n, e.logs)
+	}
+}
+
+// A started job keeps counting in TotalAssignedJobs while it runs, so only the
+// JobStarted message can end its wait. GitHub sends runnerRequestId 0 there; a
+// job that runs longer than startOverdueAfter must still not be reported.
+func TestJobStartOverdueIsSilentForALongRunningJob(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 2, 2)
+	e.setup()
+	e.c.HandleMessage(context.Background(), e.set("a-push"), &source.Message{
+		ID: 1, Stats: &source.Stats{TotalAssignedJobs: 1},
+		Assigned: []source.RunnerJob{{JobID: "j1"}},
+	})
+	e.c.HandleMessage(context.Background(), e.set("a-push"), &source.Message{
+		ID: 2, Stats: &source.Stats{TotalAssignedJobs: 1, TotalRunningJobs: 1},
+		Started: []source.RunnerJob{{JobID: "j1", RunnerName: "r1"}},
+	})
+	e.advance(startOverdueAfter + startOverdueRepeat)
+	e.c.checkStartOverdue()
+	if n := e.count("job_start_overdue"); n != 0 {
+		t.Fatalf("job_start_overdue = %d for a job that started and is still running, want 0\n%s", n, e.logs)
+	}
+	if !strings.Contains(e.logs.String(), `"event":"job_started","scale_set":"a-push","runner":"r1","job_id":"j1"`) {
+		t.Fatalf("job_started must carry job_id\n%s", e.logs)
+	}
+}
+
+// A message without a job ID cannot be matched to its start, so it is not
+// tracked: a possible missed alert, never a false one.
+func TestJobStartOverdueIgnoresAssignmentsWithoutAJobID(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 2, 2)
+	e.setup()
+	e.c.HandleMessage(context.Background(), e.set("a-push"), &source.Message{
+		ID: 1, Stats: &source.Stats{TotalAssignedJobs: 1}, Assigned: []source.RunnerJob{{}},
+	})
+	e.advance(startOverdueAfter)
+	e.c.checkStartOverdue()
+	if n := e.count("job_start_overdue"); n != 0 {
+		t.Fatalf("job_start_overdue = %d for an assignment without a job ID, want 0\n%s", n, e.logs)
 	}
 }

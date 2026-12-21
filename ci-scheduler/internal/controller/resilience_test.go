@@ -124,7 +124,7 @@ func TestStartedJobEndsTheFailureStreak(t *testing.T) {
 	e.c.Settle(ctx)
 	e.c.HandleMessage(ctx, e.set("a-pr"), &source.Message{
 		ID: 2, Stats: &source.Stats{TotalAssignedJobs: 2, TotalRunningJobs: 1},
-		Started: []source.RunnerJob{{RunnerRequestID: 1, RunnerName: "x"}},
+		Started: []source.RunnerJob{{JobID: "j1", RunnerName: "x"}},
 	})
 	if got := e.set("a-pr").failures; got != 0 {
 		t.Fatalf("failures = %d, want 0 after a runner really started a job", got)
