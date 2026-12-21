@@ -1,5 +1,5 @@
 ---
-status: "confirmed"
+status: "implemented"
 ---
 
 # PRD: Remove the probe's workflow dispatch; take pool health from the pool side only
@@ -22,7 +22,7 @@ status: "confirmed"
 | Listener PAT loses Actions read on one repository | Probe keeps passing (it uses its own PAT); nothing alerts today | "Listener cannot read the queue" fires within 20 minutes |
 | GitHub-side assignment problem for one repository while idle | Probe times out | Not detected until a real job queues |
 
-Note: the probe also stops spending runner time and API calls on idle repositories, and the known gap where a probe round longer than 5 minutes made `concurrencyPolicy: Forbid` skip a reconcile window (`docs/spec/ci-runner.md#queue-time-and-availability-probe`) goes away, because the reconcile no longer waits behind probe rounds.
+Note: the probe also stops spending runner time and API calls on idle repositories, and the known gap where a probe round longer than 5 minutes made `concurrencyPolicy: Forbid` skip a reconcile window (`docs/spec/ci-runner.md#queue-time-reconcile`) goes away, because the reconcile no longer waits behind probe rounds.
 
 ## 2. Non-goals
 - Not doing: any synthetic job in a served repository, at any frequency, including idle-only variants.
