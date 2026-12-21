@@ -528,7 +528,7 @@ def test_the_examples_keep_self_hosted_jobs_harmless() -> None:
 
 def test_the_probe_template_is_gone_and_the_readme_says_it_may_be_deleted() -> None:
     """Nothing dispatches ci-probe.yml since the probe was removed; the README tells served repos
-    they may delete their copy (docs/prd/2026-12-21-remove-probe-dispatch.md, D7)."""
+    they may delete their copy (docs/prd/__ARCHIVED__/2026-12-21-remove-probe-dispatch.md, D7)."""
     assert not (EXAMPLES / "ci-probe.yml").exists()
     for name in ("README.md", "README.zh-TW.md"):
         readme = (EXAMPLES / name).read_text(encoding="utf-8")

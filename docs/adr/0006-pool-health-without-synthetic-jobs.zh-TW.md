@@ -53,7 +53,7 @@ CronJob `ci-probe` 每 5 分鐘對每個被服務的 repo 用 `workflow_dispatch
 
 ### Confirmation
 
-Go 的防護測試在加回 `Dispatch` 的 `ci-scheduler/` 副本上會失敗；對帳在 HTTP 測試伺服器上收到任何非 `GET` 請求就失敗；controller 測試鎖住 `poll_ok` 與 `job_start_overdue`；`tests/test_ci_runner_alerts.py` 預期剛好八個 uid 與兩筆 `deleteRules`。升級後在 `local` 檢查 [PRD](../prd/2026-12-21-remove-probe-dispatch.md) 的驗收條件：四個舊探測物件都不在，用只有兩項讀取權限的 PAT 時 `reconcile_cycle` 回報 `gaps: 0`，listener 縮到 0 個 25 分鐘時「Listener is not polling」會響、10 分鐘則不響。現在的行為寫在 [`ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md#量排隊時間與-runner-能不能接-job) 與 [`observability.zh-TW.md`](../spec/observability.zh-TW.md#ci-的告警與-dashboard)。
+Go 的防護測試在加回 `Dispatch` 的 `ci-scheduler/` 副本上會失敗；對帳在 HTTP 測試伺服器上收到任何非 `GET` 請求就失敗；controller 測試鎖住 `poll_ok` 與 `job_start_overdue`；`tests/test_ci_runner_alerts.py` 預期剛好八個 uid 與兩筆 `deleteRules`。升級後在 `local` 檢查 [PRD](../prd/__ARCHIVED__/2026-12-21-remove-probe-dispatch.md) 的驗收條件：四個舊探測物件都不在，用只有兩項讀取權限的 PAT 時 `reconcile_cycle` 回報 `gaps: 0`，listener 縮到 0 個 25 分鐘時「Listener is not polling」會響、10 分鐘則不響。現在的行為寫在 [`ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md#排隊時間的對帳) 與 [`observability.zh-TW.md`](../spec/observability.zh-TW.md#ci-的告警與-dashboard)。
 
 ## Pros and Cons of the Options
 
@@ -82,5 +82,5 @@ Go 的防護測試在加回 `Dispatch` 的 `ci-scheduler/` 副本上會失敗；
 
 ## More Information
 
-* PRD：[`2026-12-21-remove-probe-dispatch.md`](../prd/2026-12-21-remove-probe-dispatch.md)，含健康告警表與取捨表。
+* PRD：[`2026-12-21-remove-probe-dispatch.md`](../prd/__ARCHIVED__/2026-12-21-remove-probe-dispatch.md)，含健康告警表與取捨表。
 * [ADR-0005](0005-grafana-sidecars-owned-by-the-runner-role.zh-TW.md) 說明告警規則怎麼進 Grafana、怎麼移除；裡面提到的五條規則與「Probe is not running」是當時的紀錄。

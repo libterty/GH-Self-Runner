@@ -1,4 +1,4 @@
-{# Read-only queue-time reconcile (docs/spec/ci-runner.md#queue-time-and-availability-probe; ci-scheduler/cmd/reconcile). Parameter: github_runner_tools_image.
+{# Read-only queue-time reconcile (docs/spec/ci-runner.md#queue-time-reconcile; ci-scheduler/cmd/reconcile). Parameter: github_runner_tools_image.
       - ServiceAccount ci-reconcile: no token mounted; the program only talks to GitHub, not to the kube API.
       - CronJob ci-reconcile: one round every 5 minutes; it only reads the Actions API (it dispatches nothing and creates no run) and prints the queue time of the jobs that
           started in the lookback window as JSON to stdout.

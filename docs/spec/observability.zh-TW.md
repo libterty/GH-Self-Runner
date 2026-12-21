@@ -18,7 +18,7 @@
 | release（helm release） | helm 在叢集裡記錄的一次安裝。release 的紀錄一律用 helm 預設的 Secret driver。 |
 | 收斂（converge） | 每次跑都把每個 release 調到 `versions.yml` 釘的 chart 版本與這個 role 產生的 values；已經一致時不動。 |
 | dashboard | `roles/github_runner/files/ci-runner-dashboard.json` 這份 JSON。`github_runner` 把它放進 ConfigMap，Grafana 的 dashboard sidecar 收進去。目前只有一份，uid 是 `ci-runner`。在 Grafana UI 改了存不回去。 |
-| CI dashboard | `ci-runner` 這份 dashboard。只查 Loki：`ci-runners` 裡 job 的排隊時間、探測成功率與 `queue_seconds`、`job_cancelled_before_start` 的數量、每個 repo 的名額，加上告警清單。資料是 listener 與探測印到 stdout 的 JSON 事件。目標行為：探測的面板換成看 listener 與對帳事件的面板，資料來自 listener 與對帳；見 [CI 的告警與 dashboard](#ci-的告警與-dashboard)。`[planned: 2026-12-21-remove-probe-dispatch]` |
+| CI dashboard | `ci-runner` 這份 dashboard。只查 Loki：`ci-runners` 裡 job 的排隊時間、有在 poll 的 scale set、共用池的故障、`job_cancelled_before_start` 的數量、listener 重啟與對帳缺漏、每個 repo 的名額，加上告警清單。資料是 listener 與對帳印到 stdout 的 JSON 事件；見 [CI 的告警與 dashboard](#ci-的告警與-dashboard)。 |
 | 告警規則（alert rules） | Jinja 範本 `roles/github_runner/templates/ci-runner-alerts.yaml.j2`，render 出來是 Grafana 的 file provisioning 格式。`github_runner` 用 `github_runner_repos` render 之後放進 ConfigMap，Grafana 的告警 sidecar 收進去。 |
 | sidecar | Grafana chart 的兩個 k8s-sidecar container，一個收 dashboard、一個收告警。兩個都是原生 sidecar，只收 `monitoring` 裡帶指定 label 的 ConfigMap（見[Grafana 的 dashboard 與告警 sidecar](#grafana-的-dashboard-與告警-sidecar)）。 |
 
@@ -133,69 +133,53 @@ dashboard JSON 的寫法：
 
 ### CI 的告警與 dashboard
 
-共用池的量測（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#量排隊時間與-runner-能不能接-job)）由 Grafana 評估告警。規則在 `roles/github_runner/templates/ci-runner-alerts.yaml.j2`，由 `deploy_runner.yml` render 後放進 Grafana：
+共用池的量測（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#排隊時間的對帳)）由 Grafana 評估告警。規則在 `roles/github_runner/templates/ci-runner-alerts.yaml.j2`，由 `deploy_runner.yml` render 後放進 Grafana：
 
 - 規則群組 `ci-runner` 放在 `CI` 資料夾，每 1 分鐘評估一次，`for: 0s`。
 - 不設 contact point，不寄信、不送 Slack；狀態只在 Grafana 的告警頁與 API（`/api/prometheus/grafana/api/v1/alerts`）看得到。**沒有人打開告警頁，就等於沒有告警。**
 - 資料來源只有 Loki（`{namespace="ci-runners"}` 的 JSON 事件）。
-- 查不到資料（No Data）與查詢失敗都會進入 Firing。**No Data 設成 Normal 的話，探測停了、log 沒進 Loki，告警都會顯示正常。**
+- 查不到資料（No Data）與查詢失敗都會進入 Firing。**No Data 設成 Normal 的話，listener 或對帳停了、log 沒進 Loki，告警都會顯示正常。**
 - 查詢用的事件名稱與欄位由 `tests/ci_events.py` 鎖住，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#stdout-事件)。
-- 事件只從印它的 container 讀：探測的事件限定 `container="probe"`，listener 的事件限定 `container="listener"`。**runner Pod 的 stdout 是 job 的輸出，不限定 container 的話，job 印一行假的 JSON 就能觸發或壓掉告警。** 暫停中的 `ci-runner-job-stuck` 還沒有限定 container，它的說明寫著取消暫停前要補上。
-  目標行為：對帳的事件限定 `container="reconcile"`，listener 的事件限定 `container="listener"`，沒有任何規則讀 `container="probe"`。`[planned: 2026-12-21-remove-probe-dispatch]`
+- 事件只從印它的 container 讀：對帳的事件限定 `container="reconcile"`，listener 的事件限定 `container="listener"`，沒有任何規則讀 `container="probe"`。**runner Pod 的 stdout 是 job 的輸出，不限定 container 的話，job 印一行假的 JSON 就能觸發或壓掉告警。** 暫停中的 `ci-runner-job-stuck` 還沒有限定 container，它的說明寫著取消暫停前要補上。
+
+規則群組裡有八條規則，前五條是看 listener 與對帳事件的健康規則：
 
 | uid | 標題 | 狀態 | 什麼時候 Firing |
-|---|---|---|---|
-| `ci-runner-probe-failing` | Runner cannot pick up jobs | 啟用 | 每個 repo 各自判斷：15 分鐘內（約 3 輪探測）沒有任何一筆 `probe_sample` 的 `result` 是 `success` 或 `covered`。某個 repo 完全沒有樣本也算，即使其他 repo 正常：規則替 `github_runner_repos` 的每個 repo 各補一條值為 0 的 series，不靠 No Data |
-| `ci-runner-probe-cycle-missing` | Probe is not running | 啟用 | 20 分鐘內沒有任何 `probe_cycle`：CronJob 沒跑、映像沒匯入，或 log 沒進 Loki |
-| `ci-runner-job-stuck` | Job may be stuck (not implemented) | 暫停 | 10 分鐘內出現 `job_stuck`。目前沒有程式印這個事件 |
-| `ci-runner-pod-unschedulable` | Runner Pod cannot be scheduled | 啟用 | 15 分鐘內出現 `pod_unschedulable`：有 runner Pod 因為節點放不下，停在 Pending 超過 30 分鐘。沒有事件時查詢回 0 |
-| `ci-runner-queue-slo` | Queue time exceeds SLO | 暫停 | `job_queue_time` 的 1 小時 p95（依 repo、事件類型、優先級）超過門檻。門檻要等累積兩週的資料才訂，現在的 0 只是占位，取消暫停前必須（MUST）改掉 |
-
-> **`ci-runner-probe-failing` 補 0 的 repo 在部署時從 `github_runner_repos` 產生，加減被服務的 repo 不用改規則。** 補 0 的 series 少了某個 repo 的話，那個 repo 沒有樣本時 series 直接消失，告警不會響，而且不會有任何錯誤。`tests/test_ci_runner_alerts.py` 用幾份範例 repo 清單 render 範本，確認每個 repo 都有補 0 的 series。
-
-「Runner cannot pick up jobs」的 15 分鐘與「Probe is not running」的 20 分鐘是暫定值。
-
-dashboard `ci-runner`（`roles/github_runner/files/ci-runner-dashboard.json`）只查 Loki，內容有：job 排隊時間的 p95 與 p50（依 repo、事件類型、優先級）；選定時間範圍內的 p95 與 job 數；探測成功率（`success` 加 `covered` 占全部樣本的比例；分子用同一個 repo 的全部樣本乘 0 補齊，所以全部失敗時顯示 0%，那段時間完全沒有探測樣本才是無資料）；探測的 `queue_seconds`（只算 `success`）；依結果分的探測失敗數（不含 `success` 與 `covered`）；`job_cancelled_before_start` 的數量；每個 repo 的名額（`repo_slots` 的佔用與上限），以及因為 repo 上限沒分到名額的次數（`slot_repo_capped`）；最後是告警清單。
-
-**目標行為：不靠探測的健康告警** `[planned: 2026-12-21-remove-probe-dispatch]`
-
-規則群組的資料夾、評估間隔、`for: 0s`、`noDataState` 與 `execErrState` 跟上面一樣。群組裡有八條規則，其中五條是看 listener 與對帳事件的健康規則。`[planned: 2026-12-21-remove-probe-dispatch]`
-
-| uid | 標題 | 狀態 | 什麼時候響 |
 |---|---|---|---|
 | `ci-runner-listener-not-polling` | Listener is not polling | 啟用 | 每個 scale set 分開算：20 分鐘內來自 `container="listener"` 的 `poll_ok` 少於 1 筆。健康的 listener 至少每 5 分鐘印一筆 `poll_ok`，閒著時也一樣。涵蓋 listener 當掉或被縮到 0、session 一直開不起來、scale set 從沒完成對帳，以及 log 沒進 Loki |
 | `ci-runner-pod-retries-exhausted` | Runner Pods keep failing | 啟用 | 每個 scale set 分開算：15 分鐘內至少一筆 `pod_retries_exhausted`，代表 runner Pod 連續失敗 3 次；之後 listener 不再替這個 scale set 建 Pod，直到有 runner 開始跑 job |
 | `ci-runner-job-start-overdue` | Runner cannot pick up jobs | 啟用 | 每個 scale set 分開算：15 分鐘內至少一筆 `job_start_overdue`，代表有 job 已經指派 10 分鐘卻沒有 runner 開始跑 |
 | `ci-runner-demand-read-failing` | Listener cannot read the queue | 啟用 | 每個 repo 分開算：20 分鐘內 `demand_read_failed` 達到這段時間讀佇列次數的四分之三，次數由模板依 `demandInterval` 算出（預設 15 秒：80 次，60 筆觸發；`30s`：30 筆；`1m`：15 筆），不論間隔多長，都代表約 15 分鐘幾乎一直失敗。`demandInterval` 只能是整數秒或整數分鐘、最多 `5m`，否則部署在改任何東西之前就停下。`demand_rate_limited` 不算 |
 | `ci-runner-reconcile-missing` | Reconcile is not running | 啟用 | 20 分鐘內來自 `container="reconcile"` 的 `reconcile_cycle` 少於 1 筆（連續漏了 4 次）：CronJob 沒跑、每次都撞到期限、映像沒匯入，或 log 沒進 Loki |
-| `ci-runner-job-stuck` | Job may be stuck (not implemented) | 暫停 | 不變 |
-| `ci-runner-pod-unschedulable` | Runner Pod cannot be scheduled | 啟用 | 不變 |
-| `ci-runner-queue-slo` | Queue time exceeds SLO | 暫停 | 不變，查詢改成 `container="reconcile"` |
+| `ci-runner-job-stuck` | Job may be stuck (not implemented) | 暫停 | 10 分鐘內出現 `job_stuck`。目前沒有程式印這個事件 |
+| `ci-runner-pod-unschedulable` | Runner Pod cannot be scheduled | 啟用 | 15 分鐘內出現 `pod_unschedulable`：有 runner Pod 因為節點放不下，停在 Pending 超過 30 分鐘。沒有事件時查詢回 0 |
+| `ci-runner-queue-slo` | Queue time exceeds SLO | 暫停 | 來自 `container="reconcile"` 的 `job_queue_time` 的 1 小時 p95（依 repo、事件類型、優先級）超過門檻。門檻要等累積兩週的資料才訂，現在的 0 只是占位，取消暫停前必須（MUST）改掉 |
 
-- 規則 1 與 4 在部署時依 `github_runner_repos` 替每個 scale set 或每個 repo 補一條 0：規則 1 用 scale set 名稱（`<scaleSetPrefix><repo 名稱>-push` 與 `<scaleSetPrefix><repo 名稱>-pr`），規則 4 用每個 `url` 取出的 `owner/name`。**哪個 scale set 或 repo 沒補到 0，它什麼都沒印時就會整條消失，告警永遠不響，也不會有任何錯誤。** `tests/test_ci_runner_alerts.py` 用 2 個 repo 的範例清單 render 模板，預期規則 1 有 4 條 0、規則 4 有 2 條。規則 2 與 3 健康時跟其他規則一樣回 0。`[planned: 2026-12-21-remove-probe-dispatch]`
-- 表上的門檻都是暫定，在正式主機上跑兩週後重新檢討。`[planned: 2026-12-21-remove-probe-dispatch]`
-- listener 中斷約 10 分鐘後自己恢復（2026-12-20 在 `local` 看到的狀況：兩段各約 10 分鐘內重啟 9 次）時，規則 1、3、4、5 都不響；規則 2 只有在這段期間 runner Pod 連續失敗 3 次才響。listener 縮到 0 個 replica 25 分鐘時，每個 scale set 的規則 1 都會響，listener 恢復 poll 後 10 分鐘內回到 Normal。還沒驗證（見[驗證到哪裡](#驗證到哪裡)）。`[planned: 2026-12-21-remove-probe-dispatch]`
-- listener 的 `reconciled`、`listener_start`、`session_conflict_retry`、`poll_failed`、`slot_granted`、`reconcile_gap` 與 `pod_create_failed` 不發告警，只放在 dashboard 上。理由見 [ADR-0006](../adr/0006-pool-health-without-synthetic-jobs.zh-TW.md)。`[planned: 2026-12-21-remove-probe-dispatch]`
+- 規則 1 與 4 在部署時依 `github_runner_repos` 替每個 scale set 或每個 repo 補一條 0：規則 1 用 scale set 名稱（`<scaleSetPrefix><repo 名稱>-push` 與 `<scaleSetPrefix><repo 名稱>-pr`），規則 4 用每個 `url` 取出的 `owner/name`。所以加減被服務的 repo 不用改規則。**哪個 scale set 或 repo 沒補到 0，它什麼都沒印時就會整條消失，告警永遠不響，也不會有任何錯誤。** `tests/test_ci_runner_alerts.py` 用 2 個 repo 的範例清單 render 模板，預期規則 1 有 4 條 0、規則 4 有 2 條。規則 2 與 3 健康時跟其他規則一樣回 0。
+- 五條健康規則的門檻都是暫定，在正式主機上跑兩週後重新檢討。
+- listener 中斷約 10 分鐘後自己恢復（2026-12-20 在 `local` 看到的狀況：兩段各約 10 分鐘內重啟 9 次）時，規則 1、3、4、5 都不響；規則 2 只有在這段期間 runner Pod 連續失敗 3 次才響。listener 縮到 0 個 replica 25 分鐘時，每個 scale set 的規則 1 都會響，listener 恢復 poll 後 10 分鐘內回到 Normal。還沒驗證（見[驗證到哪裡](#驗證到哪裡)）。
+- listener 的 `reconciled`、`listener_start`、`session_conflict_retry`、`poll_failed`、`slot_granted`、`reconcile_gap` 與 `pod_create_failed` 不發告警，只放在 dashboard 上。理由見 [ADR-0006](../adr/0006-pool-health-without-synthetic-jobs.zh-TW.md)。
 
-用到探測事件的規則與面板，以及換成什麼：`[planned: 2026-12-21-remove-probe-dispatch]`
+dashboard `ci-runner`（`roles/github_runner/files/ci-runner-dashboard.json`）只查 Loki，內容有：job 排隊時間的 p95 與 p50（依 repo、事件類型、優先級）；選定時間範圍內的 p95 與 job 數；有在 poll 的 scale set（每個 scale set 的 `poll_ok` 數量）；共用池的故障（每個 scale set 的 `job_start_overdue`、`pod_retries_exhausted`、`pod_create_failed`、`pod_failed_reclaimed` 與 `pod_pending_reclaimed` 數量）；`job_cancelled_before_start` 的數量與選定範圍內的總數；listener 重啟（`listener_start`）與對帳缺漏（每個 repo 的 `reconcile_gap`）；每個 repo 的名額（`repo_slots` 的佔用與上限），以及因為 repo 上限沒分到名額的次數（`slot_repo_capped`）；最後是告警清單。排隊時間與取消的面板讀 `container="reconcile"`；v0.4.0 以前記在 `container="probe"` 底下的資料不顯示，Loki 保留 720 小時。沒有任何查詢用到 `probe_*` 事件。
 
-| 原本 | 用到 | 之後 |
+v0.4.0 跟著探測一起拿掉的規則與面板，以及換成什麼：
+
+| 原本 | 用到 | 現在 |
 |---|---|---|
 | 規則 `ci-runner-probe-failing`「Runner cannot pick up jobs」 | `probe_sample` | 拿掉。由規則 1、2、3 取代，標題移給規則 3 |
 | 規則 `ci-runner-probe-cycle-missing`「Probe is not running」 | `probe_cycle` | 拿掉。由規則 5 取代，它也是對帳唯一的存活訊號 |
-| 面板「Probe success rate」 | `probe_sample` | 拿掉。新面板「Scale sets polling」：每個 scale set 的 `poll_ok` 數量 |
+| 面板「Probe success rate」 | `probe_sample` | 拿掉。由面板「Scale sets polling」取代 |
 | 面板「Probe queue_seconds」 | `probe_sample` | 拿掉，不補：它量的是合成 job 從觸發到開始的時間；真實 job 的排隊時間在排隊時間的面板 |
-| 面板「Probe failures (by result)」 | `probe_sample` | 拿掉。新面板「Pool faults」：每個 scale set 的 `job_start_overdue`、`pod_retries_exhausted`、`pod_create_failed`、`pod_failed_reclaimed` 與 `pod_pending_reclaimed` 數量 |
+| 面板「Probe failures (by result)」 | `probe_sample` | 拿掉。由面板「Pool faults」取代 |
 | 面板「How to read this」 | 文字提到 `probe_sample` | 改寫成不提探測 |
-| 三個排隊時間面板、兩個 `job_cancelled_before_start` 面板與規則 `ci-runner-queue-slo` | `container="probe"` 的 `job_queue_time`、`job_cancelled_before_start` | 查詢不變，改成 `container="reconcile"`。`container="probe"` 底下的舊資料不顯示；Loki 保留 720 小時 |
-| （無） | | 新面板「Listener restarts and reconcile gaps」：`listener_start` 的數量，以及每個 repo 的 `reconcile_gap` 數量 |
+| 三個排隊時間面板、兩個 `job_cancelled_before_start` 面板與規則 `ci-runner-queue-slo` | `container="probe"` 的 `job_queue_time`、`job_cancelled_before_start` | 查詢不變，改成 `container="reconcile"` |
+| （無） | | 新面板「Listener restarts and reconcile gaps」 |
 
-- 兩個舊 uid 列在規則檔的 `deleteRules`，部署時會從 Grafana 刪掉；**規則離開檔案時 Grafana 不會刪掉已經 provision 的規則**，不列的話，名稱帶探測的規則會一直留著。刪不存在的規則不會失敗。`[planned: 2026-12-21-remove-probe-dispatch]`
-- dashboard 沒有任何查詢用到 `probe_*` 事件。`[planned: 2026-12-21-remove-probe-dispatch]`
+- 兩個舊 uid 列在規則檔的 `deleteRules`，部署時會從 Grafana 刪掉；**規則離開檔案時 Grafana 不會刪掉已經 provision 的規則**，不列的話，名稱帶探測的規則會一直留著。刪不存在的規則不會失敗。
 
-**接受的取捨：沒有合成 job，沒有真實 job 的被服務 repo 就沒有端到端的訊號。** `[planned: 2026-12-21-remove-probe-dispatch]`
+**接受的取捨：沒有合成 job，沒有真實 job 的被服務 repo 就沒有端到端的訊號。**
 
-| 狀況 | 有探測時 | 這次改動之後 |
+| 狀況 | 有探測時（v0.4.0 以前） | 現在 |
 |---|---|---|
 | 所有 repo 都閒著時共用池壞掉 | 「Runner cannot pick up jobs」在 15 到 20 分鐘內響 | 要等真實 job 排隊才有告警；壞掉後第一個真實 job 會卡住，規則 2 或 3 在它被指派後 10 到 25 分鐘響 |
 | listener 掛掉或保不住 session | 探測逾時，15 到 20 分鐘內告警 | 「Listener is not polling」在 20 分鐘內響，閒著時也一樣 |
@@ -215,10 +199,9 @@ dashboard 與告警規則的生命週期由 `roles/github_runner` 管，跟共�
 
 **移除（`github_runner_state: absent`）**：等共用池的物件都刪掉之後才做，所以 Grafana 有狀況時不會擋住共用池的移除。每一步都可以重跑。順序是「刪規則、確認、才刪 ConfigMap」：
 
-1. 先在告警 sidecar 裡問 Grafana 這五條規則還在不在（唯讀，`--check` 也會查）。都沒了（例如重跑移除）就跳過第 2、3 步，不再建一份只有 `deleteRules` 的 ConfigMap 又刪掉，所以第二次跑是 `changed=0`。
-2. 把告警 ConfigMap 換成只有 `deleteRules`（`apiVersion: 1`、五個 uid、`orgId: 1`）的那一份。名稱、label、資料鍵都不變，sidecar 換掉同一個檔案並 reload，Grafana 就刪掉規則。**Grafana 在檔案消失時不會刪 provisioning 建的規則，只有 `deleteRules` 會刪。** 刪不存在的規則不會失敗。uid 從規則檔讀，不另外寫一份。
+1. 先在告警 sidecar 裡問 Grafana 這些規則還在不在（唯讀，`--check` 也會查）。uid 是規則群組裡的八條規則，加上規則檔最上層 `deleteRules` 列的兩個舊探測 uid；部署後兩個舊 uid 已經不在，算是已刪除。都沒了（例如重跑移除）就跳過第 2、3 步，不再建一份只有 `deleteRules` 的 ConfigMap 又刪掉，所以第二次跑是 `changed=0`。
+2. 把告警 ConfigMap 換成只有 `deleteRules`（`apiVersion: 1`、第 1 步的十個 uid、`orgId: 1`）的那一份。名稱、label、資料鍵都不變，sidecar 換掉同一個檔案並 reload，Grafana 就刪掉規則。**Grafana 在檔案消失時不會刪 provisioning 建的規則，只有 `deleteRules` 會刪。** 刪不存在的規則不會失敗。uid 從規則檔讀，不另外寫一份。
 
-目標行為：移除時從規則檔的規則群組與最上層的 `deleteRules` 讀 uid，所以第 1 到 3 步涵蓋八條規則加上兩個舊的探測 uid；部署後兩個舊 uid 已經不在，算是已刪除。`[planned: 2026-12-21-remove-probe-dispatch]`
 3. 在告警 sidecar 裡打 Grafana 的 API，確認每條規則的 `GET /api/v1/provisioning/alert-rules/<uid>` 都回 404。還有規則在就每 5 秒重試，最多 24 次（2 分鐘），之後失敗。
 4. 確認之後，才刪告警 ConfigMap，再刪 dashboard ConfigMap。已經不在的不算變更。
 5. 等 provider 把 dashboard 刪掉（`GET /api/dashboards/uid/ci-runner` 回 404；每 5 秒一次、最多 12 次）。
@@ -236,7 +219,7 @@ dashboard 與告警規則的生命週期由 `roles/github_runner` 管，跟共�
 
 NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一個 namespace 的連線。
 
-共用池的 listener 與探測不連 `monitoring`：它們只把 JSON 事件印到 stdout，由 Alloy 收 Pod 的 log 送進 Loki。所以 `monitoring` 沒有放行 `ci-runners` 的規則。runner Pod 的 egress 規則也擋掉整個叢集網段，連不到 Loki（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#runner-pod-的網路)）。目標行為：取代探測的對帳也一樣。`[planned: 2026-12-21-remove-probe-dispatch]`
+共用池的 listener 與對帳不連 `monitoring`：它們只把 JSON 事件印到 stdout，由 Alloy 收 Pod 的 log 送進 Loki。所以 `monitoring` 沒有放行 `ci-runners` 的規則。runner Pod 的 egress 規則也擋掉整個叢集網段，連不到 Loki（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#runner-pod-的網路)）。
 
 `kubectl port-forward` 不經過 NetworkPolicy。Grafana 只有 admin 一個帳號，看得到所有 namespace 的 log。之後要開更多帳號時，先重新評估權限。
 
@@ -272,7 +255,7 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 | Grafana 的 Deployment 與 sidecar 的名稱 | `grafana`、`grafana-init-sc-dashboard`、`grafana-init-sc-alerts` | chart 14.7.1 取的名字；`github_runner` 套用前確認、移除時 `kubectl exec` 進去；`tests/test_lgtm_charts.py` 對照 render 的結果 |
 | sidecar 的 Role | `grafana-sidecar`（`lgtm_grafana_sidecar_role`），只有 `configmaps` 的 `get`、`list`、`watch` | `observability_fs` 建；chart 的 RoleBinding 指到它（`rbac.useExistingRole`） |
 | log 的 label | `namespace`、`pod`、`container` | `alloy.yaml.j2` 加；告警規則與 dashboard 查 |
-| 事件的名稱與欄位 | 見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#stdout-事件) | listener 與探測印；告警規則與 dashboard 查；`tests/ci_events.py` 鎖住。目標行為：改由 listener 與對帳印。`[planned: 2026-12-21-remove-probe-dispatch]` |
+| 事件的名稱與欄位 | 見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#stdout-事件) | listener 與對帳印；告警規則與 dashboard 查；`tests/ci_events.py` 鎖住 |
 
 ## 限制
 
@@ -296,4 +279,6 @@ NetworkPolicy `same-namespace-only` 讓 `monitoring` 的每個 Pod 只收同一�
 - **在 `local` 驗過的（2026-12-18）**：三個 release 部署成功；兩個原生 sidecar 先同步完，Grafana 才啟動（冷啟動時告警 sidecar 要 1 到 2 分多鐘，整個 Pod 約 5 分鐘才 Ready，startupProbe 因此給 5 分鐘）；`rbac.useExistingRole` 的 Role 夠 sidecar 讀 ConfigMap，Grafana 的 ServiceAccount 在 `ci-runners`、`monitoring`、`kube-system`、`default` 都讀不到 Secret，chart 舊的 ClusterRole 已經不在；從舊版升級時 sidecar 認領了既有的 dashboard ConfigMap，dashboard 只有一份；五條告警規則載入、health 是 `ok`，探測恢復後原本 firing 的兩條自己解除；Alloy 收到 `ci-runners` 的事件，dashboard 有資料；`make remove-runner` 在原生 sidecar 裡跑 `grafana_api.py`，`deleteRules` 刪掉五條規則（每條都是 404），dashboard 在 ConfigMap 刪除後消失。資料夾用 API 刪得掉，但當時 provider 寫死資料夾，30 秒內又被建回來，所以改成由 annotation 決定資料夾。改完重新部署後：dashboard 只有一份、在 `CI` 資料夾，跟五條告警規則在同一個資料夾；移除後資料夾、dashboard、規則都是 0，隔 40 秒（超過 provider 的重掃週期）仍然沒有被建回來；第二次 `make remove-runner` 是 `changed=0`。完整的 `make deploy-site ENV=local` 與第二次執行記錄在 [`k3s-host.zh-TW.md`](k3s-host.zh-TW.md#驗證到哪裡)。
 - **在 `local` 驗過的（2026-12-19）**：Grafana 不存在、或還是舊版（沒有 sidecar）時的移除。Grafana 解除安裝後（`helm uninstall grafana`），`make remove-runner ENV=local` 印出沒有 Grafana 可清理的警告，刪掉共用池與留下的兩份 ConfigMap，結果是 `failed=0`；第二次跑是 `changed=0`。舊版用 `helm upgrade --reuse-values --set sidecar.alerts.enabled=false --set sidecar.dashboards.enabled=false` 模擬：`make remove-runner` 停下，訊息是「Run make deploy-observability ENV=<env> to upgrade Grafana first, then rerun make remove-runner」；`make deploy-observability` 升級了 release（`changed=1`），兩個 sidecar 回來了；之後 `make remove-runner` 跑過、`changed=0`，再跑一次還是 `changed=0`。有人直接在線上的 Deployment 拿掉 sidecar、沒動 release 時就不一樣：`make deploy-observability` 比對的是 release 的 values，不是線上的 Deployment，所以回報 `changed=0`、不會把 sidecar 補回來，`make remove-runner` 會一直停下（修法見 [`troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md#觀測元件)）。
 - **還沒驗的**：改成資料夾 annotation 之後重新部署是否 `changed=0`；Pod 重建後 positions 從上次的位置接著讀；`lgtm_resources` 是 Alloy 還收 metric 與 trace 時量的，只收 log 之後的用量要重量（`local` 已經先把 Loki 與 Alloy 縮到 512Mi）；sidecar 的 100m、128Mi 與等待的次數是推估值；`lgtm_limits` 與 `lgtm_min_free_gb` 沒有量測依據。
-- **還沒驗證（目標行為）**：升級後在 `local` 上，Grafana 的 API 查不到 uid `ci-runner-probe-failing` 或 `ci-runner-probe-cycle-missing` 的規則；每條新規則的 health 都是 `ok`，沒有真實 job 的情況下 30 分鐘後五條健康規則都是 Normal；listener 縮到 0 個 replica 25 分鐘時，驗證 repo 的兩個 scale set 都觸發「Listener is not polling」，調回 1 個後 10 分鐘內回到 Normal，只縮 10 分鐘則不響；dashboard 的查詢都不回錯誤，包括三個新面板。`[planned: 2026-12-21-remove-probe-dispatch]`
+- **在 `local` 驗過的（2026-12-21）**，v0.4.0 升級後（`make deploy-runner ENV=local`，`main` 的 952fb6f）：Grafana 的 provisioning API 列出八個 CI 規則 uid（`ci-runner-job-stuck`、`ci-runner-queue-slo`、`ci-runner-pod-unschedulable`、`ci-runner-listener-not-polling`、`ci-runner-pod-retries-exhausted`、`ci-runner-job-start-overdue`、`ci-runner-demand-read-failing`、`ci-runner-reconcile-missing`），狀態都是 inactive、health 都是 `ok`；`ci-runner-probe-failing` 與 `ci-runner-probe-cycle-missing` 回 404。listener 替兩個 scale set 印的 `poll_ok` 相隔 5 分鐘，對帳印出 `gaps: 0` 的 `reconcile_cycle`（[`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#在-local-實際驗證過的)）。
+- **還沒驗證（v0.4.0）**：規則 1 到 5 真的響。沒有製造故障：listener 縮到 0 個 replica 25 分鐘時的「Listener is not polling」（以及只縮 10 分鐘時不響）、真實 `job_start_overdue` 引發的「Runner cannot pick up jobs」、真實 `pod_retries_exhausted` 引發的「Runner Pods keep failing」、拿掉 listener PAT 的 Actions 讀取時的「Listener cannot read the queue」、停掉 CronJob 時的「Reconcile is not running」。查詢、門檻、補 0 的 series 與 container 限定由 `tests/test_ci_runner_alerts.py` 鎖住，事件由 controller 與對帳的測試鎖住。也還沒驗證：沒有真實 job 時五條健康規則在 30 分鐘內一直是 Normal。
+- **已驗證（v0.4.0，`local`，2026-12-21）**：八條 CI 規則在 05:2x 與 07:55 都是 inactive、health `ok`；07:55 那次是在一個 job 於同一個 scale set 上跑了 12 分鐘之後，也就是 b2ecd87 改用 job ID 追蹤之前會讓「Runner cannot pick up jobs」響的情況。dashboard 的 12 個面板在最近 3 小時的範圍都正常顯示，沒有查詢錯誤；排隊時間、scale set 輪詢、名額與 listener 重啟有資料，Pod 故障與取消沒有事件，顯示 No data。`docs/images/dashboard.png` 就是這時截的，repo 名稱換成 `example/repo`。

@@ -53,7 +53,7 @@ Chosen option: "Pool-side signals only", because it is the only option that crea
 
 ### Confirmation
 
-The Go guard test fails on a copy of `ci-scheduler/` that re-adds `Dispatch`; a reconcile test against an HTTP test server fails on any non-`GET` request; controller tests lock `poll_ok` and `job_start_overdue`; `tests/test_ci_runner_alerts.py` expects exactly the eight uids and the two `deleteRules` entries. On `local`, after the upgrade, the acceptance criteria of [the PRD](../prd/2026-12-21-remove-probe-dispatch.md) are checked: the four old probe objects are gone, `reconcile_cycle` reports `gaps: 0` with a PAT that shows only the two read permissions, and "Listener is not polling" fires for a 25-minute scale-down but not a 10-minute one. The current behavior is in [`ci-runner.md`](../spec/ci-runner.md#queue-time-and-availability-probe) and [`observability.md`](../spec/observability.md#ci-alerts-and-dashboard).
+The Go guard test fails on a copy of `ci-scheduler/` that re-adds `Dispatch`; a reconcile test against an HTTP test server fails on any non-`GET` request; controller tests lock `poll_ok` and `job_start_overdue`; `tests/test_ci_runner_alerts.py` expects exactly the eight uids and the two `deleteRules` entries. On `local`, after the upgrade, the acceptance criteria of [the PRD](../prd/__ARCHIVED__/2026-12-21-remove-probe-dispatch.md) are checked: the four old probe objects are gone, `reconcile_cycle` reports `gaps: 0` with a PAT that shows only the two read permissions, and "Listener is not polling" fires for a 25-minute scale-down but not a 10-minute one. The current behavior is in [`ci-runner.md`](../spec/ci-runner.md#queue-time-reconcile) and [`observability.md`](../spec/observability.md#ci-alerts-and-dashboard).
 
 ## Pros and Cons of the Options
 
@@ -82,5 +82,5 @@ The Go guard test fails on a copy of `ci-scheduler/` that re-adds `Dispatch`; a 
 
 ## More Information
 
-* PRD: [`2026-12-21-remove-probe-dispatch.md`](../prd/2026-12-21-remove-probe-dispatch.md), with the health-alert table and the trade-off table.
+* PRD: [`2026-12-21-remove-probe-dispatch.md`](../prd/__ARCHIVED__/2026-12-21-remove-probe-dispatch.md), with the health-alert table and the trade-off table.
 * [ADR-0005](0005-grafana-sidecars-owned-by-the-runner-role.md) is how the alert rules reach Grafana and are removed; its mention of five rules and "Probe is not running" is historical.

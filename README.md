@@ -6,7 +6,7 @@ A shared pool of self-hosted GitHub Actions runners on a single Linux host. From
 
 The listener is written in this repository (`ci-scheduler/`). It uses GitHub's official `actions/scaleset` client to register two scale sets for each served repository (`<repo>-push` and `<repo>-pr`) and hands out slots based on node usage and a cap per repository. Each job gets its own runner Pod, which runs that one job and is then deleted. The Python in this repository is tests and tooling only; there is no application.
 
-![The CI runner dashboard in Grafana over 50 minutes: job queue time p95 around 50 seconds by event type and priority, one repository's held slots moving between 0, 1 and 2 against its cap of 2, a probe success rate of 100%, and the probe's queue seconds](docs/images/dashboard.png)
+![The CI runner dashboard in Grafana over 3 hours: job queue time p95 between 20 and 32 seconds by event type and priority, both scale sets of one repository reporting poll_ok every 5 minutes, the repository's held slots moving between 0 and 1 against its cap of 2, and two listener starts with no reconcile gaps](docs/images/dashboard.png)
 
 Four panels of the `CI runner` dashboard on the `local` environment, 2026-12-19 22:45 to 23:35 (UTC+8). The repository name is replaced with `example/repo`.
 
