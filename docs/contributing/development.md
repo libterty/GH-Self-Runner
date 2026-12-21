@@ -70,7 +70,7 @@ CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs the same 
 - A draft pull request runs no jobs. Marking it ready for review triggers one full run.
 - The only required check is `ci-ok`, which aggregates the other jobs.
 
-A second workflow, [`.github/workflows/compatibility.yml`](../../.github/workflows/compatibility.yml), deploys for real. It runs on pull requests that change roles, inventories, images, `ci-scheduler/`, scripts, playbooks or the `Makefile`, and on pushes to `main`:
+A second workflow, [`.github/workflows/compatibility.yml`](../../.github/workflows/compatibility.yml), deploys for real. It runs on pull requests that change roles, inventories, images, `ci-scheduler/`, scripts, playbooks, the `Makefile` or `ansible.cfg`, and on pushes to `main`:
 
 - `linux` (about 10 minutes): a GitHub-hosted `ubuntu-24.04` runner deploys k3s and the observability stack to itself from scratch (`inventories/ci/`), deploys both again and fails unless the second run reports `changed=0`, checks every `monitoring` Pod is `Ready` and `Guaranteed`, and dry-runs the shared pool without a PAT. The job summary records the kernel, AppArmor, cgroup, CPU, memory and free disk.
 - `macos` (about 4 minutes): `make test` the way a Mac without docker runs it, then `make ansible-check`.

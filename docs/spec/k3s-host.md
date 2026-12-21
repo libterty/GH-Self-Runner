@@ -300,7 +300,7 @@ A dry-run on a host without k3s still needs a built `bundle/`. `tests/test_check
 
 ### Compatibility workflow
 
-`.github/workflows/compatibility.yml` deploys to a fresh native amd64 host on every relevant change. It runs on pull requests that are not drafts, pushes to `main` and `workflow_dispatch`, only when a path under `roles/`, `group_vars/`, `inventories/`, `images/`, `ci-scheduler/` or `scripts/`, a playbook at the root, the `Makefile` or the workflow itself changed. A newer push to the same ref cancels the older run. It uses no secret and has only `contents: read`.
+`.github/workflows/compatibility.yml` deploys to a fresh native amd64 host on every relevant change. It runs on pull requests that are not drafts, pushes to `main` and `workflow_dispatch`, only when a path under `roles/`, `group_vars/`, `inventories/`, `images/`, `ci-scheduler/` or `scripts/`, a playbook at the root, the `Makefile`, `ansible.cfg` or the workflow itself changed. A newer push to the same ref cancels the older run. It uses no secret and has only `contents: read`.
 
 | Job | Runner | What it checks |
 |---|---|---|

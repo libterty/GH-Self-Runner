@@ -300,7 +300,7 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 
 ### 相容性 workflow
 
-`.github/workflows/compatibility.yml` 在相關檔案改動時，部署到一台全新的原生 amd64 主機。它在非草稿的 PR、push 到 `main` 與 `workflow_dispatch` 時跑，而且只有 `roles/`、`group_vars/`、`inventories/`、`images/`、`ci-scheduler/`、`scripts/` 底下的路徑、根目錄的 playbook、`Makefile` 或這個 workflow 本身有改才跑。同一個 ref 有新的 push 時，會取消舊的 run。它不用任何 secret，權限只有 `contents: read`。
+`.github/workflows/compatibility.yml` 在相關檔案改動時，部署到一台全新的原生 amd64 主機。它在非草稿的 PR、push 到 `main` 與 `workflow_dispatch` 時跑，而且只有 `roles/`、`group_vars/`、`inventories/`、`images/`、`ci-scheduler/`、`scripts/` 底下的路徑、根目錄的 playbook、`Makefile`、`ansible.cfg` 或這個 workflow 本身有改才跑。同一個 ref 有新的 push 時，會取消舊的 run。它不用任何 secret，權限只有 `contents: read`。
 
 | job | runner | 檢查什麼 |
 |---|---|---|

@@ -793,6 +793,7 @@ COMPAT_PATHS = [
     "scripts/**",
     "*.yml",
     "Makefile",
+    "ansible.cfg",
     ".github/workflows/compatibility.yml",
 ]
 
