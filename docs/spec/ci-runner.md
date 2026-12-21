@@ -2,7 +2,7 @@
 
 # Shared pool of self-hosted CI runners
 
-This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one private validation repository, in one environment, `local`. The repository also ships the example environment `server`, which has not been deployed ([valid environments](k3s-host.md#what-makes-an-environment-valid)).
+This page covers the shared pool itself: the listener in the k3s namespace `ci-runners`, the runner Pods it creates on demand, and the probe CronJob. It describes how they are deployed, how jobs are scheduled and counted against slots, permissions, isolation, scaling, upgrades, fallback and removal; how a served repository switches between the shared pool and GitHub-hosted runners; and how the listener and probe PATs are encrypted on the administrator's Mac and handed to a deployment. Today the pool serves one private validation repository, in one environment, `local`. The repository also ships the example environment `server`, which has not been deployed ([valid environments](k3s-host.md#what-makes-an-environment-valid)). Target behavior: the probe CronJob is replaced by the read-only reconcile CronJob `ci-reconcile`, and no component of the pool creates, cancels, re-runs or deletes a workflow run in a served repository. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [`k3s-host.md`](k3s-host.md). Alloy, Loki, Grafana, and the CI alert rules and dashboard (deployed and removed by the `github_runner` role) are in [`observability.md`](observability.md#ci-alerts-and-dashboard), together with [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content). Operating steps are in [`../operations/runner-pool.md`](../operations/runner-pool.md) and [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); the reasons behind the design are in [`../adr/`](../adr/). Workflow templates for served repositories are in [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.md).
 
@@ -11,6 +11,8 @@ The host, k3s, kubelet Memory QoS, bundling and the airgap image import are in [
 A served repository opts in with one repository variable, `CI_SELF_HOSTED`. Its jobs then target one of two runner scale sets that the listener registers for it on GitHub: one for `push` and `workflow_dispatch`, one for everything else. The listener is a single Deployment that holds a session with every scale set, reads the queue through the GitHub REST API, and decides which scale set gets the next free slot: push before pull request, with an aging rule so pull requests do not wait forever, and a cap per repository. When GitHub assigns a job, the listener creates a one-job runner Pod from a fixed template and deletes it when the job ends. The number of slots follows node usage between a minimum and a hard max.
 
 Runner Pods run as non-root with no capabilities, no Kubernetes credentials and no access to the cluster, the host or the LAN; an admission policy locks the Pod template the listener may create. A probe CronJob checks every 5 minutes that each repository can still get a job onto a runner and reports the real queue time of jobs on the pool. All numbers are JSON events on stdout, which Grafana reads from Loki.
+
+Target behavior: there is no probe and no synthetic job in any served repository. The reconcile CronJob `ci-reconcile` reports the real queue time of jobs every 5 minutes with read-only GitHub requests, and the pool's health alerts come from listener and reconcile events only. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 ## Key terms
 
@@ -32,11 +34,12 @@ Runner Pods run as non-root with no capabilities, no Kubernetes credentials and 
 | Switch | `CI_SELF_HOSTED`, a repository variable of the served repository. When it is `true`, that repository's jobs run on the shared pool; with any other value, or unset, they all run on `ubuntu-latest`. |
 | Repository admin | Someone with admin permission on a repository on GitHub: they can change repository variables and manage scale sets. Not the same as the administrator (the person who runs playbooks on the Mac and has sudo on the host). |
 | Listener PAT | The GitHub credential the listener uses, in the Secret `ci-listener-pat`. A fine-grained PAT covering only the served repositories: Administration write (create scale sets, open sessions, issue JIT configs) and Actions read (query queued jobs through REST). |
-| Probe PAT | The GitHub credential the probe CronJob uses, in the Secret `ci-probe-pat`. A separate fine-grained PAT covering only the served repositories: Actions write and Metadata read. |
+| Probe PAT | The GitHub credential the probe CronJob uses, in the Secret `ci-probe-pat`. A separate fine-grained PAT covering only the served repositories: Actions write and Metadata read. Target behavior: it becomes the reconcile's credential, in the Secret `ci-reconcile-pat`, with read-only permissions; see [Where the PATs come from](#where-the-pats-come-from). `[planned: 2026-12-21-remove-probe-dispatch]` |
 | PAT vault file | `inventories/<env>/ci-runner.vault`: the listener and probe PATs, encrypted as a whole file with ansible-vault, with only the keys `listener` and `probe`. **Not under version control** (`.gitignore` blocks it); it lives only on the administrator's Mac and must be backed up separately. The vault password is only on the Mac too. |
-| Probe | The CronJob `ci-probe`, one round every 5 minutes: for each repository in turn it dispatches `ci-probe.yml` (`workflow_dispatch`) to measure whether a runner can take a job, and the same Pod then reconciles the queue time of real jobs. The program is `ci-scheduler/cmd/probe`. |
+| Probe | The CronJob `ci-probe`, one round every 5 minutes: for each repository in turn it dispatches `ci-probe.yml` (`workflow_dispatch`) to measure whether a runner can take a job, and the same Pod then reconciles the queue time of real jobs. The program is `ci-scheduler/cmd/probe`. Target behavior: replaced by the reconcile. `[planned: 2026-12-21-remove-probe-dispatch]` |
+| Reconcile | The CronJob `ci-reconcile`, one run every 5 minutes: it lists the runs and jobs of every served repository with `GET` requests only and prints the queue time of real jobs for the previous clock-aligned 5-minute window. It dispatches nothing. The program is `ci-scheduler/cmd/reconcile`. `[planned: 2026-12-21-remove-probe-dispatch]` |
 | Runner image | `gh-self-runner-runner:<runner version>-<12-character hash>`. Built on the official `ghcr.io/actions/actions-runner` (pinned by the digest of its linux/amd64 manifest), with `git`, `make`, `python3`, `perl`, `libxml2-utils` (`xmllint`), `jq` and shellcheck 0.11.0 from the official release added, and sudo removed. The Dockerfile is in `images/ci-runner/`, built by `bundle.yml`. |
-| Tools image | `gh-self-runner-tools:<12-character hash>`, distroless static nonroot, holding the two binaries `/listener` and `/probe`. The Dockerfile is in `images/ci-tools/`, built by `bundle.yml`. |
+| Tools image | `gh-self-runner-tools:<12-character hash>`, distroless static nonroot, holding the two binaries `/listener` and `/probe`. The Dockerfile is in `images/ci-tools/`, built by `bundle.yml`. Target behavior: the two binaries are `/listener` and `/reconcile`. `[planned: 2026-12-21-remove-probe-dispatch]` |
 
 ## How it works
 
@@ -53,6 +56,8 @@ A served repository switches with `CI_SELF_HOSTED`:
 | `probe` in `ci-probe.yml` | Same as above (`workflow_dispatch`, so `<repo>-push`) | `ubuntu-latest` |
 | `selftest` in `runner-selftest.yml` | `<repo>-push` (ignores the switch) | `<repo>-push` |
 
+Target behavior: the `probe` row goes away. Nothing dispatches or reads `ci-probe.yml`, and a served repository may delete its copy at any time after the upgrade; deleting it is not required. `[planned: 2026-12-21-remove-probe-dispatch]`
+
 - How to write `runs-on` (from `examples/consumer-workflows/ci-probe.yml`, with the placeholder repository `example-repo`; a real repository only changes the scale set names):
 
   ```yaml
@@ -62,6 +67,8 @@ A served repository switches with `CI_SELF_HOSTED`:
   ```
 
   **The mapping from event to scale set lives in the served repository's workflow, and the listener cannot check it: if it is wrong, the job still runs, only in the other class, and nothing reports an error.**
+
+  Target behavior: `examples/consumer-workflows/ci-probe.yml` is removed; the expression above is the pattern a served repository writes in its own workflows. `[planned: 2026-12-21-remove-probe-dispatch]`
 - **CI only**: jobs on a runner **MUST NOT** deploy or use `sudo`. Runners share the cluster with the pool; once a deployment step can run on a runner, the runner needs cluster admin rights and the isolation is gone.
 - Jobs on a runner reference no secrets, and their effective `permissions` contain no `write`. A secret used there would be available to pull requests from branches of the same repository, which hands it to every repository admin.
 - No workflow is triggered by `pull_request_target` or `workflow_run`. Both run with the base branch's permissions; combined with self-hosted runners, they give pull request code more permission than the pull request itself has.
@@ -94,6 +101,12 @@ GIVEN `bundle/` holds the runner image and the tools image, WHEN the administrat
 - `make deploy-runner-check` and `make deploy-site-check` run `--check --diff`: they do not read the vault file, do not prompt for PATs, do not create Secrets, and only list the objects that would be created or changed. Without a PAT, `gh-self-runner/pat-sha256` keeps the value of the listener running in the cluster, so the diff does not show a listener recreate for that reason.
 - There is no registration token: the listener creates runners on demand with JIT configs.
 
+Target behavior: `[planned: 2026-12-21-remove-probe-dispatch]`
+
+- Right after step 7, the deploy deletes the probe objects of earlier versions from `ci-runners`: `cronjob/ci-probe`, `secret/ci-probe-pat`, `serviceaccount/ci-probe` and `networkpolicy/ci-probe-egress` (`roles/github_runner/tasks/remove_probe.yml`, one `kubectl delete --ignore-not-found --cascade=foreground --wait --timeout=120s`). It runs with or without a probe PAT. Objects already absent are not an error and do not count as a change, so a rerun still reports `changed=0`. **A failed delete, including hitting the 120-second timeout, fails the task and stops the deploy, so a CronJob that still dispatches `ci-probe.yml` is never left running without anyone noticing.** Under `--check`, or when the cluster cannot be read, the task is skipped and nothing is deleted. `[planned: 2026-12-21-remove-probe-dispatch]`
+- Step 8 applies the listener and reconcile NetworkPolicies (`ci-listener-egress`, `ci-reconcile-egress`). `[planned: 2026-12-21-remove-probe-dispatch]`
+- Step 12 deploys the reconcile instead of the probe. Its PAT is looked up the same way (vault key `probe`, `CI_PROBE_PAT`, prompt). If there is none, a `[SKIPPED]` line is printed, the reconcile is not deployed, and any `ci-reconcile` objects already in the cluster are left as they are; the old probe objects are still deleted. Otherwise the Secret `ci-reconcile-pat` and the ServiceAccount and CronJob `ci-reconcile` are applied. `[planned: 2026-12-21-remove-probe-dispatch]`
+
 ### Shared pool and listener
 
 The listener connects to every scale set at once, and they all share one slot limit. A runner is one Pod per job: the listener creates the runner Pod only after GitHub assigns a job to a scale set, and deletes it when the job ends.
@@ -105,6 +118,7 @@ The listener connects to every scale set at once, and they all share one slot li
 - On SIGTERM the listener closes every session (waiting at most 10 seconds). **If it exits without closing its sessions (OOM kill, node reboot), GitHub refuses a new session for the same scale set for about 75 seconds (409 `RunnerScaleSetSessionConflictException`, measured once in the original deployment environment).** The listener logs `session_conflict_retry` and retries until it succeeds, backing off from 5 seconds, doubling up to 30 seconds; meanwhile new jobs stay queued on GitHub.
 - Errors other than 409 (invalid token, missing scale set) do not go away by waiting: after 3 failures on the same scale set the listener logs `session_open_giving_up` and exits, and the Deployment restarts it.
 - When a session's long-poll fails 6 times in a row (the delay starts at 5 seconds and doubles up to 60 seconds, with ±20% jitter), the listener logs `poll_failed` with `fatal: true` and exits; after the restart it opens the session again.
+- Target behavior: for each scale set the listener prints `poll_ok` (`scale_set`, `assigned`, `running`: the `TotalAssignedJobs` and `TotalRunningJobs` of that message) on the first long-poll that returns without error after start, then at most once per 5 minutes. An empty long-poll counts as a success. A listener that cannot poll prints none, which is what the alert "Listener is not polling" counts. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 ### Who decides which job runs first
 
@@ -125,7 +139,7 @@ Selection rules (applied once per free slot):
 3. Otherwise the highest priority class wins: push first, then PR.
 4. Within a class, repositories take turns by name; within a repository, first come first served.
 5. The picked job only decides which scale set gets the slot; GitHub may actually assign another job of the same scale set.
-6. The probe uses `workflow_dispatch`, so it is in the push class.
+6. The probe uses `workflow_dispatch`, so it is in the push class. Target behavior: there are no probe runs, so this rule goes away. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 When a REST query fails, the listener keeps using that repository's last queue for at most 5 minutes. After that it logs `demand_snapshot_expired` and treats the repository as having nothing queued, so it no longer holds slots for jobs it cannot see. On a 429, a 403 that signals a rate limit, or fewer than 100 requests remaining, the listener pauses REST queries until the reset time GitHub gives (1 minute if none is given, 1 hour at most) and logs `demand_rate_limited` meanwhile. The quota is counted per account that owns the PAT and is shared with that account's other API calls.
 
@@ -179,6 +193,7 @@ stateDiagram-v2
 - Failed Pods, and Pods that stay Pending for more than 10 minutes after being placed on a node (for example because the `jit-<Pod>` Secret was not created), are deleted and logged as `pod_failed_reclaimed` or `pod_pending_reclaimed`, each counting as one failure of that scale set. The 10 minutes start when `PodScheduled` turned `True`, or at creation if that time is missing. A replacement waits 30 seconds, doubling with each further consecutive failure; after 3 in a row the listener logs `pod_retries_exhausted` and creates no more Pods for that scale set until a runner actually starts a job or GitHub reports no assignment for it.
 - A Pod the node cannot fit (`PodScheduled` is `False` with reason `Unschedulable`) is not reclaimed for waiting too long and is not a failure; it keeps its slot, and kube-scheduler places it when it fits. The exception is when GitHub no longer counts its job (cancelled before it was placed): when the scale set has more Pods than `TotalAssignedJobs`, the extra unschedulable Pods are deleted and logged as `pod_unschedulable_released`, not as failures. After 30 minutes of waiting the listener logs `pod_unschedulable` (`scale_set`, `pod`, `pending_seconds`), and again every 30 minutes; a listener restart resets the count, so a Pod that has already waited more than 30 minutes is logged again right away. **Such a Pod is never reclaimed for waiting, so when a wrong Pod template means it can never be placed, this event and its alert are the only signal.**
 - **`JobStarted` is not used to tell that a runner is working: the spike saw `JobStarted` arrive in the same message as `JobCompleted`, 25 seconds after the runner had actually started.** Slots depend only on runner Pods and `TotalAssignedJobs`.
+- Target behavior: the listener records each `JobAssigned` message per scale set by its `request_id`, keeping the time of the first assignment when GitHub assigns the same request again. A `JobStarted` or `JobCompleted` for that `request_id` removes it, and the whole record of a scale set is cleared when its `TotalAssignedJobs` is 0. On every demand tick (15 seconds, `demandInterval`), an assignment older than 10 minutes (`pendingTimeout`) prints `job_start_overdue` (`scale_set`, `request_id`, `waited_seconds`) once for that `request_id`, so the event can come up to 15 seconds after the 10 minutes. A `JobCompleted` for an assignment that never started prints `job_completed` as today and no new event. A listener restart forgets pending assignments and prints nothing for them: a possible missed alert, never a false one. Slots still depend only on runner Pods and `TotalAssignedJobs`. `[planned: 2026-12-21-remove-probe-dispatch]`
 - A slot is released only after its Pod is gone from the API server. **A Terminating Pod still counts as used: counting only the listener's in-memory numbers and treating Terminating as free would create Pods before the quota is released, and those Pods would fail to start while holding a job.** Pods stuck in Terminating are not force-deleted today, so a stuck Pod holds its slot indefinitely.
 - When the ResourceQuota rejects a Pod, the listener logs `pod_create_failed` with `quota_rejected: true`, creates no Pods for 30 seconds, and leaves the job assigned for the next attempt.
 - A runner Pod is created first, then its Secret `jit-<Pod name>` (with an ownerReference to the Pod, so the Secret is garbage-collected with the Pod). If the Secret cannot be created, the Pod is deleted so a failed creation does not hold a slot. The JIT config is treated as a secret and never logged.
@@ -250,6 +265,16 @@ GitHub cannot hide one workflow's runs from the Actions list, and a probe every 
 - When the API fails for a repository, the probe prints `reconcile_gap` (`repo`, `from`, `to`): that period is missing data, not "no queueing".
 - The p95 target is computed only from `job_queue_time`, never from the probe.
 
+**Target behavior: queue time from a read-only reconcile** `[planned: 2026-12-21-remove-probe-dispatch]`
+
+- The probe part is removed. The CronJob `ci-reconcile` (ServiceAccount `ci-reconcile`, container `reconcile`, binary `/reconcile`) runs on `*/5 * * * *` with `concurrencyPolicy: Forbid`, `backoffLimit: 0` and `activeDeadlineSeconds: 240`. A run ends before the next schedule, so `Forbid` no longer skips a window because a probe round ran longer than 5 minutes. `[planned: 2026-12-21-remove-probe-dispatch]`
+- Environment: `GITHUB_TOKEN_FILE` (`/run/ci-reconcile-pat/token`), `RECONCILE_REPOS` (comma-separated plain `owner/repo`, built from `github_runner_repos`; an entry with `@ref` is a configuration error), `RECONCILE_SCALE_SET_PREFIX` (the listener's `scaleSetPrefix`), and `RECONCILE_PERIOD=5m` and `RECONCILE_LOOKBACK=6h`, both set explicitly in the template. On a configuration error the program exits before sending any request and prints no event, so the Job fails and no `reconcile_cycle` appears. `PROBE_DEFAULT_REF`, `PROBE_TIMEOUT`, `PROBE_SKIP_WINDOW` and `PROBE_POLL_INTERVAL` no longer exist. `[planned: 2026-12-21-remove-probe-dispatch]`
+- It sends only `GET /repos/{owner}/{repo}/actions/runs` and `GET /repos/{owner}/{repo}/actions/runs/{id}/jobs`. The window, the lookback, the pool-label filter and the events `job_queue_time`, `job_cancelled_before_start` and `reconcile_gap` stay as described above; `RECONCILE_PERIOD` must equal the schedule interval of `ci-reconcile`. `[planned: 2026-12-21-remove-probe-dispatch]`
+- Runs of `ci-probe.yml` are reconciled like any other run: the probe-run exclusion is removed. Only `scripts/ci_benchmark.py` still leaves `ci-probe.yml` runs out of history by default, and counts them. `[planned: 2026-12-21-remove-probe-dispatch]`
+- At the end of a run that was not cancelled, it prints one `reconcile_cycle` with `repos` (repositories reconciled) and `gaps` (repositories that printed `reconcile_gap`), also when there were gaps. A PAT without Actions read makes `gaps` equal `repos`. A run stopped by the deadline or a signal prints no `reconcile_cycle`, and the next run covers only its own window, so the missed window shows only as a missing `reconcile_cycle`; the alert "Reconcile is not running" counts those. `[planned: 2026-12-21-remove-probe-dispatch]`
+- **To be confirmed: the 240-second deadline was set without measuring a reconcile-only run.** A run that keeps hitting it prints neither queue time nor `reconcile_cycle`. Measure the run time on `local` after the upgrade. `[planned: 2026-12-21-remove-probe-dispatch]`
+- Nothing measures whether a runner can take a job in a repository with no real jobs. A pool that can still poll GitHub but cannot run a job is noticed only when the next real job is assigned and does not start (`job_start_overdue`). The alerts that replace the probe's are in [CI alerts and dashboard](observability.md#ci-alerts-and-dashboard). `[planned: 2026-12-21-remove-probe-dispatch]`
+
 The listener prints its actions in the same JSON format (`event`, `ts`); the names and meanings are in [stdout events](#stdout-events). The runner's own log (`Running job`, `Job ... completed`) is not turned into events, so there is no "stuck job" detection.
 
 ## Security model
@@ -261,13 +286,15 @@ The listener prints its actions in the same JSON format (`event`, `ts`); the nam
 | Listener (ServiceAccount `ci-listener`, token mounted) | Read its own PAT; with the PAT, create scale sets, open sessions, issue JIT configs and read Actions runs and jobs; in `ci-runners`, `get`, `list`, `watch`, `create` and `delete` pods, only `create` and `delete` secrets (admission further limits them to names starting with `jit-` and type `Opaque`), and `create` events; at cluster level, only `get` on nodes and `nodes/stats` | Read any Secret (no `get`, `list` or `watch` on secrets), use any pods subresource (exec, attach, log, ephemeralcontainers), `nodes/proxy`, other namespaces, or create Pods outside the template |
 | Runner (ServiceAccount `ci-runner`, no token mounted) | Run a job, reach the public internet | Read any Secret, reach the kube API |
 | Probe (ServiceAccount `ci-probe`, no token mounted) | Read its own PAT; dispatch `ci-probe.yml`, read run and job status, cancel probe runs it created, delete successful probe runs it created | Reach the kube API, read the listener PAT |
+| Reconcile (ServiceAccount `ci-reconcile`, no token mounted) | Read its own PAT; with it, only list runs and their jobs (`GET`) | Reach the kube API, read the listener PAT, create, cancel, re-run or delete any workflow run. Target behavior: replaces the probe row. `[planned: 2026-12-21-remove-probe-dispatch]` |
 
 - **A listener that can create Pods can make a Pod mount any Secret in the same namespace**, so the ValidatingAdmissionPolicy `ci-runner-pod-template` locks the Pods it creates (it applies only to Pods created by `system:serviceaccount:ci-runners:ci-listener`, with `failurePolicy: Fail`). Pods created by the listener may only: have emptyDir volumes only; mount no hostPath and no Secret volume; use the ServiceAccount `ci-runner` with `automountServiceAccountToken: false` stated explicitly; use the runner image of the current deployment in every container; request no extended resources such as `nvidia.com/gpu`; set no `runtimeClassName`; use `priorityClassName` `ci-runner-low`; have no `imagePullSecrets`; not be privileged; not `allowPrivilegeEscalation`; state `seccompProfile.type: RuntimeDefault` at Pod level, and if a container sets `seccompProfile`, only `RuntimeDefault` (not `Unconfined` or `Localhost`); have no `envFrom`; point `secretKeyRef` only at `jit-<Pod name>`; have no hostNetwork, hostPID or hostIPC; and carry the labels `app.kubernetes.io/name: ci-runner` and `app.kubernetes.io/component: runner`. These two labels are exactly what the runner NetworkPolicy selects Pods by (see [Runner Pod network](#runner-pod-network)); with one of them unlocked, the listener could create a Pod the NetworkPolicy does not select, with unrestricted network access.
-- The listener's Role has `create` and `delete` on secrets (JIT config Secret names are dynamic, so `resourceNames` cannot limit them), so the ValidatingAdmissionPolicy `ci-listener-secrets` only lets it create, update and delete Secrets whose name starts with `jit-` and whose type is `Opaque`. **Without this rule, the listener could delete `ci-listener-pat` or `ci-probe-pat` and recreate them with its own content, or create a `kubernetes.io/service-account-token` Secret to have the cluster sign a token for another ServiceAccount, and nothing would report an error.**
+- The listener's Role has `create` and `delete` on secrets (JIT config Secret names are dynamic, so `resourceNames` cannot limit them), so the ValidatingAdmissionPolicy `ci-listener-secrets` only lets it create, update and delete Secrets whose name starts with `jit-` and whose type is `Opaque`. **Without this rule, the listener could delete `ci-listener-pat` or `ci-probe-pat` and recreate them with its own content, or create a `kubernetes.io/service-account-token` Secret to have the cluster sign a token for another ServiceAccount, and nothing would report an error.** Target behavior: the reconcile's Secret `ci-reconcile-pat` takes the place of `ci-probe-pat` here. `[planned: 2026-12-21-remove-probe-dispatch]`
 - No `nodes/proxy`: it leads to the kubelet interface that runs commands in containers. Reading node usage only needs `get` on `nodes/stats` (the kubelet summary) and `get` on nodes (the Node's capacity).
 - The two PATs are in separate Secrets, mounted as files into their own Pods (`defaultMode: 0440`), never as environment variables.
 - The listener PAT needs Administration write and Actions read. Without Actions read the sessions still open, but REST cannot see queued jobs, so the listener grants no slots at all: **CI keeps queueing and the listener does not stop**; the only expected log is `demand_read_failed` (static review only, not yet measured).
 - **The probe PAT itself can dispatch, cancel and delete any workflow run of the served repositories; the limits in the table exist only in the probe program, and a bug there would not be reported by anything.** So the probe program only dispatches `ci-probe.yml`, only cancels and deletes runs whose title, workflow path and event all match a probe ID it generated, and reads a run again to check it right before deleting it.
+- Target behavior: the reconcile's PAT has only the read permissions given in [Where the PATs come from](#where-the-pats-come-from), so dispatching, cancelling, re-running and deleting runs are refused by GitHub, not only left out of the program. `internal/ghrest` sends only `GET`, and a Go test fails when a non-test file of `ci-scheduler/` contains `/dispatches`, `/cancel`, `/force-cancel` or `/rerun`, or when `internal/ghrest` uses another HTTP method. **Nothing in the deploy checks a PAT's permissions: an operator who upgrades without narrowing the PAT keeps an Actions-write token in `ci-reconcile-pat`, and nothing warns.** To be confirmed: that each of GitHub's dispatch, cancel, re-run and delete endpoints requires Actions write for a fine-grained PAT, checked in GitHub's REST reference and never by sending a write request to a served repository. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 ### Runner Pod isolation
 
@@ -314,6 +341,8 @@ Requests and limits of each Pod:
 
 The limits of 20 runners, the listener and the probe add up to exactly 40500m and 41472Mi, with 22 Pods. These are the defaults in `group_vars/all/`; each environment overrides the hard max and the quota in `inventories/<env>/group_vars/<env>.yml`. **The memory limits usually add up to more than the node's physical memory, and the quota does not stop overcommit**: other Pods on the node are protected by Guaranteed QoS, the PriorityClass, Memory QoS and the node-usage throttling, and runner Pods that do not fit wait in Pending ([Job states and slots](#job-states-and-slots)). The runner's requests and limits are constants in `pod.go` and are also in `github_runner_pod_resources` in `group_vars/all/github_runner.yml` for the totals; the two must change together. The runner's memory request sits close to the measured peak of 886Mi: under memory pressure the kubelet evicts the Pods that exceed their requests the most first.
 
+Target behavior: the probe row becomes the reconcile (`github_runner_reconcile_resources`, same values), so every total on this page stays the same; where this section names the probe, it means the reconcile. `[planned: 2026-12-21-remove-probe-dispatch]`
+
 `local` (an OrbStack machine with 8 cores, about 8 GiB of memory and about 17 GiB of free disk) overrides these in `inventories/local/group_vars/local.yml`:
 
 | Value | `local` | Why |
@@ -347,6 +376,8 @@ The listener and the probe each have their own NetworkPolicy, unaffected by the 
 |---|---|---|
 | `ci-listener-egress` | Listener | TCP 6443 (kube API) and 10250 (kubelet) to `<node IP>/32`; 53 to the two public nameservers; TCP 443 to the public internet (the same private ranges excluded) |
 | `ci-probe-egress` | Probe | 53 to the two public nameservers; TCP 443 to the public internet |
+
+Target behavior: `ci-probe-egress` is replaced by `ci-reconcile-egress`, which selects the reconcile and allows the same egress. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 Neither accepts ingress, and DNS is also `dnsPolicy: None` with public nameservers. The node IP is read at deployment; after the host changes IP, rerun `make deploy-runner`, or the listener cannot reach the kube API and the kubelet.
 
@@ -402,6 +433,8 @@ What to enter as inputs is in [running the isolation self-test](../operations/ru
 | 2 | Environment variables `CI_LISTENER_PAT` and `CI_PROBE_PAT` | The vault file does not exist, or it lacks that key |
 | 3 | A prompt without echo | Neither of the above. Without the listener PAT the run stops; without the probe PAT the probe is skipped |
 
+Target behavior: the reconcile job reads the PAT stored under the `probe` key (else `CI_PROBE_PAT`, else the prompt, in the order above); the deploy copies it, through the Ansible variable `github_runner_probe_pat`, into the Secret `ci-reconcile-pat`, and without it the reconcile is skipped. That PAT is fine-grained, covers only the served repositories, and has only Actions: Read-only and Metadata: Read-only. The key, the environment variable, the Ansible variable and `make ci-pat-store FOR=probe` keep their names. `[planned: 2026-12-21-remove-probe-dispatch]`
+
 `make ci-pat-store FOR=<listener|probe|both> [ENV=local]` writes the vault file on the Mac (`scripts/secrets_vault.py pat-store`):
 
 - It asks for the PAT first and then the vault password, both through terminal prompts without echo. If no terminal can be opened it stops; it never falls back to reading stdin. The PAT and the vault password never go into argv or environment variables, are never written to a plaintext file, and are never printed.
@@ -424,6 +457,8 @@ Before a PAT expires, when its permissions change, or when a leak is suspected, 
 
 If the listener cannot open a session after the new PAT is deployed, put the old PAT back into the vault file and redeploy; the old PAT keeps working until it is revoked. If the vault password leaks, change the vault password and also rotate the PATs as above, revoking the old ones.
 
+Target behavior: in step 3 the check for the reconcile is a `reconcile_cycle` with `gaps: 0`. `[planned: 2026-12-21-remove-probe-dispatch]`
+
 ### Where GitHub credentials live
 
 | Credential | Where | Who can read it | What someone holding it can do |
@@ -433,6 +468,8 @@ If the listener cannot open a session after the new PAT is deployed, put the old
 | JIT config | Secret `jit-<Pod name>`, and the environment variable of that runner container | The job in that runner Pod | Impersonate that runner to take one job |
 | Listener and probe PATs | `inventories/<env>/ci-runner.vault` on the administrator's Mac (ansible-vault encrypted, not under version control) and its backup | The administrator with the vault password; neither the host nor CI has the vault password | Same as the two rows above |
 
+Target behavior: the probe PAT row becomes the reconcile's PAT in the Secret `ci-reconcile-pat`, readable by the reconcile Pod and anyone with sudo on the host who can read k3s data; once narrowed, someone holding it can only read the runs and jobs of the served repositories. `[planned: 2026-12-21-remove-probe-dispatch]`
+
 Outside the cluster, the PATs exist only in the PAT vault file; no plaintext file is needed on the Mac. `make hygiene-check` blocks GitHub tokens (classic and fine-grained, rules in `scripts/hygiene-check.sh`) and ansible-vault encrypted files in files tracked by git; on failure it lists only file names and line numbers, never the token. A PAT that has been pushed anywhere counts as leaked: rotate it and revoke the old one as in [Rotating PATs](#rotating-pats).
 
 ## Lifecycle
@@ -441,7 +478,7 @@ Outside the cluster, the PATs exist only in the PAT vault file; no plaintext fil
 
 Runner auto-update is off (`DisableUpdate` on the scale set): an auto-update would replace the binaries inside the container and no longer match the version in the image.
 
-GIVEN `github_runner_version` in `group_vars/all/versions.yml` and the base image in `images/ci-runner/Dockerfile` are raised together, WHEN the administrator runs `make deploy-bundle` to rebuild the runner image and then `make deploy-runner`, THEN the listener config (`runnerImage`) and the admission rule switch to the new image and the listener is recreated; runner Pods created after that use the new image, and runner Pods already running finish on the old one. The tools image (`images/ci-tools/`, `ci-scheduler/`) is upgraded the same way, and the listener and probe move to the new tag.
+GIVEN `github_runner_version` in `group_vars/all/versions.yml` and the base image in `images/ci-runner/Dockerfile` are raised together, WHEN the administrator runs `make deploy-bundle` to rebuild the runner image and then `make deploy-runner`, THEN the listener config (`runnerImage`) and the admission rule switch to the new image and the listener is recreated; runner Pods created after that use the new image, and runner Pods already running finish on the old one. The tools image (`images/ci-tools/`, `ci-scheduler/`) is upgraded the same way, and the listener and probe move to the new tag. Target behavior: the listener and the reconcile move to the new tag. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 GitHub rejects runner versions that are too old (an upgrade is needed within about 30 days of a new release; not checked against the official documentation). If the deadline passes without an upgrade, runners can no longer receive jobs; handle it as in [When runners cannot take jobs](#when-runners-cannot-take-jobs).
 
@@ -452,6 +489,7 @@ GIVEN a served repository has `CI_SELF_HOSTED` set to `true`, WHEN the listener 
 - That repository's pool jobs stay queued.
 - That repository's required checks get no result until GitHub's queue timeout (24 hours; not checked against the official documentation) cancels the jobs.
 - The probe times out, and the "Runner cannot pick up jobs" alert fires within 15 minutes (see [CI alerts and dashboard](observability.md#ci-alerts-and-dashboard)).
+- Target behavior: there is no probe. "Listener is not polling" fires within 20 minutes when the listener is down, its sessions cannot open or its PAT is invalid, also while every repository is idle. "Runner cannot pick up jobs" (`job_start_overdue`) and "Runner Pods keep failing" (`pod_retries_exhausted`) fire 10 to 25 minutes after a real job is assigned and no runner starts it. **While every served repository is idle, a pool that can still poll GitHub but cannot run a job (a broken runner image, a JIT failure, a runner that cannot reach GitHub) raises no alert until the next real job is assigned.** The rules are in [CI alerts and dashboard](observability.md#ci-alerts-and-dashboard). `[planned: 2026-12-21-remove-probe-dispatch]`
 
 When a PAT expires, is revoked, or its creator loses repository admin, the listener cannot open sessions, cannot issue JIT configs and cannot read the queue through REST, and CI keeps queueing.
 
@@ -467,6 +505,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 - Switching is a manual variable change; jobs never overflow to GitHub-hosted automatically. Changing the variable does not make queued jobs choose a runner again: cancel the queued runs and trigger them again on the right commit. A rerun keeps the original event's SHA and ref; if a rerun still carries the old scale set label, trigger a new run instead.
 - The `runs-on` of `runner-selftest.yml` ignores the switch, so do not trigger it during a fallback.
 - `ci-probe.yml` follows the switch to `ubuntu-latest`: **during a fallback the probe measures GitHub-hosted runners, so "Runner cannot pick up jobs" stays silent even if the pool is broken**, and every round spends GitHub-hosted minutes.
+  Target behavior: nothing dispatches `ci-probe.yml`, so this case goes away. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 ### Removing the pool
 
@@ -476,6 +515,8 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | Remove everything | `make remove-runner ENV=<env>` (`deploy_runner.yml -e github_runner_state=absent`) | Deletes the whole `ci-runners` namespace (the listener, probe, runner Pods, Secrets and ConfigMaps are all in it; waits up to 300 seconds), then the PriorityClass `ci-runner-low`, the ValidatingAdmissionPolicies and Bindings `ci-runner-pod-template` and `ci-listener-secrets`, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`. If the host still has the AppArmor profile `/etc/apparmor.d/ci-runner` from an old version, it is deleted (unloaded first if the kernel has AppArmor and the profile was loaded; skipped otherwise). It prints the scale sets to delete by hand on GitHub. Last, it cleans the CI content out of Grafana: it deletes the five alert rules and confirms Grafana no longer has them before deleting the alert and dashboard ConfigMaps, then waits for the dashboard to disappear and deletes the empty `CI` folder (details in [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content); if Grafana does not exist it only warns, and if Grafana is still an old version without sidecars it stops and asks for `make deploy-observability` first). It needs no PAT, does not read the PAT vault file and does not ask for the vault password, so removal still works when the vault file is lost or the vault password forgotten |
 
 Scale sets on GitHub can only be deleted with a token that has Administration write. Removal does not touch GitHub; a repository admin deletes them on the web as in [removing everything](../operations/runner-pool.md#remove-everything). A scale set left behind receives no jobs without a listener; it just stays on the repository's Runners page.
+
+Target behavior: removal deletes the reconcile with the namespace, and the Grafana cleanup deletes the eight alert rules plus the two old uids listed under `deleteRules` (`ci-runner-probe-failing`, `ci-runner-probe-cycle-missing`). `[planned: 2026-12-21-remove-probe-dispatch]`
 
 **Before a repository is made public, it MUST be removed from the pool first.** Fork pull requests of a public repository can run code in runner Pods, and making a repository public gives no warning. The private check at deployment only holds at the moment `make deploy-runner` runs; a repository made public afterwards is not stopped.
 
@@ -496,6 +537,8 @@ The values that shape the pool live in `group_vars/all/github_runner.yml` (defau
 | `github_runner_probe_skip_window_minutes` | `10` | Skip window for repositories with real jobs (0 probes every round) |
 | `github_runner_probe_refs`, `github_runner_probe_default_ref` | `{}`, `main` | Branch the probe dispatches on |
 | `github_runner_version` | `2.338.2` | Runner version (must match the `FROM` of `images/ci-runner/Dockerfile`) |
+
+Target behavior: `github_runner_probe_timeout_minutes`, `github_runner_probe_skip_window_minutes`, `github_runner_probe_refs` and `github_runner_probe_default_ref` are removed, and values still set in an inventory are ignored. `github_runner_probe_resources` becomes `github_runner_reconcile_resources` with the same defaults. `github_runner_probe_pat` keeps its name. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 ## Contracts
 
@@ -531,7 +574,11 @@ Objects in the namespace `ci-runners` carry `gh-self-runner/managed-by: gh-self-
 | `ci-probe` | CronJob | `github_runner` role | See [Queue time and availability probe](#queue-time-and-availability-probe) |
 | Runner, one per job | Pod | Listener | Labels `app.kubernetes.io/name: ci-runner`, `app.kubernetes.io/component: runner`, `gh-self-runner/managed-by`, `gh-self-runner/scale-set: <scale set name>`, `gh-self-runner/job-repo`, `gh-self-runner/job-ref` (the listener does not pass it, so it is empty) and `gh-self-runner/job-event` (`push` or `pr`), plus annotations of the same names; environment variables `GH_SELF_RUNNER_IMAGE` (runner image name and tag), `GH_SELF_RUNNER_JOB_REPO`, `GH_SELF_RUNNER_JOB_REF` and `GH_SELF_RUNNER_JOB_EVENT`; runner image, `imagePullPolicy: Never` |
 
+Target behavior: the ServiceAccount and CronJob `ci-probe`, the NetworkPolicy `ci-probe-egress` and the Secret `ci-probe-pat` are replaced by the ServiceAccount and CronJob `ci-reconcile` (label `app.kubernetes.io/component: reconcile`, no token mounted; see [Queue time and availability probe](#queue-time-and-availability-probe)), the NetworkPolicy `ci-reconcile-egress` and the Secret `ci-reconcile-pat`. The deploy deletes the four old objects ([Deployment and registration](#deployment-and-registration)). `[planned: 2026-12-21-remove-probe-dispatch]`
+
 The `monitoring` namespace holds two ConfigMaps placed by `github_runner`: `grafana-dashboard-ci-runner` (the CI dashboard) and `grafana-alert-ci-runner` (the five alert rules). They carry `gh-self-runner/managed-by`, and Grafana's sidecars load them (see [how the CI content is deployed and removed](observability.md#deploying-and-removing-ci-content)). Deployment first confirms that Grafana has the sidecars that load them and stops if not.
+
+Target behavior: `grafana-alert-ci-runner` holds eight alert rules and lists `ci-runner-probe-failing` and `ci-runner-probe-cycle-missing` under `deleteRules`. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 Cluster-scoped objects: the PriorityClass `ci-runner-low`; the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`; the ValidatingAdmissionPolicies and ValidatingAdmissionPolicyBindings `ci-runner-pod-template` and `ci-listener-secrets`. The pool keeps no files on the host.
 
@@ -542,6 +589,8 @@ Objects on GitHub: two repository-level scale sets per repository (`<repo>-push`
 ### stdout events
 
 The listener and the probe print one JSON object per line, each with `event` and `ts` (RFC 3339, UTC). The event names and fields that Grafana's alerts and dashboard query are locked by `tests/ci_events.py` (all probe events plus `capacity_limit`, `slot_repo_capped`, `repo_slots`, `pod_unschedulable` and `pod_unschedulable_released` from the listener). If an event name or field changes, `roles/github_runner/templates/ci-runner-alerts.yaml.j2` and `roles/github_runner/files/ci-runner-dashboard.json` must change with it, or an alert either fires forever because it finds no data, or stays quiet forever because it reads the wrong field.
+
+Target behavior: `tests/ci_events.py` lists no `probe_*` event and adds, with their fields, `poll_ok`, `job_start_overdue`, `reconcile_cycle`, `pod_retries_exhausted`, `demand_read_failed`, `pod_create_failed`, `pod_failed_reclaimed`, `pod_pending_reclaimed` and `listener_start`, which the new alerts and panels query. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 | Event | Emitted by | Fields | Meaning |
 |---|---|---|---|
@@ -556,15 +605,18 @@ The listener and the probe print one JSON object per line, each with `event` and
 | `slot_granted` | Listener | `repo`, `scale_set`, `job_id`, `priority`, `queue_seconds` | A slot was granted |
 | `slot_repo_capped`, `repo_slots` | Listener | `repo`, `held`, `cap` (plus `limit` for `repo_slots`) | A repository at its cap got no slot; each repository's usage, cap and slot limit ([Per-repository cap](#per-repository-cap)) |
 | `pod_created`, `pod_create_blocked`, `pod_create_failed` | Listener | `scale_set`, `pod` (plus `reason` and `pods` when blocked, `quota_rejected` and `error` when failed) | A runner Pod was created, not created because the hard max was reached, or failed to be created |
-| `pod_failed_reclaimed`, `pod_pending_reclaimed`, `pod_retries_exhausted` | Listener | `scale_set`, `pod` or `failures` | A Failed or stuck Pending Pod was reclaimed; Pod creation stopped after 3 failures in a row |
+| `pod_failed_reclaimed`, `pod_pending_reclaimed`, `pod_retries_exhausted` | Listener | `scale_set`, plus `pod` (reclaimed) or `failures` and `hint` (exhausted) | A Failed or stuck Pending Pod was reclaimed; Pod creation stopped after 3 failures in a row |
 | `pod_unschedulable`, `pod_unschedulable_released` | Listener | `scale_set`, `pod` (plus `pending_seconds`) | A Pod the node cannot fit has waited 30 minutes, then one every 30 minutes; an unschedulable Pod was deleted because its job was cancelled |
 | `pod_delete_failed` | Listener | `pod`, `error` | Deleting a Pod failed |
 | `pod_list_failed` | Listener | `error` | Listing Pods failed |
 | `job_started`, `job_completed` | Listener | `scale_set`, `runner`, `request_id` (plus `result` on completion) | GitHub reported a job start or end |
-| `probe_sample`, `probe_cycle`, `probe_cancel_failed`, `probe_stale_cancelled`, `probe_stale_sweep_failed`, `probe_skip_check_failed`, `probe_run_deleted`, `probe_delete_failed` | Probe | See `tests/ci_events.py` | See [Queue time and availability probe](#queue-time-and-availability-probe) |
-| `job_queue_time`, `job_cancelled_before_start`, `reconcile_gap` | Probe | See `tests/ci_events.py` | Same as above |
+| `probe_sample`, `probe_cycle`, `probe_cancel_failed`, `probe_stale_cancelled`, `probe_stale_sweep_failed`, `probe_skip_check_failed`, `probe_run_deleted`, `probe_delete_failed` | Probe | See `tests/ci_events.py` | See [Queue time and availability probe](#queue-time-and-availability-probe). Target behavior: no longer printed. `[planned: 2026-12-21-remove-probe-dispatch]` |
+| `job_queue_time`, `job_cancelled_before_start`, `reconcile_gap` | Probe | See `tests/ci_events.py` | Same as above. Target behavior: printed by the reconcile. `[planned: 2026-12-21-remove-probe-dispatch]` |
+| `poll_ok` | Listener | `scale_set`, `assigned`, `running` | A long-poll returned without error; the first after start, then at most once per 5 minutes per scale set `[planned: 2026-12-21-remove-probe-dispatch]` |
+| `job_start_overdue` | Listener | `scale_set`, `request_id`, `waited_seconds` | A job assigned to the scale set had no `JobStarted` or `JobCompleted` within 10 minutes; once per `request_id` `[planned: 2026-12-21-remove-probe-dispatch]` |
+| `reconcile_cycle` | Reconcile | `repos`, `gaps` | A reconcile run finished; not printed when the run was stopped `[planned: 2026-12-21-remove-probe-dispatch]` |
 
-JIT configs and PATs never appear in any event: the listener never puts them in event fields and replaces a JIT config in an error message with `[redacted]`; in the probe's events, any string containing the token is replaced entirely with `[redacted]`.
+JIT configs and PATs never appear in any event: the listener never puts them in event fields and replaces a JIT config in an error message with `[redacted]`; in the probe's events, any string containing the token is replaced entirely with `[redacted]`. Target behavior: the same replacement applies to the reconcile's events. `[planned: 2026-12-21-remove-probe-dispatch]`
 
 ## Verification status
 
@@ -574,6 +626,7 @@ The pool was deployed once from scratch on `local` (an arm64 OrbStack machine on
 
 - The Go tests of `ci-scheduler` lock the listener's selection, slots, per-repository cap, Pending handling, reconciliation, events and the runner Pod template (including a property test that no repository is assigned more jobs than its cap under random events, and `runner-pod.golden.json`), plus the probe's skipping, deleting, sweeping and cancelling of leftover runs, and reconciliation.
 - `tests/` renders the templates with jinja2 and evaluates conditions, locking the quota and the `validate.yml` sums (`tests/test_github_runner.py`), the CEL of the admission rules (`tests/test_runner_admission.py`, `tests/test_listener_secret_admission.py`), the listener and probe templates, how PATs are read and `make ci-pat-store` (`tests/test_ci_pat_vault.py`), and the workflow guard rails (`tests/test_ci_workflow.py`).
+- Target behavior: a Go test fails when a non-test file of `ci-scheduler/` contains `/dispatches`, `/cancel`, `/force-cancel` or `/rerun`, or when `internal/ghrest` uses a method other than `GET`; a reconcile test against an HTTP test server fails on any non-`GET` request during a full run over 2 repositories; a reconcile test shows `reconcile_cycle` with `repos` and `gaps` after a run with one failing repository, and a config test that an `@ref` in `RECONCILE_REPOS` is rejected; controller tests lock `poll_ok` and `job_start_overdue`; template tests lock the CronJob `ci-reconcile`, the deletion of the old probe objects, and that `ci-reconcile-pat` is filled from `github_runner_probe_pat`. `[planned: 2026-12-21-remove-probe-dispatch]`
 - `make ansible-check` runs syntax-check and ansible-lint (production profile) against the example inventory of every environment (`local` and `server`).
 
 ### Verified on `local`
@@ -601,3 +654,4 @@ The pool was deployed once from scratch on `local` (an arm64 OrbStack machine on
 - GitHub assigning the oldest job first when one scale set has several jobs queued and capacity goes up by 1.
 - A job writing past its ephemeral-storage limit being evicted without the node entering DiskPressure.
 - Queue time and performance under Rosetta: `local` only checks that things work.
+- Target behavior, to verify on `local` after the upgrade: `job_queue_time` for a real job within 10 minutes of its start, in the window that contains its `started_at`; `reconcile_cycle` every 5 minutes for 30 minutes with `gaps: 0`, using a PAT whose GitHub settings page shows only Actions: Read-only and Metadata: Read-only; a deploy over a cluster that has `cronjob/ci-probe` leaving none of the four probe objects, with and without a probe PAT (without one: the `[SKIPPED]` line and `failed=0`); and how long a reconcile-only run takes against the 240-second deadline. `[planned: 2026-12-21-remove-probe-dispatch]`

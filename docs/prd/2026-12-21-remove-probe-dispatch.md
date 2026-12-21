@@ -28,7 +28,8 @@ Note: the probe also stops spending runner time and API calls on idle repositori
 - Not doing: any synthetic job in a served repository, at any frequency, including idle-only variants.
 - Not doing: an operator-owned canary repository served by the pool (option F of the 2026-12-18 research). It is still a synthetic job on the pool and is excluded with the rest.
 - Not doing: issuing a JIT runner config without a job as a canary (option E of the same research). The runner shows up as offline in the served repository's runner list.
-- Not doing: renaming the credential. The vault key `probe`, the variable `CI_PROBE_PAT` and `make ci-pat-store FOR=probe` stay as they are, and `scripts/secrets_vault.py` keeps its key handling.
+- Not doing: renaming the credential. The vault key `probe`, the variable `CI_PROBE_PAT`, the Ansible variable `github_runner_probe_pat` and `make ci-pat-store FOR=probe` stay as they are, and `scripts/secrets_vault.py` keeps its key handling.
+- Not doing: a feature switch. The removal takes effect on deploy, because it removes a write-capable path rather than adding a behavior someone may want to keep off.
 - Not doing: changes to how the listener assigns slots, the per-repository cap or the queue order.
 - Not doing: implementing `job_stuck`. The rule `ci-runner-job-stuck` stays paused.
 - Not doing: unpausing `ci-runner-queue-slo` or setting its threshold. It stays paused; only its query has to keep working.
@@ -49,6 +50,8 @@ Note: the probe also stops spending runner time and API calls on idle repositori
 | D5 | "Assigned but no runner took it" is detected by the new listener event `job_start_overdue`; `assignment_reclaimed` and a `queue_progress` stall detector are not built | Small change per scale set, no LogQL join; what `JobCompleted` carries for a re-queued assignment is not verified |
 | D6 | New rules get new uids; `ci-runner-probe-failing` and `ci-runner-probe-cycle-missing` go under `deleteRules` | Grafana does not delete provisioned rules when they leave the file, and a uid naming the probe would stay forever otherwise |
 | D7 | Docs say served repositories may delete `ci-probe.yml` at any time after the upgrade; deleting it is not required | Nothing reads or dispatches it after the upgrade |
+| D8 | The reconcile program's environment: `GITHUB_TOKEN_FILE`, `RECONCILE_REPOS` (comma-separated plain `owner/repo`; an entry with `@ref` is rejected as a configuration error), `RECONCILE_SCALE_SET_PREFIX` (same value as the listener's `scaleSetPrefix`), `RECONCILE_PERIOD` and `RECONCILE_LOOKBACK`. The CronJob template sets `RECONCILE_PERIOD=5m` and `RECONCILE_LOOKBACK=6h` explicitly. `PROBE_DEFAULT_REF`, `PROBE_TIMEOUT`, `PROBE_SKIP_WINDOW` and `PROBE_POLL_INTERVAL` are dropped. The credential names in D3 are not renamed | A read-only reconcile needs no branch, so an `@ref` can only be a leftover from the probe's format; the template states the two values the alert thresholds and the window alignment depend on instead of relying on program defaults |
+| D9 | No feature switch. The release notes list the change as "Feature (no switch: removes a write-capable path)" | A switch would keep the write-capable dispatch path deployable, which is what this change removes |
 | Version | Released as v0.4.0, marked Breaking | Below 1.0 the project marks breaking changes in a minor release, as v0.3.0 did |
 
 ### Behavior
@@ -60,7 +63,7 @@ Event names marked **new** are not emitted by any code today.
 | The pool is deployed after this change | Any component runs | No request is sent to `POST .../actions/workflows/{id}/dispatches`, `POST .../actions/runs/{id}/cancel`, `POST .../actions/runs/{id}/force-cancel`, `POST .../actions/runs/{id}/rerun`, `POST .../actions/runs/{id}/rerun-failed-jobs`, `POST .../actions/jobs/{id}/rerun` or `DELETE .../actions/runs/{id}` | None |
 | The Go source of `ci-scheduler/` (non-test files) | `make go-check` | A test fails if any non-test file contains the path fragments `/dispatches`, `/cancel`, `/force-cancel`, `/rerun`, or calls `http.MethodPost`, `http.MethodPut`, `http.MethodPatch` or `http.MethodDelete` in `internal/ghrest` | None |
 | The reconcile program runs against a test HTTP server | Any request that is not `GET` | The test server fails the test | None |
-| The CronJob `ci-reconcile` | It runs on `*/5 * * * *` with `RECONCILE_PERIOD` 5m and `RECONCILE_LOOKBACK` 6h | It lists runs and jobs exactly as today and prints `job_queue_time`, `job_cancelled_before_start` and `reconcile_gap` with the fields in `tests/ci_events.py`, for the window `[floor(start, 5m) - 5m, floor(start, 5m))` | A failed API call for a repository prints `reconcile_gap` for it, as today |
+| The CronJob `ci-reconcile` | It runs on `*/5 * * * *` with `RECONCILE_PERIOD` 5m and `RECONCILE_LOOKBACK` 6h, both set explicitly in the template | It lists runs and jobs exactly as today and prints `job_queue_time`, `job_cancelled_before_start` and `reconcile_gap` with the fields in `tests/ci_events.py`, for the window `[floor(start, 5m) - 5m, floor(start, 5m))` | A failed API call for a repository prints `reconcile_gap` for it, as today |
 | A reconcile run finishes, with or without gaps | End of the run | It prints one **new** `reconcile_cycle` with `repos` (repositories reconciled) and `gaps` (repositories that printed `reconcile_gap`) | A run killed before the end prints none; the rule "Reconcile is not running" covers it |
 | The reconcile Job | Its spec | `concurrencyPolicy: Forbid`, `backoffLimit: 0`, `activeDeadlineSeconds: 240`, so a run ends before the next schedule and no window is skipped by `Forbid` | Hitting the deadline fails that Job without `reconcile_cycle`; the next run covers its own window only, and the missed window shows as a missing `reconcile_cycle` |
 | Reconcile runs that list `ci-probe.yml` runs | Reconciling | They are reconciled like any other run (the probe-run exclusion is removed from `internal/queuetime`) | None |
@@ -120,6 +123,8 @@ Enumerated from `roles/github_runner/templates/ci-runner-alerts.yaml.j2` and `ro
 
 ### Upgrade notes for v0.4.0 (Breaking)
 
+The release notes list this change as "Feature (no switch: removes a write-capable path)" (D9).
+
 - The probe is removed. The deploy deletes `cronjob/ci-probe`, `secret/ci-probe-pat`, `serviceaccount/ci-probe` and `networkpolicy/ci-probe-egress`, and stops if a delete fails.
 - A new CronJob `ci-reconcile` reports queue time. It reads the PAT stored under the existing `probe` key (or `CI_PROBE_PAT`), now copied into the Secret `ci-reconcile-pat`.
 - Before deploying, cut the probe PAT down to Actions: Read-only and Metadata: Read-only on the served repositories:
@@ -145,12 +150,12 @@ Enumerated from `roles/github_runner/templates/ci-runner-alerts.yaml.j2` and `ro
 ## 5. Acceptance criteria
 - [ ] A Go test fails when a non-test file of `ci-scheduler/` contains `/dispatches`, `/cancel`, `/force-cancel` or `/rerun`, or when `internal/ghrest` uses a method other than `GET`; it passes on the changed code and fails on a copy that re-adds `Dispatch`.
 - [ ] A reconcile test against an HTTP test server fails on any non-`GET` request, and passes for a full run over 2 repositories.
-- [ ] Active code and configuration no longer name the probe: `grep -rn "probe_sample\|probe_cycle\|ci-probe-pat\|ci-probe-egress\|ci-probe.yml" ci-scheduler/ roles/ group_vars/ examples/ inventories/ *.yml` returns only the task that deletes the old objects.
-- [ ] Elsewhere, `ci-probe.yml` is named only where it is still needed: the upgrade notes and docs that tell served repositories they may delete it, `scripts/ci_benchmark.py` and its tests (which keep excluding old probe runs from history), and `docs/prd/`, `docs/adr/`.
+- [ ] Active code and configuration no longer name the probe: `grep -rn "probe_sample\|probe_cycle\|ci-probe-pat\|ci-probe-egress\|ci-probe.yml" ci-scheduler/ roles/ group_vars/ examples/ inventories/ *.yml` returns only the task that deletes the old objects and `examples/consumer-workflows/README*.md`, which may name `ci-probe.yml` to tell served repositories they may delete it.
+- [ ] Elsewhere, `ci-probe.yml` is named only where it is still needed: the upgrade notes and docs that tell served repositories they may delete it, `scripts/ci_benchmark.py` and its tests (which keep excluding old probe runs from history), `docs/spec/` where it says old probe runs are reconciled like any other run, and `docs/prd/`, `docs/adr/`.
 - [ ] `examples/consumer-workflows/ci-probe.yml` does not exist, and `docs/getting-started/onboard-a-repository.md` has no step that adds it; `examples/consumer-workflows/README.md` says a served repository may delete its copy.
-- [ ] The rendered CronJob `ci-reconcile` has schedule `*/5 * * * *`, `RECONCILE_PERIOD` `5m`, `concurrencyPolicy: Forbid` and `activeDeadlineSeconds: 240`, and mounts only `ci-reconcile-pat`.
+- [ ] The rendered CronJob `ci-reconcile` has schedule `*/5 * * * *`, `RECONCILE_PERIOD` `5m`, `RECONCILE_LOOKBACK` `6h`, `RECONCILE_REPOS` as plain `owner/repo` entries, `concurrencyPolicy: Forbid` and `activeDeadlineSeconds: 240`, and mounts only `ci-reconcile-pat`.
 - [ ] A template test shows the Secret `ci-reconcile-pat` gets its value from `github_runner_probe_pat`, which `deploy_runner.yml` still takes from the vault key `probe`, then `CI_PROBE_PAT`; `tests/test_ci_pat_vault.py` passes unchanged.
-- [ ] The existing reconcile tests for window alignment, de-duplication, pool-label filtering and `reconcile_gap` pass unchanged except for names; a new test shows `reconcile_cycle` with `repos` and `gaps` after a run with one failing repository.
+- [ ] The existing reconcile tests for window alignment, de-duplication, pool-label filtering and `reconcile_gap` pass unchanged except for names; a new test shows `reconcile_cycle` with `repos` and `gaps` after a run with one failing repository; a config test shows that an `@ref` in `RECONCILE_REPOS` is rejected.
 - [ ] On `local`, after the upgrade, `job_queue_time` appears for a real job within 10 minutes of its start, in the window that contains its `started_at`, and `reconcile_cycle` appears every 5 minutes for 30 minutes.
 - [ ] On `local`, the reconcile runs with a probe PAT whose GitHub settings page shows only Actions: Read-only and Metadata: Read-only, and `reconcile_cycle` reports `gaps: 0`.
 - [ ] On `local`, a deploy over a cluster that has `cronjob/ci-probe` leaves no `ci-probe` CronJob, Secret, ServiceAccount or NetworkPolicy in `ci-runners`, both with and without a probe PAT; without a probe PAT the deploy prints the `[SKIPPED]` line and ends with `failed=0`.
