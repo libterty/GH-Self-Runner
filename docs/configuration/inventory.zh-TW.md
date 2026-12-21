@@ -31,7 +31,7 @@ github_runner_repos:
     url: https://github.com/<owner>/<repo>  # repo 層級，不是 organization 層級
 ```
 
-清單是空的或有一筆不合格時，`roles/github_runner/tasks/validate.yml` 會讓 `deploy_runner.yml` 停下。寫到 repo 名稱的設定也放同一個檔案：`github_runner_probe_refs`，以及 `repoMax` 的一筆（Ansible 不合併 dict，要把整個 `github_runner_listener_settings` 複製過去）。告警 `ci-runner-probe-failing` 在部署時從這份清單產生，所以加一個 repo 就是改這個檔案再跑 `make deploy-runner`；完整步驟見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-5--把-repo-加進清單)。
+清單是空的或有一筆不合格時，`roles/github_runner/tasks/validate.yml` 會讓 `deploy_runner.yml` 停下。寫到 repo 名稱的設定也放同一個檔案：`repoMax` 的一筆（Ansible 不合併 dict，要把整個 `github_runner_listener_settings` 複製過去）。告警 `ci-runner-probe-failing` 在部署時從這份清單產生，所以加一個 repo 就是改這個檔案再跑 `make deploy-runner`；完整步驟見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-5--把-repo-加進清單)。
 
 ## 覆寫值放哪裡
 
@@ -83,7 +83,7 @@ github_runner_repos:
 | `github_runner_max_runners` | `2` | 兩個 runner 各 2048Mi 就佔掉 4 GiB，沒有空間再多 |
 | `github_runner_quota_cpu_millicores` | `4500` | 2 × 2000 + 200 + 300 |
 | `github_runner_quota_memory_mib` | `4608` | 2 × 2048 + 256 + 256 |
-| `github_runner_quota_pods` | `4` | 2 個 runner + listener + 探測 |
+| `github_runner_quota_pods` | `4` | 2 個 runner + listener + reconcile |
 | `github_runner_quota_ephemeral_storage_requests_mib` | `4176` | 2 × 2048 + 64 + 16 |
 | `github_runner_quota_ephemeral_storage_limits_mib` | `51392` | 2 × 25600 + 128 + 64。比磁碟大：每個 runner 25Gi 的上限寫在 `pod.go`；job 把磁碟寫滿時由 kubelet 的驅逐處理 |
 | `github_runner_listener_settings.capacityMin` | `1` | 硬上限只有 2，最小值也是 2 的話名額永遠不動；從 1 開始，才看得到 `capacity_limit` 往上加 |

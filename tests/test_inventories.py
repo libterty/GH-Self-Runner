@@ -383,10 +383,13 @@ def test_the_runner_counts_of_the_tracked_environments():
 
 
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
-def test_the_quota_is_exactly_the_runners_plus_listener_and_probe(env):
+def test_the_quota_is_exactly_the_runners_plus_listener_and_reconcile(env):
     values = _values(env)
     runner = values["github_runner_pod_resources"]
-    others = [values["github_runner_listener_resources"], values["github_runner_probe_resources"]]
+    others = [
+        values["github_runner_listener_resources"],
+        values["github_runner_reconcile_resources"],
+    ]
     n = values["github_runner_max_runners"]
 
     def total(kind: str, key: str) -> int:
@@ -420,7 +423,7 @@ def test_the_local_listener_settings_only_change_the_capacity_minimum_and_the_re
 @pytest.mark.parametrize("env", sorted(EXPECTED_ENVIRONMENTS))
 def test_the_memory_requests_fit_and_limits_overcommit_little(env):
     """Scheduling looks at requests: the requests of the observability components, runners, listener
-    and probe plus the system reservation must fit.
+    and reconcile plus the system reservation must fit.
     limits may be slightly overcommitted (runners normally do not use their limits), but not beyond
     1 GiB."""
     values = _values(env)
@@ -428,7 +431,7 @@ def test_the_memory_requests_fit_and_limits_overcommit_little(env):
     runners = values["github_runner_max_runners"]
     pod = values["github_runner_pod_resources"]
     listener = values["github_runner_listener_resources"]
-    probe = values["github_runner_probe_resources"]
+    reconcile = values["github_runner_reconcile_resources"]
     lgtm = 0
     for name, resources in values["lgtm_resources"].items():
         assert resources["requests"] == resources["limits"], (
@@ -442,7 +445,7 @@ def test_the_memory_requests_fit_and_limits_overcommit_little(env):
         lgtm
         + runners * pod["requests"]["memory_mib"]
         + listener["requests"]["memory_mib"]
-        + probe["requests"]["memory_mib"]
+        + reconcile["requests"]["memory_mib"]
         + machine["reserve_mib"]
     )
     limits = lgtm + values["github_runner_quota_memory_mib"] + machine["reserve_mib"]

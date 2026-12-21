@@ -16,19 +16,19 @@ github_runner_namespace: ci-runners
 # A repo must be private: before deployment the GitHub API is queried without credentials, and only a 404 lets the deployment proceed.
 # The list is deliberately empty here: the served repos are private and are set per environment in the untracked host vars
 # (inventories/<env>/host_vars/<host>.yml; see inventories/local/host_vars/gh-self-runner-local.example.yml). Deployment stops while it is empty.
-# The probe-failing alert (templates/ci-runner-alerts.yaml.j2) is rendered from this list, so adding or removing a repo needs no other edit.
+# The per-repo alerts (templates/ci-runner-alerts.yaml.j2) are rendered from this list, so adding or removing a repo needs no other edit.
 github_runner_repos: []
 
-# ResourceQuota of ci-runners: the sum of the limits of all Pods in the namespace (runner, listener, probe) and the Pod count limit.
+# ResourceQuota of ci-runners: the sum of the limits of all Pods in the namespace (runner, listener, reconcile) and the Pod count limit.
 # The playbook calculates the sum before applying and stops if it does not fit. The values are exactly the sum for 20 runners plus the
-# listener and probe; the quota does not stop overcommit,
+# listener and reconcile job; the quota does not stop overcommit,
 # and when the node cannot fit them, Guaranteed QoS, the PriorityClass, Memory QoS and the listener's throttling protect it.
 # The Pod count limit keeps the node's max pods (k3s default 110) from being used up. The actual value per environment is overridden at the
 # host level in the inventory
 github_runner_quota_cpu_millicores: 40500
 github_runner_quota_memory_mib: 41472
 github_runner_quota_pods: 22
-# The ephemeral-storage totals: the requests and limits of 20 runners, the listener and the probe, each summed
+# The ephemeral-storage totals: the requests and limits of 20 runners, the listener and the reconcile job, each summed
 # (tests/test_github_runner.py verifies the sums). With these two entries, a Pod without ephemeral-storage is rejected
 github_runner_quota_ephemeral_storage_requests_mib: 41040
 github_runner_quota_ephemeral_storage_limits_mib: 512192
@@ -79,7 +79,7 @@ github_runner_image_record: ci-runner-image
 github_runner_uid: 1001
 
 # --- Listener of the shared pool (docs/spec/ci-runner.md#shared-pool-and-listener, templates/ci-listener.yaml.j2) ---
-# The tools image (ci-scheduler/, built into two binaries, /listener and /probe): the name and the bundle record file follow the runner image;
+# The tools image (ci-scheduler/, built into two binaries, /listener and /reconcile): the name and the bundle record file follow the runner image;
 # at deployment (present.yml) "name:tag" is read from bundle/ci-tools-image and passed to the template as github_runner_tools_image
 github_runner_tools_image_name: gh-self-runner-tools
 github_runner_tools_image_record: ci-tools-image
@@ -87,7 +87,7 @@ github_runner_tools_image_record: ci-tools-image
 github_runner_listener_uid: 65532
 # The maximum number of runner Pods in the shared pool at once (the listener's hardMax; the program sets no other limit): the limits of 20
 # runners are 40 cores
-# and 40960Mi, and the 500m and 512Mi left in the quota go to the listener and probe Pods (validate.yml and tests/test_ci_listener_templates.py
+# and 40960Mi, and the 500m and 512Mi left in the quota go to the listener and reconcile Pods (validate.yml and tests/test_ci_listener_templates.py
 # compute the sums). A runner Pod whose requests do not fit on the node stays Pending and waits; that is not a failure
 github_runner_max_runners: 20
 # The listener's JSON config (ConfigMap ci-listener-config, ci-scheduler/internal/config/config.go). Provisional values,
@@ -108,28 +108,17 @@ github_runner_listener_settings:
   # The limit is strict: when it is used up, no slot is given to the repo even if the pool has free slots
   perRepoMax: 3
   repoMax: {}
-# The listener's requests and limits. The probe Pod's limits must fit in what is left of the quota (300m, 256Mi)
+# The listener's requests and limits. The reconcile Pod's limits must fit in what is left of the quota (300m, 256Mi)
 github_runner_listener_resources:
   requests: {cpu_millicores: 100, memory_mib: 128, ephemeral_storage_mib: 64}
   limits: {cpu_millicores: 200, memory_mib: 256, ephemeral_storage_mib: 128}
 
-# --- Probe CronJob (templates/ci-probe.yaml.j2, tasks/probe.yml; see ci-scheduler/cmd/probe for the probe program) ---
-# Requests and limits of the probe Pod. The limits are the budget left after the quota minus 20 runners and the listener (300m, 256Mi),
+# --- Reconcile CronJob (templates/ci-reconcile.yaml.j2, tasks/reconcile.yml; see ci-scheduler/cmd/reconcile for the program) ---
+# Requests and limits of the reconcile Pod. The limits are the budget left after the quota minus 20 runners and the listener (300m, 256Mi),
 # and validate.yml adds them into the quota sum
-github_runner_probe_resources:
+github_runner_reconcile_resources:
   requests: {cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}
   limits: {cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}
-# How many minutes the probe waits for each repo at most (PROBE_TIMEOUT). A round probes the repos in turn, and the Job's activeDeadlineSeconds
-# is "number of repos × (this value + 1) + 5 minutes for wrap-up"
-github_runner_probe_timeout_minutes: 15
-# If a real job started on the shared pool for a repo within this many minutes, it is not probed and the result covered is printed (that job
-# already went the whole way).
-# 0 probes every round. A successful probe run is deleted as soon as its sample is printed
-github_runner_probe_skip_window_minutes: 10
-# The branch used for the probe's workflow_dispatch: repo name -> default branch; repos not listed use github_runner_probe_default_ref.
-# If it is wrong, the probe reports dispatch_failed
-github_runner_probe_refs: {}
-github_runner_probe_default_ref: main
 
 # --- CI Grafana dashboard and alert rules (roles/github_runner/tasks/grafana_*.yml) ---
 # The content is files/ci-runner-dashboard.json and the rendered templates/ci-runner-alerts.yaml.j2 of roles/github_runner,

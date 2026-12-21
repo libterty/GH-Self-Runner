@@ -1,33 +1,35 @@
-{# Probe for runner availability (docs/spec/ci-runner.md#queue-time-and-availability-probe; ci-scheduler/cmd/probe). Parameter: github_runner_tools_image.
-      - ServiceAccount ci-probe: no token mounted; the probe only talks to GitHub, not to the kube API.
-      - CronJob ci-probe: one round every 5 minutes; for each repo in turn it dispatches ci-probe.yml, measures the queue time and prints JSON to stdout.
+{# Read-only queue-time reconcile (docs/spec/ci-runner.md#queue-time-and-availability-probe; ci-scheduler/cmd/reconcile). Parameter: github_runner_tools_image.
+      - ServiceAccount ci-reconcile: no token mounted; the program only talks to GitHub, not to the kube API.
+      - CronJob ci-reconcile: one round every 5 minutes; it only reads the Actions API (it dispatches nothing and creates no run) and prints the queue time of the jobs that
+          started in the lookback window as JSON to stdout.
           concurrencyPolicy Forbid: if the previous round has not finished, skip this one instead of stacking Pods. backoffLimit 0: do not rerun on failure (a rerun would
-          duplicate samples). activeDeadlineSeconds is the worst case (every repo waits for the full timeout, plus 1 minute for the successful run to finish before it is deleted) plus 5 minutes for wrap-up.
-      - The PAT is mounted as a file only from the Secret ci-probe-pat, and GITHUB_TOKEN_FILE points to it; no environment variable (environment variables show up in the Pod spec and the process environment).
-      - PROBE_REPOS: owner/repo@branch, built from github_runner_repos and github_runner_probe_refs.
-      - PROBE_SKIP_WINDOW: if a real job started on the shared pool for a repo within this window, do not probe it (print covered); 0 probes every round.
-          PROBE_SCALE_SET_PREFIX has the same value as the listener's scaleSetPrefix and is used to match a job's labels.
-      - The Pod is governed by ci-probe-egress (only DNS and public 443). Like the runner, DNS uses public nameservers. #}
-{% set res = github_runner_probe_resources %}
+          duplicate samples). activeDeadlineSeconds 240 is below the 5 minute period, so a stuck round is killed before the next one starts.
+      - The PAT is mounted as a file only from the Secret ci-reconcile-pat, and GITHUB_TOKEN_FILE points to it; no environment variable (environment variables show up in the Pod spec and the process environment).
+          The Secret's value is github_runner_probe_pat (the credential keeps its old name: vault key probe, CI_PROBE_PAT).
+      - RECONCILE_REPOS: plain owner/repo, built from github_runner_repos (an @ref is rejected by the program).
+      - RECONCILE_SCALE_SET_PREFIX has the same value as the listener's scaleSetPrefix and is used to match a job's labels.
+      - RECONCILE_PERIOD and RECONCILE_LOOKBACK repeat the program's defaults on purpose, so the values in the cluster are visible here.
+      - The Pod is governed by ci-reconcile-egress (only DNS and public 443). Like the runner, DNS uses public nameservers. #}
+{% set res = github_runner_reconcile_resources %}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: ci-probe
+  name: ci-reconcile
   namespace: {{ github_runner_namespace }}
   labels:
     app.kubernetes.io/name: ci-runner
-    app.kubernetes.io/component: probe
+    app.kubernetes.io/component: reconcile
     gh-self-runner/managed-by: {{ infra_managed_by }}
 automountServiceAccountToken: false
 ---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: ci-probe
+  name: ci-reconcile
   namespace: {{ github_runner_namespace }}
   labels:
     app.kubernetes.io/name: ci-runner
-    app.kubernetes.io/component: probe
+    app.kubernetes.io/component: reconcile
     gh-self-runner/managed-by: {{ infra_managed_by }}
 spec:
   schedule: "*/5 * * * *"
@@ -37,16 +39,16 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: {{ (github_runner_repos | length * (github_runner_probe_timeout_minutes + 1) + 5) * 60 }}
+      activeDeadlineSeconds: 240
       template:
         metadata:
           labels:
             app.kubernetes.io/name: ci-runner
-            app.kubernetes.io/component: probe
+            app.kubernetes.io/component: reconcile
             gh-self-runner/managed-by: {{ infra_managed_by }}
         spec:
           restartPolicy: Never
-          serviceAccountName: ci-probe
+          serviceAccountName: ci-reconcile
           automountServiceAccountToken: false
           priorityClassName: {{ github_runner_priority_class }}
           enableServiceLinks: false
@@ -65,21 +67,21 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           containers:
-            - name: probe
+            - name: reconcile
               image: {{ github_runner_tools_image }}
               imagePullPolicy: Never
-              command: [/probe]
+              command: [/reconcile]
               env:
                 - name: GITHUB_TOKEN_FILE
-                  value: /run/ci-probe-pat/token
-                - name: PROBE_TIMEOUT
-                  value: {{ github_runner_probe_timeout_minutes }}m
-                - name: PROBE_SKIP_WINDOW
-                  value: {{ github_runner_probe_skip_window_minutes }}m
-                - name: PROBE_SCALE_SET_PREFIX
+                  value: /run/ci-reconcile-pat/token
+                - name: RECONCILE_PERIOD
+                  value: 5m
+                - name: RECONCILE_LOOKBACK
+                  value: 6h
+                - name: RECONCILE_SCALE_SET_PREFIX
                   value: "{{ github_runner_listener_settings.scaleSetPrefix }}"
-                - name: PROBE_REPOS
-                  value: "{% for repo in github_runner_repos %}{{ repo.url | regex_replace('^https://github[.]com/', '') }}@{{ github_runner_probe_refs.get(repo.name, github_runner_probe_default_ref) }}{{ ',' if not loop.last }}{% endfor %}"
+                - name: RECONCILE_REPOS
+                  value: "{% for repo in github_runner_repos %}{{ repo.url | regex_replace('^https://github[.]com/', '') }}{{ ',' if not loop.last }}{% endfor %}"
               securityContext:
                 runAsNonRoot: true
                 allowPrivilegeEscalation: false
@@ -99,15 +101,15 @@ spec:
                   ephemeral-storage: {{ res.limits.ephemeral_storage_mib }}Mi
               volumeMounts:
                 - name: pat
-                  mountPath: /run/ci-probe-pat
+                  mountPath: /run/ci-reconcile-pat
                   readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
             - name: pat
               secret:
-                secretName: ci-probe-pat
-                # fsGroup lets the non-root probe read it; nobody else can
+                secretName: ci-reconcile-pat
+                # fsGroup lets the non-root reconcile job read it; nobody else can
                 defaultMode: 0440
             - name: tmp
               emptyDir:

@@ -2,8 +2,8 @@
 # check the config and private repos → the listener PAT (stop if it is missing, nothing changed yet) → confirm Grafana has the dashboard and
 # alert sidecars
 # (read-only, stop if missing) → import the runner and tools images →
-# namespace → quota and NetworkPolicy → listener and probe NetworkPolicy →
-# admission rules → the listener PAT Secret → listener config and Deployment → probe →
+# namespace → quota and NetworkPolicy → delete the old probe objects → listener and reconcile NetworkPolicy →
+# admission rules → the listener PAT Secret → listener config and Deployment → reconcile CronJob →
 # the CI dashboard and alert rules (ConfigMaps that Grafana's sidecars load).
 # There is no registration token: the listener creates runners on demand with JIT config. A rerun with no config change gives changed=0
 # (except the PAT Secret: server-side apply always counts as changed).
@@ -104,7 +104,7 @@
     airgap_images_list: []
     airgap_images_built_records: ["{{ github_runner_image_record }}"]
 
-# Record file written by bundle.yml: the tools image (listener and probe) name and tag. If it is missing, the bundle has not been built yet
+# Record file written by bundle.yml: the tools image (listener and reconcile) name and tag. If it is missing, the bundle has not been built yet
 - name: Read the tools image that bundle.yml built
   ansible.builtin.set_fact:
     github_runner_tools_image: "{{ lookup('ansible.builtin.file', bundle_dir ~ '/' ~ github_runner_tools_image_record) | trim }}"
@@ -178,11 +178,15 @@
     fail_msg: "The node has no IPv4 InternalIP (got \"{{ github_runner_node_ip_read.stdout }}\"), which the NetworkPolicy and kubeletUrl need."
     quiet: true
 
-- name: Render the listener and probe network policies
+# The old probe (CronJob, Secret, ServiceAccount, NetworkPolicy) is deleted on every deploy, with or without a PAT
+- name: Remove the old probe objects
+  ansible.builtin.include_tasks: remove_probe.yml
+
+- name: Render the listener and reconcile network policies
   ansible.builtin.set_fact:
     github_runner_netpol_manifest: "{{ lookup('ansible.builtin.template', 'ci-runner-netpol.yaml.j2') }}"
 
-- name: Apply the listener and probe network policies
+- name: Apply the listener and reconcile network policies
   ansible.builtin.include_role:
     name: kube
     tasks_from: apply.yml
@@ -267,11 +271,11 @@
     kube_manifest_name: ci-listener
     kube_manifest: "{{ github_runner_listener_manifest }}"
 
-# Probe CronJob: without a probe PAT, probe.yml prints one line and skips, which does not affect deploying the shared pool
-- name: Deploy the probe
-  ansible.builtin.include_tasks: probe.yml
+# Reconcile CronJob: without a probe PAT, reconcile.yml prints one line and skips, which does not affect deploying the shared pool
+- name: Deploy the reconcile CronJob
+  ansible.builtin.include_tasks: reconcile.yml
 
 # The CI dashboard and alert rules: ConfigMaps that Grafana's sidecars load. Last: before the shared pool is up,
-# the probe has no samples, so the alerts would first report "no data"
+# the reconcile job has no samples, so the alerts would first report "no data"
 - name: Deploy the Grafana dashboard and alert rules
   ansible.builtin.include_tasks: grafana_apply.yml

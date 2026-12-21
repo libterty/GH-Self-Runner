@@ -114,7 +114,7 @@ spec:
   policyName: ci-runner-pod-template
   validationActions: [Deny]
 {# The listener's Role has secrets create and delete, and the name is dynamic (jit-<Pod name>), so resourceNames cannot restrict it.
-      Without this policy, the listener could delete ci-listener-pat and ci-probe-pat and recreate them with its own content, or create a
+      Without this policy, the listener could delete ci-listener-pat and ci-reconcile-pat and recreate them with its own content, or create a
       kubernetes.io/service-account-token Secret to make the cluster sign a token for another ServiceAccount. So it may only write
       Secrets whose name starts with jit- and whose type is Opaque (this is what RunnerPod in ci-scheduler/internal/kube/pod.go creates).
       On DELETE, object is null, so look at oldObject. The jit Secret is normally deleted by the garbage collector along with the Pod,
@@ -144,7 +144,7 @@ spec:
       expression: {{ "request.operation == 'DELETE' ? oldObject : object" | to_json }}
   validations:
     - expression: {{ "has(variables.secret.metadata.name) && variables.secret.metadata.name.startsWith('jit-')" | to_json }}
-      message: {{ 'The listener may only create and delete Secrets whose name starts with jit- (it must not touch ci-listener-pat, ci-probe-pat or other Secrets)' | to_json }}
+      message: {{ 'The listener may only create and delete Secrets whose name starts with jit- (it must not touch ci-listener-pat, ci-reconcile-pat or other Secrets)' | to_json }}
     - expression: {{ "has(variables.secret.type) && variables.secret.type == 'Opaque'" | to_json }}
       message: {{ 'The listener may only write Secrets of type: Opaque (not types such as service-account-token)' | to_json }}
 ---

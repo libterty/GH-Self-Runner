@@ -190,7 +190,7 @@
     dest: "{{ bundle_dir }}/{{ github_runner_image_record }}"
     mode: "0600"
 
-# Tools image of the shared pool (listener and probe, source in ci-scheduler/): built the same way as the runner image, with the name and tag
+# Tools image of the shared pool (listener and reconcile, source in ci-scheduler/): built the same way as the runner image, with the name and tag
 # written to
 # bundle/ci-tools-image, which roles/github_runner reads. The tag includes the content of ci-scheduler/, so compute the hash first
 - name: Hash the sources of the CI tools image

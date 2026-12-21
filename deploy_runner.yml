@@ -5,12 +5,13 @@
 # make remove-runner ENV=<env>.
 # Deploys only to a valid environment (roles/preflight/tasks/environment.yml); any other inventory stops here.
 #
-# PATs (fine-grained, one for the listener and one for the probe): read first from
+# PATs (fine-grained, one for the listener and one for the reconcile job; the second keeps its old name, probe): read first from
 # inventories/<env>/ci-runner.vault on the Mac (written by make ci-pat-store, with the keys listener and
 # probe; make deploy-runner adds --ask-vault-pass when this file exists).
 # If the encrypted file is missing, or does not hold that key, fall back to the CI_LISTENER_PAT and
 # CI_PROBE_PAT environment variables, and then to a prompt (no echo).
-# Without the listener PAT it stops and changes nothing; without the probe PAT it skips deploying the probe.
+# Without the listener PAT it stops and changes nothing; without the probe PAT it skips deploying the reconcile job.
+# The objects of the old probe are deleted on every deploy (roles/github_runner/tasks/remove_probe.yml).
 # --check does not read the encrypted file, does not ask, and does not create Secrets. Removal
 # (github_runner_state: absent) needs no PAT and does not read the encrypted file either, so it still
 # works when the encrypted file is lost or the vault password is forgotten.

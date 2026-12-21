@@ -1,4 +1,4 @@
-{# NetworkPolicy for the listener and probe Pods (docs/spec/ci-runner.md#runner-pod-network). Parameter: github_runner_node_ip (the node's InternalIP,
+{# NetworkPolicy for the listener and reconcile Pods (docs/spec/ci-runner.md#runner-pod-network). Parameter: github_runner_node_ip (the node's InternalIP,
       looked up from the cluster at deploy time).
       The runner Pod's NetworkPolicy (ci-runner-public-egress-only) is already in ci-runner-namespace.yaml.j2 and is not repeated here;
       it only selects component: runner, so it does not select the two kinds of Pod here.
@@ -53,7 +53,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: ci-probe-egress
+  name: ci-reconcile-egress
   namespace: {{ github_runner_namespace }}
   labels:
     gh-self-runner/managed-by: {{ infra_managed_by }}
@@ -61,7 +61,7 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: ci-runner
-      app.kubernetes.io/component: probe
+      app.kubernetes.io/component: reconcile
   policyTypes: [Ingress, Egress]
   egress:
     - to:

@@ -11,14 +11,14 @@
 | 變數 | 預設值 | 說明 |
 |---|---|---|
 | `github_runner_state` | `present` | `present` 部署共用池；`absent` 刪掉 namespace 與叢集層級的物件。`make remove-runner ENV=<環境>` 就是設成 `absent` |
-| `github_runner_namespace` | `ci-runners` | listener、runner Pod 與探測所在的 namespace（Pod Security `restricted`） |
+| `github_runner_namespace` | `ci-runners` | listener、runner Pod 與 reconcile 所在的 namespace（Pod Security `restricted`） |
 | `github_runner_repos` | `[]` | 被服務的 repo，設在 `inventories/<環境>/host_vars/<主機>.yml`（不進版控，見 [repo 清單](inventory.zh-TW.md#repo-清單)）；清單是空的時候部署會停下。`name` 跟 GitHub 上的 repo 名稱一樣（小寫英文、數字與連字號），scale set 名稱是 `<name>-push` 與 `<name>-pr`；`url` 是 repo 的網址（repo 層級，不是 organization 層級）。repo 必須是 private：部署前會不帶憑證查 GitHub API，回 404 才繼續。告警 `ci-runner-probe-failing` 補 0 的 series 從這份清單產生，加減 repo 不用改別的地方 |
 
 ## 名額
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|
-| `github_runner_max_runners` | `20` | 整池同時最多幾個 runner Pod，所有 repo 合計（listener 的 `hardMax`）。20 個 runner 的 limits 是 40 核與 40960Mi，quota 剩下的給 listener 與探測 |
+| `github_runner_max_runners` | `20` | 整池同時最多幾個 runner Pod，所有 repo 合計（listener 的 `hardMax`）。20 個 runner 的 limits 是 40 核與 40960Mi，quota 剩下的給 listener 與 reconcile |
 
 ## listener 的設定
 
@@ -43,7 +43,7 @@ quota 是 namespace 裡所有 Pod 的 limits 加總。playbook 套用前先算�
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|
-| `github_runner_quota_cpu_millicores` | `40500` | ResourceQuota 的 CPU limits 總和：20 個 runner 加上 listener 與探測 |
+| `github_runner_quota_cpu_millicores` | `40500` | ResourceQuota 的 CPU limits 總和：20 個 runner 加上 listener 與 reconcile |
 | `github_runner_quota_memory_mib` | `41472` | ResourceQuota 的記憶體 limits 總和，算法同上 |
 | `github_runner_quota_pods` | `22` | Pod 數量上限，避免用光節點的 max pods（k3s 預設 110） |
 | `github_runner_quota_ephemeral_storage_requests_mib` | `41040` | ephemeral-storage 的 requests 總和。有了這一項與下一項，沒寫 ephemeral-storage 的 Pod 會被拒絕 |
@@ -52,8 +52,8 @@ quota 是 namespace 裡所有 Pod 的 limits 加總。playbook 套用前先算�
 | `github_runner_pod_resources.limits` | `{cpu_millicores: 2000, memory_mib: 2048, ephemeral_storage_mib: 25600}` | 每個 runner Pod 的 limits。ephemeral-storage 的 25Gi 是 `_work` 20Gi 加快取 5Gi 加 `/tmp` 最多 1Gi，要跟 `ci-scheduler/internal/kube/pod.go` 一致 |
 | `github_runner_listener_resources.requests` | `{cpu_millicores: 100, memory_mib: 128, ephemeral_storage_mib: 64}` | listener 的 requests |
 | `github_runner_listener_resources.limits` | `{cpu_millicores: 200, memory_mib: 256, ephemeral_storage_mib: 128}` | listener 的 limits |
-| `github_runner_probe_resources.requests` | `{cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}` | 探測 Pod 的 requests |
-| `github_runner_probe_resources.limits` | `{cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}` | 探測 Pod 的 limits：quota 扣掉 20 個 runner 與 listener 後剩下的量 |
+| `github_runner_reconcile_resources.requests` | `{cpu_millicores: 50, memory_mib: 64, ephemeral_storage_mib: 16}` | reconcile Pod 的 requests |
+| `github_runner_reconcile_resources.limits` | `{cpu_millicores: 300, memory_mib: 256, ephemeral_storage_mib: 64}` | reconcile Pod 的 limits：quota 扣掉 20 個 runner 與 listener 後剩下的量 |
 | `github_runner_priority_class` | `ci-runner-low` | runner Pod 的 PriorityClass：比預設低，而且不搶占。資源不夠時 runner 等，記憶體吃緊時 runner 先被驅逐。建立之後不能改值。這個名稱也寫死在 `ci-scheduler/internal/kube/pod.go`（`priorityClass`），admission 規則又要求用這個名稱，所以只改這個變數，所有 runner Pod 都會被擋下。要改名：同時改這個變數和 `pod.go`，跑 `make deploy-bundle` 重新打包工具映像，再跑 `make deploy-runner`，最後手動刪掉舊的 PriorityClass |
 | `github_runner_priority_value` | `-100` | 那個 PriorityClass 的值 |
 
@@ -73,18 +73,9 @@ quota 是 namespace 裡所有 Pod 的 limits 加總。playbook 套用前先算�
 | `github_runner_image_dir` | `{{ playbook_dir }}/images/ci-runner` | runner 映像的建置目錄 |
 | `github_runner_image_record` | `ci-runner-image` | `bundle/` 底下的檔案，`bundle.yml` 把 runner 映像的名稱與 tag 寫在這裡，`deploy_runner.yml` 直接讀，不自己算 tag |
 | `github_runner_uid` | `1001` | runner 映像裡 runner 使用者的 uid。Pod 要寫數字，因為映像的 USER 寫名稱 `runner` 時，kubelet 無法確認它不是 root |
-| `github_runner_tools_image_name` | `gh-self-runner-tools` | 從 `ci-scheduler/` 建的工具映像名稱（`/listener` 與 `/probe` 兩支程式） |
+| `github_runner_tools_image_name` | `gh-self-runner-tools` | 從 `ci-scheduler/` 建的工具映像名稱（`/listener` 與 `/reconcile` 兩支程式） |
 | `github_runner_tools_image_record` | `ci-tools-image` | `bundle/` 底下記錄工具映像名稱與 tag 的檔案 |
 | `github_runner_listener_uid` | `65532` | 工具映像的 uid（distroless static nonroot） |
-
-## 探測
-
-| 變數 | 預設值 | 說明 |
-|---|---|---|
-| `github_runner_probe_timeout_minutes` | `15` | 探測對每個 repo 最多等幾分鐘（`PROBE_TIMEOUT`）。Job 的 `activeDeadlineSeconds` 是「repo 數 ×（這個值 + 1）+ 5 分鐘」 |
-| `github_runner_probe_skip_window_minutes` | `10` | 這麼多分鐘內有真的 job 在共用池開跑的 repo 就不探測，印出結果 `covered`。設 `0` 每一輪都探測。成功的探測 run 印出樣本後就刪掉 |
-| `github_runner_probe_refs` | `{}` | 探測用 `workflow_dispatch` 觸發時用的分支，鍵是 repo 名稱。寫錯時探測回報 `dispatch_failed` |
-| `github_runner_probe_default_ref` | `main` | 沒列在 `github_runner_probe_refs` 的 repo 用的分支 |
 
 ## Grafana 的內容
 

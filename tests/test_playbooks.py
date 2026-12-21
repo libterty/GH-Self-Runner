@@ -136,6 +136,12 @@ SENSITIVE = re.compile(r"token|kubeconfig|api[-_]key|\bsecret\b|ca\.crt|server-c
 # Tasks that touch only names or public content and no secret content: state the reason, and do not
 # loosen SENSITIVE just to pass the test
 NO_LOG_EXEMPT = {
+    # Only names the four old probe objects to delete (secret/ci-probe-pat is a name, not content);
+    # the "deleted" lines it prints must stay visible so a leftover can be seen
+    (
+        "github_runner/tasks/remove_probe.yml",
+        "Delete the old probe CronJob, PAT Secret, service account and network policy",
+    ),
     # The diff shown to people: every line first goes through the masking regex (the values of
     # token, secret, password, key are replaced),
     # verified by test_k3s.py; no_log would hide the diff from people
@@ -172,9 +178,9 @@ MUST_HAVE_NO_LOG = {
     ("github_runner/tasks/present.yml", "Keep the listener PAT that was typed in"),
     ("github_runner/tasks/present.yml", "Apply the listener PAT Secret"),
     ("github_runner/tasks/present.yml", "Hash the listener PAT"),
-    ("github_runner/tasks/probe.yml", "Ask for the probe PAT"),
-    ("github_runner/tasks/probe.yml", "Keep the probe PAT that was typed in"),
-    ("github_runner/tasks/probe.yml", "Apply the probe PAT Secret"),
+    ("github_runner/tasks/reconcile.yml", "Ask for the reconcile PAT"),
+    ("github_runner/tasks/reconcile.yml", "Keep the reconcile PAT that was typed in"),
+    ("github_runner/tasks/reconcile.yml", "Apply the reconcile PAT Secret"),
     # Decrypt the PAT's encrypted file on the Mac
     ("deploy_runner.yml", "Read the PATs from the encrypted file of this environment"),
 }

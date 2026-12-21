@@ -5,14 +5,14 @@
 # records the free disk in the job summary. Memory allocation (limits, MiB):
 #   System, k3s and the runner's own processes: about 1536 reserved
 #   Observability 2432 at the defaults (Loki 640, Grafana 768, Alloy 640, config reloader 128, two Grafana sidecars 128 each)
-#   2 runners 4096 (2048 each), listener 256, probe 256
+#   2 runners 4096 (2048 each), listener 256, reconcile 256
 #   Total about 8576 of 16384. The workflow only dry-runs the shared pool, so no runner Pod is created
 #
 # host_arch is not set: the default amd64 applies, and the runner is native amd64.
 
 # --- Shared pool ---
 github_runner_max_runners: 2
-# The quota for 2 runners plus the listener and the probe (validate.yml uses the same formula, and tests/test_inventories.py confirms it fits):
+# The quota for 2 runners plus the listener and the reconcile job (validate.yml uses the same formula, and tests/test_inventories.py confirms it fits):
 #   cpu 2 x 2000 + 200 + 300 = 4500m; memory 2 x 2048 + 256 + 256 = 4608Mi; Pods 2 + 2 = 4
 #   ephemeral-storage requests 2 x 2048 + 64 + 16 = 4176Mi; limits 2 x 25600 + 128 + 64 = 51392Mi
 github_runner_quota_cpu_millicores: 4500

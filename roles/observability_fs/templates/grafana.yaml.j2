@@ -103,7 +103,7 @@ datasources:
   datasources.yaml:
     apiVersion: 1
     datasources:
-      # Loki only: the shared pool's listener and probe print events as JSON logs, and alerts and dashboards both query Loki
+      # Loki only: the shared pool's listener and reconcile job print events as JSON logs, and alerts and dashboards both query Loki
       - name: Loki
         uid: loki
         type: loki

@@ -175,7 +175,7 @@ def test_the_grafana_admin_secret_follows_infra_managed_by() -> None:
         ("ci-runner-netpol.yaml.j2", 2),
         ("ci-runner-admission.yaml.j2", 4),
         ("ci-listener.yaml.j2", 7),
-        ("ci-probe.yaml.j2", 2),
+        ("ci-reconcile.yaml.j2", 2),
     ],
 )
 def test_runner_pool_objects_follow_infra_managed_by(template: str, count: int) -> None:
@@ -209,7 +209,7 @@ def test_the_grafana_configmaps_of_the_pool_follow_infra_managed_by(
     ("tasks", "name", "variable"),
     [
         ("present.yml", "Apply the listener PAT Secret", "github_runner_listener_pat"),
-        ("probe.yml", "Apply the probe PAT Secret", "github_runner_probe_pat"),
+        ("reconcile.yml", "Apply the reconcile PAT Secret", "github_runner_probe_pat"),
     ],
 )
 def test_the_pat_secrets_follow_infra_managed_by(tasks: str, name: str, variable: str) -> None:

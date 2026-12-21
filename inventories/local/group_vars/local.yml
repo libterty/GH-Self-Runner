@@ -13,7 +13,7 @@
 # and must be recalculated if the machine size changes. Memory allocation (limits, MiB):
 #   System and k3s (server, containerd, CoreDNS, Traefik, local-path, metrics-server, plus Rosetta): about 1536 reserved
 #   Observability 2944 (Loki 512, Grafana 1536, Alloy 512, config reloader 128, two Grafana sidecars 128 each)
-#   2 runners 4096, listener 256, probe 256
+#   2 runners 4096, listener 256, reconcile 256
 #   Total about 9088, about 0.9 GiB more than 8 GiB: it is only exceeded when both runners use their full limits at the same time, and runners usually
 #   stay below their limits (measured peak 886Mi). If it is really not enough, raise OrbStack's memory limit (orb config set memory_mib)
 
@@ -24,7 +24,7 @@ host_arch: arm64
 # --- Shared pool ---
 # 2 runners: each has limits of 2 cores and 2048Mi, so two take 4 GiB, and there is no room for more memory
 github_runner_max_runners: 2
-# The quota is recalculated for 2 runners plus the listener and the probe (validate.yml uses the same formula, and tests/test_inventories.py
+# The quota is recalculated for 2 runners plus the listener and the reconcile job (validate.yml uses the same formula, and tests/test_inventories.py
 # confirms it fits):
 #   cpu 2 x 2000 + 200 + 300 = 4500m; memory 2 x 2048 + 256 + 256 = 4608Mi; Pods 2 + 2 = 4
 #   ephemeral-storage requests 2 x 2048 + 64 + 16 = 4176Mi; limits 2 x 25600 + 128 + 64 = 51392Mi
@@ -51,9 +51,6 @@ github_runner_listener_settings:
   maxWait: 15m
   perRepoMax: 2
   repoMax: {}
-# The probe timeout stays at the default 15 minutes: Rosetta slows runner startup and job runs, but only by tens of seconds to a few minutes,
-# so 15 minutes is wide enough. Making it longer would let one probe cycle exceed 20 minutes and cause false alarms from the "Probe is not running"
-# alert (no probe_cycle for 20 minutes)
 
 # --- Observability ---
 # Guaranteed (requests equal limits). The defaults (Loki 640Mi, Alloy 640Mi) were measured when Alloy still collected metrics and traces,
