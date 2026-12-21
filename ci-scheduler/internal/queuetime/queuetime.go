@@ -1,9 +1,8 @@
 // Package queuetime reconciles real CI jobs against the GitHub API and prints
 // how long each one waited for a runner. It is the only source for the p95
-// queue-time target. Probe runs are excluded because they measure whether a
-// runner can take a job at all, not how long real work waits; jobs that did
-// not run on the repo's shared pool scale sets (GitHub-hosted runners, other
-// labels) are excluded because their wait says nothing about the pool.
+// queue-time target. It only reads: every request it makes is a GET. Jobs that
+// did not run on the repo's shared pool scale sets (GitHub-hosted runners,
+// other labels) are excluded because their wait says nothing about the pool.
 package queuetime
 
 import (
@@ -43,8 +42,8 @@ type jobKey struct {
 	jobID      int64
 }
 
-// Reconciler prints job_queue_time, job_cancelled_before_start and
-// reconcile_gap events. Keep one across calls to keep its de-duplication.
+// Reconciler prints job_queue_time, job_cancelled_before_start,
+// reconcile_gap and reconcile_cycle events. Keep one across calls to keep its de-duplication.
 type Reconciler struct {
 	API   API
 	Repos []string
@@ -60,13 +59,25 @@ type Reconciler struct {
 // Reconcile processes every repo. A failing API call never stops the other
 // repos; it prints one reconcile_gap for the repo instead, so the missing time
 // is visible rather than looking like an empty queue.
+//
+// When the run ends with ctx still live it prints one reconcile_cycle with the
+// number of repos and of repos that had a gap, which is the evidence that the
+// CronJob ran to the end. A cancelled run prints none, so a run that was cut
+// short never counts as a finished one.
 func (r *Reconciler) Reconcile(ctx context.Context, w Window) {
 	if r.seen == nil {
 		r.seen = make(map[jobKey]struct{})
 	}
+	gaps := 0
 	for _, repo := range r.Repos {
-		r.reconcileRepo(ctx, repo, w)
+		if r.reconcileRepo(ctx, repo, w) {
+			gaps++
+		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	r.Emit.Emit("reconcile_cycle", map[string]any{"repos": len(r.Repos), "gaps": gaps})
 }
 
 func (r *Reconciler) gap(repo string, w Window) {
@@ -85,11 +96,12 @@ func (r *Reconciler) gap(repo string, w Window) {
 	})
 }
 
-func (r *Reconciler) reconcileRepo(ctx context.Context, repo string, w Window) {
+// reconcileRepo reports whether the repo had a gap (printed once per repo).
+func (r *Reconciler) reconcileRepo(ctx context.Context, repo string, w Window) bool {
 	runs, err := r.API.ListRunsSince(ctx, repo, w.Since)
 	if err != nil {
 		r.gap(repo, w)
-		return
+		return true
 	}
 	gapReported := false
 	poolLabels := map[string]bool{
@@ -97,9 +109,6 @@ func (r *Reconciler) reconcileRepo(ctx context.Context, repo string, w Window) {
 		job.ScaleSetName(r.ScaleSetPrefix, repo, job.KindPR):   true,
 	}
 	for _, run := range runs {
-		if isProbeRun(run) {
-			continue
-		}
 		jobs, err := r.API.ListJobs(ctx, repo, run.ID)
 		if err != nil {
 			if !gapReported {
@@ -115,6 +124,7 @@ func (r *Reconciler) reconcileRepo(ctx context.Context, repo string, w Window) {
 			r.report(repo, run, j, w)
 		}
 	}
+	return gapReported
 }
 
 // onPool reports whether the job asked for one of the repo's pool scale sets.
@@ -128,8 +138,6 @@ func onPool(j ghrest.Job, poolLabels map[string]bool) bool {
 	}
 	return false
 }
-
-func isProbeRun(run ghrest.Run) bool { return run.IsProbe() }
 
 func (r *Reconciler) report(repo string, run ghrest.Run, j ghrest.Job, w Window) {
 	var (

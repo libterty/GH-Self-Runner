@@ -1,12 +1,11 @@
-// Package ghrest is the smallest GitHub REST client the probe and the queue
-// time reconciler need. It is deliberately not a general client: the only
-// workflow it will dispatch is the probe workflow, and that is enforced here,
-// before any request leaves the process, because the PAT behind it could
-// trigger any workflow (including release.yml) in the repo.
+// Package ghrest is the smallest GitHub REST client the queue time reconciler
+// needs. It is deliberately read-only: every request is a GET, there is no
+// method that dispatches, cancels, re-runs or deletes anything, and the
+// module's readonly_guard_test fails if one is added. The PAT behind it needs
+// Actions read access only.
 package ghrest
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,13 +20,6 @@ import (
 	"time"
 )
 
-// ProbeWorkflowFile is the only workflow file Dispatch will trigger. It is a
-// constant on purpose: it must not come from configuration or arguments.
-const ProbeWorkflowFile = "ci-probe.yml"
-
-// ProbeWorkflowPath is the path GitHub reports for runs of ProbeWorkflowFile.
-const ProbeWorkflowPath = ".github/workflows/" + ProbeWorkflowFile
-
 const (
 	apiVersion = "2022-11-28"
 	perPage    = 100
@@ -37,9 +29,6 @@ const (
 )
 
 var (
-	// ErrWorkflowNotAllowed is returned when Dispatch is asked for any file
-	// other than ProbeWorkflowFile. No request is sent.
-	ErrWorkflowNotAllowed = errors.New("ghrest: only the probe workflow may be dispatched")
 	// ErrInvalidRepo is returned for a repo that is not "owner/name".
 	ErrInvalidRepo = errors.New("ghrest: repo must be owner/name")
 	// ErrRateLimited is returned when the rate limit is exhausted and the reset
@@ -96,13 +85,6 @@ type Job struct {
 	Labels []string `json:"labels"`
 }
 
-// IsProbe reports a run of the probe workflow, whoever dispatched it. GitHub
-// may append "@ref" to the path.
-func (r Run) IsProbe() bool {
-	path, _, _ := strings.Cut(r.Path, "@")
-	return path == ProbeWorkflowPath
-}
-
 // RunnerTook reports whether a runner actually took the job. GitHub fills
 // started_at on queued jobs too, so a runner and the status have to say it
 // began.
@@ -152,7 +134,10 @@ func SleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func checkRepo(repo string) error {
+// CheckRepo returns ErrInvalidRepo unless repo is a plain owner/name that
+// cannot climb out of /repos/{owner}/{repo}. The "owner/name@ref" form is not
+// accepted.
+func CheckRepo(repo string) error {
 	if !repoRE.MatchString(repo) {
 		return ErrInvalidRepo
 	}
@@ -165,49 +150,9 @@ func checkRepo(repo string) error {
 	return nil
 }
 
-// Dispatch triggers a workflow_dispatch. workflowFile must be ProbeWorkflowFile.
-func (c *Client) Dispatch(ctx context.Context, repo, workflowFile, ref string, inputs map[string]string) error {
-	if workflowFile != ProbeWorkflowFile {
-		return ErrWorkflowNotAllowed
-	}
-	if err := checkRepo(repo); err != nil {
-		return err
-	}
-	body, err := json.Marshal(map[string]any{"ref": ref, "inputs": inputs})
-	if err != nil {
-		return err
-	}
-	return c.do(ctx, http.MethodPost, "/repos/"+repo+"/actions/workflows/"+ProbeWorkflowFile+"/dispatches", nil, body, nil)
-}
-
-// ListProbeRuns lists the newest workflow_dispatch runs of the probe workflow.
-func (c *Client) ListProbeRuns(ctx context.Context, repo string) ([]Run, error) {
-	if err := checkRepo(repo); err != nil {
-		return nil, err
-	}
-	q := url.Values{"event": {"workflow_dispatch"}, "per_page": {"30"}}
-	var out struct {
-		Runs []Run `json:"workflow_runs"`
-	}
-	if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/actions/workflows/"+ProbeWorkflowFile+"/runs", q, nil, &out); err != nil {
-		return nil, err
-	}
-	return out.Runs, nil
-}
-
-// GetRun fetches one run.
-func (c *Client) GetRun(ctx context.Context, repo string, id int64) (Run, error) {
-	var run Run
-	if err := checkRepo(repo); err != nil {
-		return run, err
-	}
-	err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(id, 10), nil, nil, &run)
-	return run, err
-}
-
 // ListJobs lists the jobs of a run, including earlier attempts.
 func (c *Client) ListJobs(ctx context.Context, repo string, runID int64) ([]Job, error) {
-	if err := checkRepo(repo); err != nil {
+	if err := CheckRepo(repo); err != nil {
 		return nil, err
 	}
 	var all []Job
@@ -216,7 +161,7 @@ func (c *Client) ListJobs(ctx context.Context, repo string, runID int64) ([]Job,
 		var out struct {
 			Jobs []Job `json:"jobs"`
 		}
-		if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(runID, 10)+"/jobs", q, nil, &out); err != nil {
+		if err := c.get(ctx, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(runID, 10)+"/jobs", q, &out); err != nil {
 			return nil, err
 		}
 		all = append(all, out.Jobs...)
@@ -227,27 +172,9 @@ func (c *Client) ListJobs(ctx context.Context, repo string, runID int64) ([]Job,
 	return nil, ErrTruncated
 }
 
-// CancelRun asks GitHub to cancel a run. It cannot tell whose run it is:
-// callers must have matched the run to their own probe ID first.
-func (c *Client) CancelRun(ctx context.Context, repo string, id int64) error {
-	if err := checkRepo(repo); err != nil {
-		return err
-	}
-	return c.do(ctx, http.MethodPost, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(id, 10)+"/cancel", nil, nil, nil)
-}
-
-// DeleteRun deletes a run. It cannot tell whose run it is: callers must have
-// matched the run to their own probe ID first.
-func (c *Client) DeleteRun(ctx context.Context, repo string, id int64) error {
-	if err := checkRepo(repo); err != nil {
-		return err
-	}
-	return c.do(ctx, http.MethodDelete, "/repos/"+repo+"/actions/runs/"+strconv.FormatInt(id, 10), nil, nil, nil)
-}
-
 // ListRunsSince lists every run of the repo created at or after since.
 func (c *Client) ListRunsSince(ctx context.Context, repo string, since time.Time) ([]Run, error) {
-	if err := checkRepo(repo); err != nil {
+	if err := CheckRepo(repo); err != nil {
 		return nil, err
 	}
 	var all []Run
@@ -260,7 +187,7 @@ func (c *Client) ListRunsSince(ctx context.Context, repo string, since time.Time
 		var out struct {
 			Runs []Run `json:"workflow_runs"`
 		}
-		if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/actions/runs", q, nil, &out); err != nil {
+		if err := c.get(ctx, "/repos/"+repo+"/actions/runs", q, &out); err != nil {
 			return nil, err
 		}
 		all = append(all, out.Runs...)
@@ -312,7 +239,9 @@ func (c *Client) noteRateLimit(h http.Header) {
 	c.mu.Unlock()
 }
 
-func (c *Client) do(ctx context.Context, method, path string, query url.Values, body []byte, out any) error {
+// get sends one GET. It is the only way the client talks to GitHub.
+func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
+	const method = http.MethodGet
 	if err := c.waitForRateLimit(ctx); err != nil {
 		return err
 	}
@@ -320,20 +249,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if len(query) > 0 {
 		u += "?" + query.Encode()
 	}
-	var rd io.Reader
-	if body != nil {
-		rd = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
 		return fmt.Errorf("github %s %s: build request", method, path)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -347,10 +269,6 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		return &APIError{Method: method, Path: path, Status: resp.StatusCode}
-	}
-	if out == nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out); err != nil {
 		return fmt.Errorf("github %s %s: decode response: %w", method, path, err)

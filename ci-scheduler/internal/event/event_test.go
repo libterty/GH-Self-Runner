@@ -27,14 +27,14 @@ func decode(t *testing.T, line string) map[string]any {
 
 func TestEmitWritesOneJSONLineWithEventAndUTCTimestamp(t *testing.T) {
 	var buf bytes.Buffer
-	newEmitter(&buf).Emit("probe_sample", map[string]any{"repo": "o/r", "queue_seconds": 12})
+	newEmitter(&buf).Emit("queue_sample", map[string]any{"repo": "o/r", "queue_seconds": 12})
 
 	out := buf.String()
 	if !strings.HasSuffix(out, "\n") || strings.Count(out, "\n") != 1 {
 		t.Fatalf("want exactly one line, got %q", out)
 	}
 	m := decode(t, out)
-	if m["event"] != "probe_sample" || m["repo"] != "o/r" || m["queue_seconds"] != float64(12) {
+	if m["event"] != "queue_sample" || m["repo"] != "o/r" || m["queue_seconds"] != float64(12) {
 		t.Fatalf("unexpected fields: %v", m)
 	}
 	if m["ts"] != "2026-12-14T00:30:00Z" {

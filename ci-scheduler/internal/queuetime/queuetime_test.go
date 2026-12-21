@@ -70,6 +70,16 @@ func events(t *testing.T, out *bytes.Buffer, name string) []map[string]any {
 	return res
 }
 
+// requireOnlyCycle fails unless the run printed nothing but its closing
+// reconcile_cycle.
+func requireOnlyCycle(t *testing.T, out *bytes.Buffer) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], `"event":"reconcile_cycle"`) {
+		t.Fatalf("expected only reconcile_cycle, got %s", out.String())
+	}
+}
+
 func TestStartedJobEmitsQueueTimeWithPriorityAndIdentity(t *testing.T) {
 	cases := []struct {
 		name, event, branch string
@@ -104,20 +114,78 @@ func TestStartedJobEmitsQueueTimeWithPriorityAndIdentity(t *testing.T) {
 	}
 }
 
-func TestProbeRunsAreExcludedWithoutEvenListingTheirJobs(t *testing.T) {
+func TestARunOfAnyWorkflowPathIsReconciled(t *testing.T) {
+	paths := []string{
+		".github/workflows/ci.yml",
+		".github/workflows/nightly.yml@refs/heads/main",
+		".github/workflows/some-other-name.yaml",
+	}
 	r, api, out := setup("o/a")
-	probe := run(10, "workflow_dispatch", "main")
-	probe.Path = ".github/workflows/ci-probe.yml"
-	withRef := run(11, "workflow_dispatch", "main")
-	withRef.Path = ".github/workflows/ci-probe.yml@refs/heads/main"
-	api.runs["o/a"] = []ghrest.Run{probe, withRef}
-	api.jobs[10] = []ghrest.Job{started(1, 10, "probe", time.Second)}
-	api.jobs[11] = []ghrest.Job{started(2, 11, "probe", time.Second)}
+	for i, p := range paths {
+		id := int64(10 + i)
+		rn := run(id, "push", "main")
+		rn.Path = p
+		api.runs["o/a"] = append(api.runs["o/a"], rn)
+		api.jobs[id] = []ghrest.Job{started(id*10, id, "build", time.Second)}
+	}
 
 	r.Reconcile(context.Background(), Window{Since: t0})
 
-	if len(events(t, out, "job_queue_time")) != 0 || len(api.listed) != 0 {
-		t.Fatalf("probe runs leaked: %s listed=%v", out.String(), api.listed)
+	if n := len(events(t, out, "job_queue_time")); n != len(paths) {
+		t.Fatalf("want %d queue times, got %d: %s", len(paths), n, out.String())
+	}
+	if len(api.listed) != len(paths) {
+		t.Fatalf("listed jobs of runs %v, want all %d", api.listed, len(paths))
+	}
+}
+
+func TestReconcileCyclePrintsReposAndGaps(t *testing.T) {
+	r, api, out := setup("o/a", "o/b")
+	api.runs["o/a"] = []ghrest.Run{run(10, "push", "main")}
+	api.jobs[10] = []ghrest.Job{started(1, 10, "lint", time.Second)}
+	api.runsErr["o/b"] = errors.New("HTTP 500")
+
+	r.Reconcile(context.Background(), Window{Since: t0})
+
+	ev := events(t, out, "reconcile_cycle")
+	if len(ev) != 1 {
+		t.Fatalf("want exactly 1 reconcile_cycle, got %d: %s", len(ev), out.String())
+	}
+	if ev[0]["repos"] != float64(2) || ev[0]["gaps"] != float64(1) {
+		t.Fatalf("reconcile_cycle fields: %v, want repos=2 gaps=1", ev[0])
+	}
+	// It is the last line of the run, after every repo has been handled.
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if !strings.Contains(lines[len(lines)-1], `"event":"reconcile_cycle"`) {
+		t.Fatalf("reconcile_cycle is not the last event:\n%s", out.String())
+	}
+}
+
+func TestReconcileCycleCountsOneGapPerRepoEvenWhenManyJobListsFail(t *testing.T) {
+	r, api, out := setup("o/a")
+	api.runs["o/a"] = []ghrest.Run{run(10, "push", "main"), run(11, "push", "main")}
+	api.jobsErr[10] = errors.New("HTTP 500")
+	api.jobsErr[11] = errors.New("HTTP 500")
+
+	r.Reconcile(context.Background(), Window{Since: t0})
+
+	ev := events(t, out, "reconcile_cycle")
+	if len(ev) != 1 || ev[0]["repos"] != float64(1) || ev[0]["gaps"] != float64(1) {
+		t.Fatalf("got %v", ev)
+	}
+}
+
+func TestNoReconcileCycleWhenCancelled(t *testing.T) {
+	r, api, out := setup("o/a")
+	api.runs["o/a"] = []ghrest.Run{run(10, "push", "main")}
+	api.jobs[10] = []ghrest.Job{started(1, 10, "lint", time.Second)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	r.Reconcile(ctx, Window{Since: t0})
+
+	if ev := events(t, out, "reconcile_cycle"); len(ev) != 0 {
+		t.Fatalf("a cancelled run must not claim it finished: %s", out.String())
 	}
 }
 
@@ -162,9 +230,7 @@ func TestStillQueuedAndSkippedJobsEmitNothing(t *testing.T) {
 	skipped := ghrest.Job{ID: 3, RunID: 10, Status: "completed", Conclusion: "skipped", CreatedAt: t0, StartedAt: t0, CompletedAt: t0}
 	api.jobs[10] = []ghrest.Job{queued, waiting, skipped}
 	r.Reconcile(context.Background(), Window{Since: t0})
-	if strings.TrimSpace(out.String()) != "" {
-		t.Fatalf("expected silence, got %s", out.String())
-	}
+	requireOnlyCycle(t, out)
 }
 
 func TestSameJobNameInDifferentRunsOrAttemptsIsNeverMerged(t *testing.T) {
@@ -272,9 +338,7 @@ func TestWindowFromLimitsEmissionAndGapReportsThatWindow(t *testing.T) {
 func TestNoReposStillSucceeds(t *testing.T) {
 	r, _, out := setup()
 	r.Reconcile(context.Background(), Window{Since: t0})
-	if out.Len() != 0 {
-		t.Fatal(out.String())
-	}
+	requireOnlyCycle(t, out)
 }
 
 func TestWindowToIsExclusiveAndConsecutiveWindowsReportEachJobOnce(t *testing.T) {
@@ -358,7 +422,5 @@ func TestCancelledBeforeStartOnHostedRunnerIsNotReported(t *testing.T) {
 
 	r.Reconcile(context.Background(), Window{Since: t0})
 
-	if strings.TrimSpace(out.String()) != "" {
-		t.Fatalf("expected silence, got %s", out.String())
-	}
+	requireOnlyCycle(t, out)
 }

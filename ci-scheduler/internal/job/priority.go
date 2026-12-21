@@ -1,5 +1,5 @@
 // Package job holds the facts about a CI job that both the listener and the
-// probe need, such as which priority class it belongs to.
+// reconcile need, such as which priority class it belongs to.
 package job
 
 // Priority is the listener's scheduling class. Lower values run first. It is

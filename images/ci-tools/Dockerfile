@@ -22,13 +22,13 @@ COPY go.mod go.sum* ./
 RUN go mod download
 
 COPY . .
-# ./cmd/... builds every main package under cmd/ at once, and the output file name is the directory name (listener, probe).
+# ./cmd/... builds every main package under cmd/ at once, and the output file name is the directory name (listener, reconcile).
 # Adding a cmd needs no change here; if one is missing, the check below fails the build instead of producing an image without the binary
 RUN go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/... \
  && test -x /out/listener \
- && test -x /out/probe
+ && test -x /out/reconcile
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d
 
-COPY --from=builder /out/listener /out/probe /
+COPY --from=builder /out/listener /out/reconcile /
 USER 65532:65532

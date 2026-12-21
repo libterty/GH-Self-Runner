@@ -562,9 +562,9 @@ def test_the_sources_hash_covers_ci_scheduler_deterministically_without_test_fil
 
 def test_the_tools_sources_hash_changes_with_the_file_contents(tmp_path: Path) -> None:
     src = tmp_path / "ci-scheduler"
-    (src / "cmd" / "probe").mkdir(parents=True)
-    (src / "cmd" / "probe" / "main.go").write_text("package main\n")
-    (src / "cmd" / "probe" / "main_test.go").write_text("package main\n")
+    (src / "cmd" / "reconcile").mkdir(parents=True)
+    (src / "cmd" / "reconcile" / "main.go").write_text("package main\n")
+    (src / "cmd" / "reconcile" / "main_test.go").write_text("package main\n")
     command = _named(TOOLS_HASH)["ansible.builtin.shell"]
     cmd = command["cmd"] if isinstance(command, dict) else command
     cmd = render_string(cmd, **{**_variables(), "bundle_ci_tools_src_dir": str(src)})
@@ -576,9 +576,9 @@ def test_the_tools_sources_hash_changes_with_the_file_contents(tmp_path: Path) -
 
     first = run()
     assert re.fullmatch(r"[0-9a-f]{64}", first), first
-    (src / "cmd" / "probe" / "main_test.go").write_text("package main // edited\n")
+    (src / "cmd" / "reconcile" / "main_test.go").write_text("package main // edited\n")
     assert run() == first  # test files do not affect the image
-    (src / "cmd" / "probe" / "main.go").write_text("package main // edited\n")
+    (src / "cmd" / "reconcile" / "main.go").write_text("package main // edited\n")
     assert run() != first
     (src / "go.mod").write_text("module x\n")
     assert run() != first  # adding a file counts too
@@ -655,9 +655,9 @@ def test_the_tools_dockerfile_builds_a_static_binary_into_a_nonroot_distroless_i
     assert "gcr.io/distroless/static-debian12:nonroot@sha256:" in final
     assert "CGO_ENABLED=0" in text
     assert "go build" in text and "./cmd/..." in text
-    assert "/listener" in text and "/probe" in text
+    assert "/listener" in text and "/reconcile" in text
     assert re.search(r"^USER 65532:65532$", text, re.MULTILINE)
-    assert "ENTRYPOINT" not in text  # the Pod's command specifies /listener or /probe
+    assert "ENTRYPOINT" not in text  # the Pod's command specifies /listener or /reconcile
     assert "How to look it up" in text and re.search(r"20\d\d-\d\d-\d\d", text)
 
 
