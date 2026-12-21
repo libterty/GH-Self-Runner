@@ -118,7 +118,7 @@ listener 同時連著每個 scale set，它們共用同一個名額上限。runn
 - listener 收到 SIGTERM 時關掉每個 session（最多等 10 秒）。**沒關 session 就結束（OOM kill、節點重開）時，GitHub 在約 75 秒內拒絕同一個 scale set 開新的 session（409 `RunnerScaleSetSessionConflictException`，在原本的部署環境實測過一次）。** listener 記 `session_conflict_retry`，從 5 秒開始加倍退避、最長間隔 30 秒，一直重試到成功；這段時間新的 job 留在 GitHub 排隊。
 - 409 以外的錯誤（token 無效、scale set 不見）等也不會好：同一個 scale set 失敗 3 次，listener 就記 `session_open_giving_up` 並結束程序，由 Deployment 重啟。
 - 一個 session 的 long-poll 連續失敗 6 次（間隔從 5 秒加倍、最長 60 秒，加減 20% 抖動），listener 記 `poll_failed` 帶 `fatal: true` 並結束程序，重啟後重開 session。
-- 目標行為：listener 對每個 scale set，在啟動後第一次沒出錯的 long-poll 印 `poll_ok`（`scale_set`、`assigned`、`running`：那則訊息的 `TotalAssignedJobs` 與 `TotalRunningJobs`），之後每個 scale set 最多每 5 分鐘印一次。空的 long-poll 也算成功。listener 沒辦法 poll 時一筆都不印，告警「Listener is not polling」數的就是這個。`[planned: 2026-12-21-remove-probe-dispatch]`
+- 目標行為：listener 對每個 scale set，在啟動後第一次沒出錯的 long-poll 印 `poll_ok`（`scale_set`、`assigned`、`running`：listener 手上這個 scale set 最新的 `TotalAssignedJobs` 與 `TotalRunningJobs`；空的 long-poll 沒有統計值，而有訊息時是先印事件再套用訊息，所以數字可能落後一則訊息），之後每個 scale set 最多每 5 分鐘印一次。空的 long-poll 也算成功。listener 沒辦法 poll 時一筆都不印，告警「Listener is not polling」數的就是這個。`[planned: 2026-12-21-remove-probe-dispatch]`
 
 ### 誰決定先跑哪個 job
 
@@ -193,7 +193,7 @@ stateDiagram-v2
 - Failed 的 Pod，以及排上節點之後停在 Pending 超過 10 分鐘的 Pod（例如 `jit-<Pod>` 的 Secret 沒建成），刪掉並記 `pod_failed_reclaimed` 或 `pod_pending_reclaimed`，各算那個 scale set 的一次失敗。10 分鐘從 `PodScheduled` 變成 `True` 的時間算起，沒有這個時間才用建立時間。補建前等 30 秒，之後每多一次連續失敗加倍；連續 3 次之後 listener 記 `pod_retries_exhausted`，不再替那個 scale set 建 Pod，直到有 runner 真的開始跑 job，或 GitHub 算那個 scale set 沒有指派。
 - 節點放不下的 Pod（`PodScheduled` 是 `False`、reason `Unschedulable`）不因為等太久而回收、不算失敗，持續佔著名額，放得下時 kube-scheduler 自己排上去。例外是 GitHub 已經不算它的 job（還沒排上就被取消）：那個 scale set 的 Pod 數多於 `TotalAssignedJobs` 時，刪掉多出來的放不下的 Pod，記 `pod_unschedulable_released`，不算失敗。等滿 30 分鐘時 listener 記一筆 `pod_unschedulable`（`scale_set`、`pod`、`pending_seconds`），之後每 30 分鐘再記一筆；listener 重啟後計數歸零，已經等超過 30 分鐘的 Pod 會馬上再記一筆。**這種 Pod 不會因為等太久被回收，Pod 範本寫錯導致永遠排不上時，只有這個事件與它的告警會出聲。**
 - **不靠 `JobStarted` 判斷 runner 在跑：spike 看到 `JobStarted` 跟 `JobCompleted` 在同一則訊息才到，比 runner 實際開始晚了 25 秒。** 名額只看 runner Pod 與 `TotalAssignedJobs`。
-- 目標行為：listener 依 `request_id` 記下每個 scale set 收到的 `JobAssigned`，GitHub 把同一個 request 再指派一次時，保留第一次指派的時間。收到同一個 `request_id` 的 `JobStarted` 或 `JobCompleted` 就拿掉這筆；scale set 的 `TotalAssignedJobs` 是 0 時整份紀錄清空。每次讀佇列的週期（15 秒，`demandInterval`）檢查一次，指派超過 10 分鐘（`pendingTimeout`）的就對那個 `request_id` 印一次 `job_start_overdue`（`scale_set`、`request_id`、`waited_seconds`），所以事件最多比 10 分鐘晚 15 秒。指派了但沒開始就收到 `JobCompleted` 時，照舊印 `job_completed`，不印新事件。listener 重啟會忘掉還在等的指派，也不會替它們印事件：可能漏報，不會誤報。名額仍然只看 runner Pod 與 `TotalAssignedJobs`。`[planned: 2026-12-21-remove-probe-dispatch]`
+- 目標行為：listener 依 `request_id` 記下每個 scale set 收到的 `JobAssigned`，GitHub 把同一個 request 再指派一次時，保留第一次指派的時間。收到同一個 `request_id` 的 `JobStarted` 或 `JobCompleted` 就拿掉這筆；scale set 的 `TotalAssignedJobs` 是 0 時整份紀錄清空。每次讀佇列的週期（15 秒，`demandInterval`）檢查一次，指派超過 10 分鐘（`pendingTimeout`）的就印 `job_start_overdue`（`scale_set`、`request_id`、`waited_seconds`，從第一次指派算起）；job 還在等就每 10 分鐘再印一次，讓「Runner cannot pick up jobs」的 15 分鐘窗口裡一直有事件，直到 job 開始、完成或紀錄被清空。每筆事件最多晚 15 秒。指派了但沒開始就收到 `JobCompleted` 時，照舊印 `job_completed`，不印新事件。listener 重啟會忘掉還在等的指派，也不會替它們印事件：可能漏報，不會誤報。名額仍然只看 runner Pod 與 `TotalAssignedJobs`。`[planned: 2026-12-21-remove-probe-dispatch]`
 - 名額在 Pod 從 API server 消失之後才釋放。**Terminating 的 Pod 仍算佔用：只看 listener 記憶體裡的計數、把 Terminating 當成空位，會在 quota 還沒放出來時多建 Pod，建不起來又佔著 job。** 現在不強制刪除卡在 Terminating 的 Pod，卡住的 Pod 會一直佔著名額。
 - Pod 建立被 ResourceQuota 擋下時，listener 記 `pod_create_failed` 帶 `quota_rejected: true`，30 秒內不再建 Pod，job 留在 assigned 等下一次。
 - 建 runner Pod 時先建 Pod，再建它的 Secret `jit-<Pod 名稱>`（ownerReference 指向 Pod，Pod 刪掉時 Secret 一起被回收）。Secret 建不成時刪掉 Pod，不讓失敗的建立佔著名額。JIT 設定視為 secret，不進 log。
@@ -613,7 +613,7 @@ listener 與探測每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC
 | `probe_sample`、`probe_cycle`、`probe_cancel_failed`、`probe_stale_cancelled`、`probe_stale_sweep_failed`、`probe_skip_check_failed`、`probe_run_deleted`、`probe_delete_failed` | 探測 | 見 `tests/ci_events.py` | 見[量排隊時間與 runner 能不能接 job](#量排隊時間與-runner-能不能接-job)。目標行為：不再印。`[planned: 2026-12-21-remove-probe-dispatch]` |
 | `job_queue_time`、`job_cancelled_before_start`、`reconcile_gap` | 探測 | 見 `tests/ci_events.py` | 同上。目標行為：改由對帳印。`[planned: 2026-12-21-remove-probe-dispatch]` |
 | `poll_ok` | listener | `scale_set`、`assigned`、`running` | long-poll 沒出錯地回來；啟動後第一次印，之後每個 scale set 最多每 5 分鐘印一次 `[planned: 2026-12-21-remove-probe-dispatch]` |
-| `job_start_overdue` | listener | `scale_set`、`request_id`、`waited_seconds` | 指派給這個 scale set 的 job 在 10 分鐘內沒有 `JobStarted` 也沒有 `JobCompleted`；每個 `request_id` 印一次 `[planned: 2026-12-21-remove-probe-dispatch]` |
+| `job_start_overdue` | listener | `scale_set`、`request_id`、`waited_seconds` | 指派給這個 scale set 的 job 在 10 分鐘內沒有 `JobStarted` 也沒有 `JobCompleted`；還在等就每 10 分鐘再印一次 `[planned: 2026-12-21-remove-probe-dispatch]` |
 | `reconcile_cycle` | 對帳 | `repos`、`gaps` | 一次對帳跑完；被中斷的那次不印 `[planned: 2026-12-21-remove-probe-dispatch]` |
 
 JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進事件欄位，錯誤訊息裡的 JIT 設定換成 `[redacted]`；探測的事件裡含有 token 的字串整個換成 `[redacted]`。目標行為：對帳的事件也照這樣替換。`[planned: 2026-12-21-remove-probe-dispatch]`
