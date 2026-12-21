@@ -8,13 +8,13 @@ For engineers who change the workflows of a served repository, add a repository,
 
 ![Overview: jobs run in k3s on the host, and every connection to GitHub starts from the cluster](../images/ci-runner-architecture/ci-runner-overview.svg)
 
-Figure: the listener, the runner Pods and the probe each connect out to GitHub. The two PATs are mounted as files into the listener and the probe; the `jit-` Secret reaches the runner as an environment variable. JSON events go through Alloy into Loki, and Grafana only queries Loki.
+Figure: the listener, the runner Pods and the reconcile each connect out to GitHub. The two PATs are mounted as files into the listener and the reconcile; the `jit-` Secret reaches the runner as an environment variable. JSON events go through Alloy into Loki, and Grafana only queries Loki.
 
-- **The listener, the runners and the probe all connect out to GitHub; GitHub never connects into the cluster.** There is no webhook, and the network only allows outbound connections.
+- **The listener, the runners and the reconcile all connect out to GitHub; GitHub never connects into the cluster.** There is no webhook, and the network only allows outbound connections.
 - Each repository has two scale sets, and each scale set name is also the only `runs-on` label. Push and `workflow_dispatch` go to `<repo>-push`; every other event goes to `<repo>-pr`. This mapping lives in the served repository's workflows (templates in [`examples/consumer-workflows/`](../../examples/consumer-workflows/)). If it is wrong, the listener cannot tell: the job still runs, just in the other priority.
 - Today the pool serves only one private validation repository (the list is in the untracked host_vars, see [the repository list](../configuration/inventory.md#the-repository-list)), and the only environment deployed is `local` (an arm64 OrbStack machine on a Mac); the example environment `server` for a native amd64 host has not been deployed. The cluster has a single node, so "the node IP" in the spec and in the NetworkPolicies is this host's IP. The pool is deployed by `deploy_runner.yml`, which `site.yml` also runs last.
-- The listener and the probe each use their own GitHub PAT. `make ci-pat-store` encrypts both into `inventories/<env>/ci-runner.vault` on the administrator's Mac (never in the repository). At deploy time they are decrypted on the Mac, sent to the host over Ansible's SSH connection, and stored in the Secrets `ci-listener-pat` and `ci-probe-pat`. See [`../configuration/secrets.md`](../configuration/secrets.md).
-- The listener and the probe print every action as one line of JSON, which Alloy ships to Loki; the `ci-runner` dashboard and the alerts only query Loki. Alerts send no email and no Slack message; they only show on Grafana's alerting page. `deploy_runner.yml` puts the dashboard and alert rules into Grafana together with the pool (labelled ConfigMaps in `monitoring` that Grafana's sidecars pick up), and `make remove-runner` deletes them along with the `CI` folder.
+- The listener and the reconcile each use their own GitHub PAT; the reconcile's is still stored under the name `probe`. `make ci-pat-store` encrypts both into `inventories/<env>/ci-runner.vault` on the administrator's Mac (never in the repository). At deploy time they are decrypted on the Mac, sent to the host over Ansible's SSH connection, and stored in the Secrets `ci-listener-pat` and `ci-reconcile-pat`. See [`../configuration/secrets.md`](../configuration/secrets.md).
+- The listener and the reconcile print every action as one line of JSON, which Alloy ships to Loki; the `ci-runner` dashboard and the alerts only query Loki. Alerts send no email and no Slack message; they only show on Grafana's alerting page. `deploy_runner.yml` puts the dashboard and alert rules into Grafana together with the pool (labelled ConfigMaps in `monitoring` that Grafana's sidecars pick up), and `make remove-runner` deletes them along with the `CI` folder.
 
 Details: [Shared pool and listener](../spec/ci-runner.md#shared-pool-and-listener) and [`../spec/observability.md`](../spec/observability.md#ci-alerts-and-dashboard).
 
@@ -49,13 +49,13 @@ Details: [Shared pool and listener](../spec/ci-runner.md#shared-pool-and-listene
 
 ![Permissions and isolation: what each identity can do, and what stops it](../images/ci-runner-architecture/ci-runner-permissions.svg)
 
-Figure: the top half shows what the listener, the runner and the probe can and cannot do; the bottom half shows the admission rules, Pod settings and NetworkPolicies that stop them.
+Figure: the top half shows what the listener, the runner and the reconcile can and cannot do; the bottom half shows the admission rules, Pod settings and NetworkPolicies that stop them.
 
 - A job that may run on the shared pool **must not** deploy, run `sudo`, reference secrets, or have `write` in its effective `permissions`. In this repository, `tests/test_ci_workflow.py` checks the templates in [`examples/consumer-workflows/`](../../examples/consumer-workflows/) against these rules. Served repositories have to enforce them on their own; the rules are a guard against mistakes, not an isolation boundary.
 - A listener that can create Pods could let a Pod mount any Secret in the same namespace, so `ci-runner-pod-template` locks the Pods it creates to a fixed template. Pod Security `restricted` does not check `automountServiceAccountToken` or resource limits, and a Pod missing them would still start; the admission rules, the template tests in `tests/`, and the isolation self-test (`runner-selftest.yml`) cover that gap.
 - Runner Pods do not use AppArmor (not every kernel has it; OrbStack does not). System calls are limited by seccomp `RuntimeDefault`, the only value admission allows. On a host whose kernel has AppArmor, containerd still applies its default profile, so on a new host run the self-test to confirm that child processes can be killed.
 - Any repository admin of a served repository can get a workflow they changed to run on this pool through a PR. Before a repository is made public, it must be removed from the pool; deployment also queries the GitHub API without credentials and stops if the repository is public.
-- The probe's PAT can itself dispatch, cancel and delete any workflow run of that repository. Touching only `ci-probe.yml` and its own probe runs is a check in the probe program, not a permission boundary.
+- The reconcile's PAT has only Actions: Read-only and Metadata: Read-only, so GitHub refuses any attempt with it to dispatch, cancel, re-run or delete a workflow run. Nothing in the deploy checks this: a PAT that still has Actions write keeps working, so narrowing it is up to the administrator ([Replace the PATs](../operations/runner-pool.md#replace-the-pats)).
 
 ### Network: who can reach what
 
@@ -72,7 +72,7 @@ The listener (`ci-listener-egress`) can reach only four destinations:
 
 The host IP is read at deploy time. If the host's IP changes, redeploy; otherwise the listener cannot reach the k3s API or the kubelet.
 
-The probe (`ci-probe-egress`) can reach only public port 443 (dispatch `ci-probe.yml`, read runs and jobs) and port 53 on the two DNS servers.
+The reconcile (`ci-reconcile-egress`) can reach only public port 443 (read runs and jobs) and port 53 on the two DNS servers.
 
 The runner (`ci-runner-public-egress-only`) can reach only the public internet, on any port; jobs actually use 443 (GitHub, package sources, setup action downloads) and 53 (DNS). "Public internet" means all of IPv4 minus these 6 ranges (`github_runner_denied_networks` in `group_vars/all/github_runner.yml`):
 
@@ -110,7 +110,7 @@ Details: [Fall back to GitHub-hosted](../spec/ci-runner.md#fall-back-to-github-h
 
 ## Editing the diagrams
 
-The diagram sources are the `.excalidraw` files under [`ci-runner-architecture/`](../images/ci-runner-architecture/), and this page uses the `.svg` files of the same name. Both languages share the same images, and the text in them is English. To change a diagram, open the `.excalidraw` file on [excalidraw.com](https://excalidraw.com), save it back to the same file, then use Export image to export an SVG (Background on, Dark mode off) over the file of the same name, and commit both files together. The README's architecture diagram is in `docs/images/` and works the same way. The README's dashboard screenshot, `docs/images/dashboard.png`, is not drawn: it is a capture of four panels of the `CI runner` dashboard (job queue time p95, slots per repository, probe success rate, probe queue seconds) in Grafana's light theme on `local`, with the repository name replaced in the page before capturing and the time picker cropped off. Keep it under 300 KB and capture it again when those panels change. Names and numbers in the diagrams follow the spec; when the spec changes, change the diagrams too.
+The diagram sources are the `.excalidraw` files under [`ci-runner-architecture/`](../images/ci-runner-architecture/), and this page uses the `.svg` files of the same name. Both languages share the same images, and the text in them is English. To change a diagram, open the `.excalidraw` file on [excalidraw.com](https://excalidraw.com), save it back to the same file, then use Export image to export an SVG (Background on, Dark mode off) over the file of the same name, and commit both files together. The README's architecture diagram is in `docs/images/` and works the same way. The README's dashboard screenshot, `docs/images/dashboard.png`, is not drawn: it is a capture of four panels of the `CI runner` dashboard (job queue time p95, slots per repository, scale sets polling, pool faults) in Grafana's light theme on `local`, with the repository name replaced in the page before capturing and the time picker cropped off. Keep it under 300 KB and capture it again when those panels change. Names and numbers in the diagrams follow the spec; when the spec changes, change the diagrams too.
 
 ## Further reading
 

@@ -34,7 +34,7 @@ make doctor
 | sudo | 每支 `deploy_*.yml` 都用 `become` | sudo 要密碼時加 `ANSIBLE_ARGS=-K` |
 | `python3` | Ansible 的模組，以及裝觀測元件前的磁碟檢查 | 停在第一個需要 Python 的 task |
 | cgroup v2 | kubelet 的 Memory QoS | 不會寫入 `memory.high` |
-| 能往外連 `api.github.com` | `deploy_runner.yml` 的 private 檢查；listener 與探測也只往外連 GitHub | 停在那個檢查 |
+| 能往外連 `api.github.com` | `deploy_runner.yml` 的 private 檢查；listener 與對帳也只往外連 GitHub | 停在那個檢查 |
 | 架構跟 `host_arch` 一致 | preflight 比對主機實際的架構與 `host_arch`（預設 `amd64`，`local` 設成 `arm64`） | preflight 停下並印出兩個值 |
 | 放觀測資料的磁碟空間 | local-path 目錄所在的檔案系統至少要剩 `lgtm_min_free_gb` GB（預設 25，`local` 設成 10） | 裝 Loki 與 Grafana 之前就停 |
 
@@ -47,12 +47,12 @@ make doctor
 | 被服務的 repo | **private，而且不能 fork。** public repo 的 fork PR 能在 runner Pod 裡執行任意程式碼。部署時不帶憑證就讀得到這個 repo（代表它是 public）就停 |
 | Actions secret | 被服務的 repo 在 repo 與 environment 層級都沒有；部署不會檢查這一項 |
 | repo 的 admin | 建涵蓋這個 repo 的 PAT、設 `CI_SELF_HOSTED` 變數、刪 scale set 都要 |
-| 兩把 fine-grained PAT | listener 一把、探測一把，見下表 |
+| 兩把 fine-grained PAT | listener 一把、對帳一把（以探測的 PAT 存放），見下表 |
 
 | PAT | 權限 | Repository access |
 |---|---|---|
 | listener | Administration：Read and write；Actions：Read-only | 只選被服務的 repo |
-| 探測 | Actions：Read and write；Metadata：Read-only | 只選被服務的 repo |
+| 探測（給對帳用） | Actions：Read-only；Metadata：Read-only | 只選被服務的 repo |
 
 兩把都在被服務 repo 的 admin 帳號建，路徑是 **Settings → Developer settings → Personal access tokens → Fine-grained tokens**。怎麼存、怎麼交給部署見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#把-pat-存進加密檔)；背後的安全模型見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md#pat-從哪裡來)。
 

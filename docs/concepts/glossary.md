@@ -2,7 +2,7 @@
 
 # Glossary
 
-GH-Self-Runner is a shared pool of self-hosted GitHub Actions runners: from a Mac, Ansible installs k3s on one Linux host over SSH, deploys a listener, runner Pods and a probe into the `ci-runners` namespace, and adds Alloy, Loki and Grafana to collect the pool's events.
+GH-Self-Runner is a shared pool of self-hosted GitHub Actions runners: from a Mac, Ansible installs k3s on one Linux host over SSH, deploys a listener, runner Pods and a reconcile CronJob into the `ci-runners` namespace, and adds Alloy, Loki and Grafana to collect the pool's events.
 
 This page lists only the terms that get misused or are ambiguous. Each term has a definition, its Traditional Chinese name, and an _Avoid_ line with the words not to use and why. The [translation table](#translation-table) at the end collects every term with its Chinese name; translators of the `.zh-TW.md` pages use those names.
 
@@ -34,7 +34,7 @@ _Avoid_: mixing "cluster" and "k8s" (in prose write cluster; when naming the sof
 
 ### Shared pool
 
-The listener, runner Pods and probe in the `ci-runners` namespace, deployed by `deploy_runner.yml`. All served repositories share one set of slots. It serves private repositories only: a pull request from a fork of a public repository could run any code in a runner Pod.
+The listener, runner Pods and reconcile CronJob in the `ci-runners` namespace, deployed by `deploy_runner.yml`. All served repositories share one set of slots. It serves private repositories only: a pull request from a fork of a public repository could run any code in a runner Pod.
 
 zh-TW: 共用池
 
@@ -96,17 +96,17 @@ zh-TW: 優先級
 
 _Avoid_: "PriorityClass" (that is the Kubernetes setting for eviction order, unrelated to the order of jobs)
 
-### Probe job
+### Reconcile
 
-The small workflow that the CronJob `ci-probe` dispatches to each served repository every 5 minutes. It measures whether a runner can take a job and is not used to compute queue time. A repository where a real job started on the pool in the last 10 minutes (the skip window) is not probed that round, and a successful probe run is deleted when it ends. The CronJob itself is the probe.
+The CronJob `ci-reconcile` in `ci-runners`, which runs every 5 minutes. With `GET` requests only, it lists the runs and jobs of each served repository and prints the queue time of the real jobs that ran on the pool in the previous clock-aligned 5-minute window. It dispatches nothing and creates no run in a served repository. Its credential is the probe PAT (see [PAT](#pat)). Versions before v0.4.0 had a probe CronJob `ci-probe` that dispatched a synthetic workflow to every served repository; it is gone, and the deploy deletes its objects.
 
-zh-TW: 探測 job (the CronJob: 探測)
+zh-TW: 對帳
 
-_Avoid_: "health check" (it measures the whole path from GitHub assigning a job to a runner taking it, not whether one Pod is alive)
+_Avoid_: "probe" for the reconcile (the probe dispatched jobs; the reconcile only reads); "health check" (it reports queue time of real jobs; the pool's health comes from the alerts on listener and reconcile events)
 
 ### PAT
 
-A GitHub fine-grained personal access token. The shared pool uses two: the listener's (Administration write, Actions read) and the probe's (Actions write, Metadata read). Each covers only the served repositories and has its own Secret in the cluster, mounted only into its own Pod.
+A GitHub fine-grained personal access token. The shared pool uses two: the listener's (Administration write, Actions read) and the probe PAT (Actions read, Metadata read), which is the reconcile's credential. The probe PAT keeps its name from the removed probe: the vault key `probe`, `CI_PROBE_PAT` and `make ci-pat-store FOR=probe`; the deploy puts it into the Secret `ci-reconcile-pat`. Each covers only the served repositories and has its own Secret in the cluster, mounted only into its own Pod.
 
 zh-TW: PAT (kept in English)
 
@@ -188,15 +188,14 @@ The Chinese name to use for each term in `.zh-TW.md` pages. Terms marked "kept i
 | per-repository cap | repo 上限 | `perRepoMax`, `repoMax` |
 | node usage | 節點使用率 | [Node usage](#node-usage) |
 | priority class (of a job) | 優先級 | [Priority class](#priority-class) |
-| probe | 探測 | The CronJob `ci-probe` |
-| probe job | 探測 job | [Probe job](#probe-job) |
-| skip window | 略過窗口 | `github_runner_probe_skip_window_minutes` |
+| reconcile | 對帳 | [Reconcile](#reconcile), the CronJob `ci-reconcile` |
+| probe | 探測 | The CronJob `ci-probe` of versions before v0.4.0 |
 | switch | 切換開關 | `CI_SELF_HOSTED` |
 | repository list | repo 清單 | `github_runner_repos` |
 | valid environment | 合法的環境 | `roles/preflight/tasks/environment.yml` |
 | JIT config | JIT 設定 | |
 | PAT | PAT | Kept in English. [PAT](#pat) |
-| listener PAT, probe PAT | listener 的 PAT、探測的 PAT | |
+| listener PAT, probe PAT | listener 的 PAT、探測的 PAT | The probe PAT is the reconcile's credential |
 | PAT vault file | PAT 加密檔 | [PAT vault file](#pat-vault-file) |
 | vault password | vault 密碼 | [Vault password](#vault-password) |
 | bundle (noun and verb) | 打包 | [Bundle](#bundle) |

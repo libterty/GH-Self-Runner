@@ -8,7 +8,7 @@
 
 ## 開始前
 
-共用池的容量是所有 repo 合計，不是每個 repo 各自一份。加一個 repo 不用改 ResourceQuota，也不會多開 runner，只是多一個 repo 來分同樣的名額（`github_runner_max_runners`）。一個 repo 預設同時最多用 3 個名額（`perRepoMax`；`local` 只有 2 個名額，所以設成 2）；要不同的上限就在 `github_runner_listener_settings.repoMax` 加一筆 `owner/name`，見 [每個 repo 的上限](../spec/ci-runner.zh-TW.md#每個-repo-的上限)。listener 啟動時替新 repo 建兩個 scale set（`<repo>-push`、`<repo>-pr`），探測也會開始探它。
+共用池的容量是所有 repo 合計，不是每個 repo 各自一份。加一個 repo 不用改 ResourceQuota，也不會多開 runner，只是多一個 repo 來分同樣的名額（`github_runner_max_runners`）。一個 repo 預設同時最多用 3 個名額（`perRepoMax`；`local` 只有 2 個名額，所以設成 2）；要不同的上限就在 `github_runner_listener_settings.repoMax` 加一筆 `owner/name`，見 [每個 repo 的上限](../spec/ci-runner.zh-TW.md#每個-repo-的上限)。listener 啟動時替新 repo 建兩個 scale set（`<repo>-push`、`<repo>-pr`），對帳也會開始回報它的 job 的排隊時間。共用池不會在這個 repo 建立任何 run。
 
 ### 整體順序
 
@@ -17,14 +17,14 @@
 | 順序 | 在哪裡 | 做什麼 | 做完 CI 的行為 | 照哪一步 |
 | --- | --- | --- | --- | --- |
 | 1 | 新 repo | [前提檢查](#前提檢查)每一項都成立，每個 job 都看過 | 不變 | 開始前、1 |
-| 2 | 新 repo 的 PR | `runs-on` 改成看 `CI_SELF_HOSTED`、加 `ci-probe.yml` 與 `runner-selftest.yml`、處理 sudo 與預裝工具 | 不變：`CI_SELF_HOSTED` 還沒設，全跑 `ubuntu-latest` | 2、3 |
-| 3 | GitHub | listener 與探測的 PAT 涵蓋新 repo | 不變 | 4 |
+| 2 | 新 repo 的 PR | `runs-on` 改成看 `CI_SELF_HOSTED`、加 `runner-selftest.yml`、處理 sudo 與預裝工具 | 不變：`CI_SELF_HOSTED` 還沒設，全跑 `ubuntu-latest` | 2、3 |
+| 3 | GitHub | listener 的 PAT 與探測的 PAT（對帳用的）涵蓋新 repo | 不變 | 4 |
 | 4 | Mac | 在環境的 host_vars 檔（不進版控）的 `github_runner_repos` 加一筆；要改 `images/ci-runner/Dockerfile` 時才在這個 repo 開 PR | 不變 | 5 |
-| 5 | Mac | `make deploy-runner ENV=<環境>`：listener 建新 repo 的兩個 scale set，探測開始探它，從 repo 清單產生的告警規則 `ci-runner-probe-failing` 也在這次一起更新 | 不變（`CI_SELF_HOSTED` 還沒設，探測的 job 也跑在 `ubuntu-latest`） | 6 |
+| 5 | Mac | `make deploy-runner ENV=<環境>`：listener 建新 repo 的兩個 scale set，對帳加上這個 repo，補 0 的 series 從 repo 清單產生的告警規則 `ci-runner-listener-not-polling` 與 `ci-runner-demand-read-failing` 也在這次一起更新 | 不變 | 6 |
 | 6 | 新 repo | 跑自我檢查 | 不變 | 7 |
 | 7 | 新 repo | `CI_SELF_HOSTED=true` | 搬過去的 job 跑在共用池 | 8 |
 
-**順序 2 的 PR 一定要在順序 5 部署之前合併進新 repo 的預設分支。** 探測會 dispatch 每個 repo 的 `ci-probe.yml`，而 `workflow_dispatch` 只認預設分支上有的檔案；先部署的話，新 repo 每一輪探測都是 `dispatch_failed`，「Runner cannot pick up jobs」告警會一直 Firing。
+**順序 2 的 PR 一定要在順序 6 的自我檢查之前合併進新 repo 的預設分支：** `workflow_dispatch` 只認預設分支上有的 workflow 檔。
 
 出事時隨時可以[回退](#回退)，把 `CI_SELF_HOSTED` 改回 `false`，不用開 PR。
 
@@ -51,7 +51,7 @@ repo 名稱就是 scale set 名稱的前綴（`<repo>-push`、`<repo>-pr`）。�
 | 沒有分給這個 repo 的 Actions secret | `gh secret list -R $owner/$repo`；`gh api repos/$owner/$repo/environments --jq '.environments[].name'`；owner 是 organization 時再查 `gh api orgs/$owner/actions/secrets --jq '.secrets[] \| {name, visibility}'`（要 organization admin） | 前兩個沒有輸出；organization 層級沒有 `visibility` 是 `all`、`private` 或選了這個 repo 的 secret |
 | 要搬的 job 只跑 CI | 讀 workflow，見[步驟 1](#步驟-1--確認每個-job-能不能搬) | 要搬的 job 都不用 `sudo`、docker、`services:`、secret、`write` 權限，也不部署 |
 | 要搬的 job 是 Linux | 看 `runs-on` | 原本是 `ubuntu-*`。runner 是 Linux，`macos-*` 的 job 不能搬 |
-| 預設分支 | `gh api repos/$owner/$repo --jq .default_branch` | `main`。不是的話在[步驟 5](#步驟-5--把-repo-加進清單) 那個 host_vars 檔的 `github_runner_probe_refs` 加一筆 `<repo>: <分支>` |
+| 預設分支 | `gh api repos/$owner/$repo --jq .default_branch` | 記下來：自我檢查與[步驟 8](#步驟-8--切換) 的第一次 run 都從這個分支觸發。下面的指令假設是 `main` |
 | 共用池撐得住 | 在 Grafana 的 CI dashboard 看現有 repo 尖峰時的排隊時間 | 已經常常排隊的話，多一個 repo 會更久；先跟管理者講好 |
 
 repo 一定要是 private：public repo 的 fork PR 能在 runner Pod 裡執行任意程式碼。部署前 playbook 會不帶憑證查 GitHub API，查得到（public）就停，見[部署與註冊](../spec/ci-runner.zh-TW.md#部署與註冊)。
@@ -135,33 +135,26 @@ runner 映像裡只有 `images/ci-runner/Dockerfile` 裝的工具（`git`、`mak
    - `ci-ok` 這類彙總 job 也一起搬，不然共用池離線時它還在 GitHub-hosted 上等。
    - 不能搬的 job（macOS、docker、`release.yml`）不動。
 2. 照[步驟 2](#步驟-2--runner-映像沒有的工具)處理 sudo 步驟與預裝工具。
-3. 從 [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.zh-TW.md) 複製兩支範本到新 repo 的 `.github/workflows/`，把佔位名稱 `example-repo` 換成新 repo 的名稱。在新 repo 的 clone 根目錄跑（`<GH-Self-Runner 的路徑>` 換成這個 repo 在你 Mac 上的路徑）：
+3. 從 [`examples/consumer-workflows/`](../../examples/consumer-workflows/README.zh-TW.md) 複製自我檢查的範本到新 repo 的 `.github/workflows/`，把佔位名稱 `example-repo` 換成新 repo 的名稱。在新 repo 的 clone 根目錄跑（`<GH-Self-Runner 的路徑>` 換成這個 repo 在你 Mac 上的路徑）：
 
    ```bash
    src=<GH-Self-Runner 的路徑>/examples/consumer-workflows
-   for f in ci-probe.yml runner-selftest.yml; do
-     sed "s/example-repo-push/$repo-push/; s/example-repo-pr/$repo-pr/" \
-       "$src/$f" > ".github/workflows/$f"
-   done
-   grep -n "$repo-p" .github/workflows/ci-probe.yml .github/workflows/runner-selftest.yml
+   sed "s/example-repo-push/$repo-push/" "$src/runner-selftest.yml" > .github/workflows/runner-selftest.yml
+   grep -n "$repo-p" .github/workflows/runner-selftest.yml
    ```
 
-   `ci-probe.yml` 印出含 `'<repo>-push'` 與 `'<repo>-pr'` 的那一行，`runner-selftest.yml` 印出 `runs-on: <repo>-push`。探測靠下面三樣認出自己的 run，對不上會記 `id_mismatch`，也不會取消那個 run，所以除了 scale set 名稱都不要改：
-
-   - 檔名是 `ci-probe.yml`。
-   - 輸入叫 `probe_id`。
-   - run-name 是 `ci-probe ${{ inputs.probe_id }}`。
+   印出 `runs-on: <repo>-push`。檔案裡其他地方都不要改。新 repo 不需要這個 repo 的其他檔案。
 4. 建議也在新 repo 加一支護欄測試，參考這個 repo 的 `tests/test_ci_workflow.py` 檢查範本的那一段：擋住可能跑在共用池的 job 帶 secret、`write` 權限、`sudo` 與危險的觸發事件，規則見 [workflow 的測試擋住什麼](../spec/ci-runner.zh-TW.md#workflow-的測試擋住什麼)。注意：它把 `run` 裡的 `deploy-` 當成部署擋下，新 repo 有 `make deploy-check` 這類只做 render 的目標時要調整規則。
 5. 跑過那個 repo 的檢查後開 PR。PR 描述寫明「合併不改變 CI 行為」與合併後要做的事。合併進預設分支。
 
 ## 步驟 4 — 讓 PAT 涵蓋新 repo
 
-listener 要在新 repo 建 scale set、讀排隊的 job，探測要在新 repo dispatch workflow，所以兩把 PAT 都要涵蓋它。兩把都是 fine-grained PAT：
+listener 要在新 repo 建 scale set、讀排隊的 job，對帳要用探測的 PAT 讀新 repo 的 run 與 job，所以兩把 PAT 都要涵蓋它。兩把都是 fine-grained PAT：
 
 | PAT | 權限 |
 | --- | --- |
 | listener | Administration：Read and write；Actions：Read-only |
-| 探測 | Actions：Read and write；Metadata：Read-only |
+| 探測（給對帳用） | Actions：Read-only；Metadata：Read-only |
 
 1. 請建 PAT 的人到 **Settings → Developer settings → Personal access tokens → Fine-grained tokens**，兩把的 Repository access 都加上新 repo。那個帳號要是新 repo 的 admin（listener 要建 scale set）。
 2. 新 repo 屬於 organization 時，那個 organization 可能要求核准 PAT 的存取；到 organization 的 **Settings → Personal access tokens** 看有沒有待核准的請求。個人帳號沒有這一步。
@@ -181,15 +174,14 @@ repo 清單不進版控：被服務的 repo 都是 private，名稱不放進這�
        url: https://github.com/<owner>/<repo>
    ```
 
-   沒有 Pod 數，quota 也不用改。預設分支不是 `main` 時，在同一個檔案的 `github_runner_probe_refs` 加一筆 `<repo>: <分支>`。
-2. 告警不用另外改：`make deploy-runner` 會 render `roles/github_runner/templates/ci-runner-alerts.yaml.j2`，從 `github_runner_repos` 產生 `ci-runner-probe-failing` 補 0 的 series（每個 repo 一段 `or label_replace(vector(0), "repo", "<owner>/<repo>", "", "")`）。新 repo 完全沒有探測樣本時，告警就是靠這段才會觸發。
+   沒有 Pod 數，quota 也不用改。
+2. 告警不用另外改：`make deploy-runner` 會 render `roles/github_runner/templates/ci-runner-alerts.yaml.j2`，從 `github_runner_repos` 產生 `ci-runner-listener-not-polling` 補 0 的 series（每個 scale set 一條，`<repo>-push` 與 `<repo>-pr`）與 `ci-runner-demand-read-failing` 補 0 的 series（每個 repo 一條，`<owner>/<repo>`）。新的 scale set 一筆 `poll_ok` 都沒印時，「Listener is not polling」就是靠這些 series 才會觸發。
 3. 只有要改 Dockerfile 時（[job 裡有 sudo 的步驟](#job-裡有-sudo-的步驟)）：從 `main` 開分支改好，跑 `make check`，開 PR、合併進 `main`。
 
 ## 步驟 6 — 部署
 
-**下面三項都要先成立：**
+**下面兩項都要先成立：**
 
-- [步驟 3](#步驟-3--改-workflow) 的 PR 已經合併進新 repo 的預設分支。
 - [步驟 5](#步驟-5--把-repo-加進清單) 的 host_vars 檔已經有新 repo；有改 Dockerfile 的話，那個 PR 已經合併進 `main`。
 - 兩把 PAT 都已經涵蓋新 repo。
 
@@ -201,10 +193,10 @@ repo 清單不進版控：被服務的 repo 都是 private，名稱不放進這�
 
    diff 要有：
    - ConfigMap `ci-listener-config` 的 `repos` 多了 `<owner>/<repo>`；
-   - CronJob `ci-probe` 的 `PROBE_REPOS` 多了 `<owner>/<repo>@main`，`activeDeadlineSeconds` 多了一個 repo 的時間（`(github_runner_probe_timeout_minutes + 1) × 60` 秒）。
+   - CronJob `ci-reconcile` 的 `RECONCILE_REPOS` 多了 `<owner>/<repo>`（dry-run 不讀加密檔，所以只有設了 `CI_PROBE_PAT` 才看得到這一項；`activeDeadlineSeconds` 維持 240）。
 
    停在 private 檢查代表新 repo 不是 private 或查不到。
-2. 正式跑。**listener 與探測的 PAT 都要給：** 沒給探測的 PAT 時 playbook 跳過探測，CronJob 還是舊的 repo 清單。
+2. 正式跑。**listener 與探測的 PAT 都要給：** 沒給探測的 PAT 時 playbook 跳過對帳，它的 CronJob 還是舊的 repo 清單。
 
    ```bash
    make deploy-runner ENV=local
@@ -220,9 +212,9 @@ repo 清單不進版控：被服務的 repo 都是 private，名稱不放進這�
    ```
 
    多了 `<repo>-push` 與 `<repo>-pr` 兩行。listener 起不來就看 [`../operations/troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md#從症狀找章節)，最常見的是 PAT 在新 repo 沒有 Administration 寫入（`session_open_giving_up` 或建 scale set 失敗）。
-4. 等下一輪探測（CronJob 每 5 分鐘跑一次，再加一輪本身的時間），照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#確認健康) 看：新 repo 有一筆 `probe_sample`，`result` 是 `success`。`dispatch_failed` 就回頭看[步驟 3](#步驟-3--改-workflow) 第 3 項。
+4. 10 分鐘內照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#確認健康) 的第 3、5 步看：兩個新的 scale set 都印了 `poll_ok`，下一筆 `reconcile_cycle` 的 `repos` 多算一個 repo，`gaps` 是 0。新 repo 出現 `reconcile_gap`，代表探測的 PAT 還沒涵蓋它，回頭看[步驟 4](#步驟-4--讓-pat-涵蓋新-repo)。
 
-   **這筆 `success` 只證明 `ci-probe.yml` dispatch 得到：** 這時 `CI_SELF_HOSTED` 還沒設，探測跑在 `ubuntu-latest`。共用池能不能替新 repo 接 job，要到[步驟 7](#步驟-7--跑自我檢查)才知道。
+   **這只證明 listener 與對帳連得到新 repo。** 共用池能不能替它接 job，要到[步驟 7](#步驟-7--跑自我檢查)才知道。
 
 ## 步驟 7 — 跑自我檢查
 
@@ -282,8 +274,8 @@ gh variable set CI_SELF_HOSTED --body false -R "$owner/$repo"
 要拿掉最後一個 repo 時，改照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#全部移除)。
 
 1. 先[回退](#回退)：`CI_SELF_HOSTED` 改成 `false`，取消還在排隊的 run。
-2. 在 Mac 上從[步驟 5](#步驟-5--把-repo-加進清單) 那個 host_vars 檔的 `github_runner_repos` 拿掉那一筆（`github_runner_probe_refs` 有它的話一起拿掉）。告警不用改。新 repo 的 `runs-on`、`ci-probe.yml` 與 `runner-selftest.yml` 可以留著：`CI_SELF_HOSTED` 是 `false` 就用不到，探測也不再 dispatch 它。
-3. 照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#部署或重新部署) 跑 `make deploy-runner-check ENV=local`（diff 是 `ci-listener-config` 的 `repos` 與 `ci-probe` 的 `PROBE_REPOS` 少了那個 repo），再帶著**兩把** PAT 跑 `make deploy-runner ENV=local`，結尾 `failed=0`。告警規則會重新產生、不含拿掉的 repo，跟著這次部署一起更新。
+2. 在 Mac 上從[步驟 5](#步驟-5--把-repo-加進清單) 那個 host_vars 檔的 `github_runner_repos` 拿掉那一筆。告警不用改。這個 repo 的 `runs-on` 與 `runner-selftest.yml` 可以留著：`CI_SELF_HOSTED` 是 `false` 就用不到。
+3. 照 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#部署或重新部署) 跑 `make deploy-runner-check ENV=local`（diff 是 `ci-listener-config` 的 `repos` 少了那個 repo；設了 `CI_PROBE_PAT` 時，`ci-reconcile` 的 `RECONCILE_REPOS` 也少了它），再帶著**兩把** PAT 跑 `make deploy-runner ENV=local`，結尾 `failed=0`。告警規則會重新產生、不含拿掉的 repo，跟著這次部署一起更新。
 4. 確認：
 
    ```bash

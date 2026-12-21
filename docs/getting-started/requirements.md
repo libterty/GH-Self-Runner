@@ -34,7 +34,7 @@ The only environment deployed so far is `local`: an arm64 OrbStack machine on th
 | sudo | Every `deploy_*.yml` uses `become` | Add `ANSIBLE_ARGS=-K` when sudo asks for a password |
 | `python3` | Ansible modules and the disk check before the observability stack is installed | Stops at the first task that needs Python |
 | cgroup v2 | kubelet Memory QoS | `memory.high` is not written |
-| Outbound access to `api.github.com` | The private-repository check in `deploy_runner.yml`; the listener and probe only open outbound connections to GitHub | Stops at that check |
+| Outbound access to `api.github.com` | The private-repository check in `deploy_runner.yml`; the listener and the reconcile only open outbound connections to GitHub | Stops at that check |
 | Architecture matching `host_arch` | Preflight compares the real architecture with `host_arch` (default `amd64`; `local` sets `arm64`) | Preflight stops and prints both values |
 | Free disk for the observability data | The filesystem holding the local-path directory needs at least `lgtm_min_free_gb` GB free (default 25; `local` sets 10) | Stops before Loki and Grafana are installed |
 
@@ -47,12 +47,12 @@ The `local` numbers in `inventories/local/group_vars/local.yml` assume the machi
 | Served repository | **Private and not forkable.** A fork pull request on a public repository could run any code in a runner Pod. Deployment stops when it can read the repository without credentials, which means it is public |
 | Actions secrets | None at repository or environment level for a served repository; deployment does not check this |
 | Repository admin | Needed to create the PATs with access to the repository, to set the `CI_SELF_HOSTED` variable and to delete scale sets |
-| Two fine-grained PATs | One for the listener and one for the probe, see below |
+| Two fine-grained PATs | One for the listener and one for the reconcile (stored as the probe PAT), see below |
 
 | PAT | Permissions | Repository access |
 |---|---|---|
 | Listener | Administration: Read and write; Actions: Read-only | Only the served repositories |
-| Probe | Actions: Read and write; Metadata: Read-only | Only the served repositories |
+| Probe (used by the reconcile) | Actions: Read-only; Metadata: Read-only | Only the served repositories |
 
 Create both under **Settings → Developer settings → Personal access tokens → Fine-grained tokens** on an account that is admin of the served repositories. How they are stored and handed to a deployment is in [`../operations/runner-pool.md`](../operations/runner-pool.md#store-a-pat-in-the-encrypted-file); the security model behind them is in [`../spec/ci-runner.md`](../spec/ci-runner.md#where-the-pats-come-from).
 

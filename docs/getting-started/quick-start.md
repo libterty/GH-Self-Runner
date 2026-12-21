@@ -73,7 +73,7 @@ What goes into `bundle/` is described in [`../spec/k3s-host.md`](../spec/k3s-hos
 
 ## Step 3 — Store the PATs
 
-The listener and the probe each need a fine-grained PAT ([which permissions](requirements.md#github)). Store them once in an encrypted file; every later deployment reads them from there:
+The listener and the reconcile job each need a fine-grained PAT ([which permissions](requirements.md#github)); the reconcile's is stored under the name `probe`. Store them once in an encrypted file; every later deployment reads them from there:
 
 ```bash
 make ci-pat-store FOR=both
@@ -137,7 +137,7 @@ make deploy-site ENV=local
    | `get nodes` | One node, `Ready`, at `k3s_version` from `group_vars/all/versions.yml` |
    | `get pods -A` | Pods in `kube-system`, `monitoring` and `ci-runners` are `Running` (`helm-install-*` are `Completed`) |
    | `helm list -A` | `loki`, `grafana` and `alloy` are `deployed` |
-   | `ci-runners` | `ci-listener` is `1/1`; the `ci-probe` CronJob exists (it is missing when no probe PAT was given) |
+   | `ci-runners` | `ci-listener` is `1/1`; the `ci-reconcile` CronJob exists (it is missing when no probe PAT was given) |
    | `reconciled` | One line per scale set: `<repo>-push` and `<repo>-pr` for each repository in `github_runner_repos` |
 
 2. Open Grafana. It has no ingress: start a port-forward on the host, and tunnel to it from a second terminal on the Mac:
@@ -159,10 +159,10 @@ make deploy-site ENV=local
    | Where | Healthy |
    |---|---|
    | **Dashboards → CI** | One dashboard, "CI runner", marked as provisioned |
-   | **Alerting → Alert rules**, folder `CI` | "Runner cannot pick up jobs", "Probe is not running" and "Runner Pod cannot be scheduled" are Normal; "Job may be stuck (not implemented)" and "Queue time exceeds SLO" are Paused |
-   | **Explore**, Loki, `{namespace="ci-runners"}` | JSON events from the listener and the probe |
+   | **Alerting → Alert rules**, folder `CI` | "Listener is not polling", "Runner Pods keep failing", "Runner cannot pick up jobs", "Listener cannot read the queue", "Reconcile is not running" and "Runner Pod cannot be scheduled" are Normal; "Job may be stuck (not implemented)" and "Queue time exceeds SLO" are Paused |
+   | **Explore**, Loki, `{namespace="ci-runners"}` | JSON events from the listener and the reconcile |
 
-The full health check of the pool (events, slots, probe results, quota) is in [`../operations/runner-pool.md`](../operations/runner-pool.md#check-health).
+The full health check of the pool (events, slots, reconcile runs, quota) is in [`../operations/runner-pool.md`](../operations/runner-pool.md#check-health).
 
 ## Next steps
 

@@ -73,7 +73,7 @@ cat bundle/ci-runner-image bundle/ci-tools-image
 
 ## 步驟 3 — 存 PAT
 
-listener 與探測各要一把 fine-grained PAT（[要哪些權限](requirements.zh-TW.md#github)）。存進加密檔一次，之後每次部署都從那裡讀：
+listener 與對帳 job 各要一把 fine-grained PAT（[要哪些權限](requirements.zh-TW.md#github)）；對帳那把以 `probe` 的名字存放。存進加密檔一次，之後每次部署都從那裡讀：
 
 ```bash
 make ci-pat-store FOR=both
@@ -137,7 +137,7 @@ make deploy-site ENV=local
    | `get nodes` | 一個 node，`Ready`，版本是 `group_vars/all/versions.yml` 的 `k3s_version` |
    | `get pods -A` | `kube-system`、`monitoring`、`ci-runners` 的 Pod 都是 `Running`（`helm-install-*` 是 `Completed`） |
    | `helm list -A` | `loki`、`grafana`、`alloy` 都是 `deployed` |
-   | `ci-runners` | `ci-listener` 是 `1/1`；`ci-probe` 的 CronJob 在（沒給探測的 PAT 時沒有） |
+   | `ci-runners` | `ci-listener` 是 `1/1`；`ci-reconcile` 的 CronJob 在（沒給探測的 PAT 時沒有） |
    | `reconciled` | 每個 scale set 一行：`github_runner_repos` 每個 repo 各有 `<repo>-push` 與 `<repo>-pr` |
 
 2. 開 Grafana。Grafana 沒有 ingress：先在主機上開 port-forward，再從 Mac 另一個終端機用 SSH 轉過來：
@@ -159,10 +159,10 @@ make deploy-site ENV=local
    | 看哪裡 | 正常 |
    |---|---|
    | **Dashboards → CI** | 一份「CI runner」，標 provisioned |
-   | **Alerting → Alert rules** 的 `CI` 資料夾 | 「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」是 Normal；「Job may be stuck (not implemented)」「Queue time exceeds SLO」是 Paused |
-   | **Explore** 選 Loki，查 `{namespace="ci-runners"}` | 列得出 listener 與探測的 JSON 事件 |
+   | **Alerting → Alert rules** 的 `CI` 資料夾 | 「Listener is not polling」「Runner Pods keep failing」「Runner cannot pick up jobs」「Listener cannot read the queue」「Reconcile is not running」「Runner Pod cannot be scheduled」是 Normal；「Job may be stuck (not implemented)」「Queue time exceeds SLO」是 Paused |
+   | **Explore** 選 Loki，查 `{namespace="ci-runners"}` | 列得出 listener 與對帳的 JSON 事件 |
 
-共用池完整的健康檢查（事件、名額、探測結果、quota）見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#確認健康)。
+共用池完整的健康檢查（事件、名額、對帳結果、quota）見 [`../operations/runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md#確認健康)。
 
 ## 下一步
 

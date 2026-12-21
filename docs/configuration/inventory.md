@@ -31,7 +31,7 @@ github_runner_repos:
     url: https://github.com/<owner>/<repo>  # repository level, not organization level
 ```
 
-`roles/github_runner/tasks/validate.yml` stops `deploy_runner.yml` while the list is empty or an entry is invalid. Settings that name a repository go in the same file: a `repoMax` entry (copy the whole `github_runner_listener_settings` there, because Ansible does not merge dicts). The alert `ci-runner-probe-failing` is generated from this list at deployment, so adding a repository is this edit plus `make deploy-runner`; the full procedure is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md#step-5--add-the-repository-to-the-list).
+`roles/github_runner/tasks/validate.yml` stops `deploy_runner.yml` while the list is empty or an entry is invalid. Settings that name a repository go in the same file: a `repoMax` entry (copy the whole `github_runner_listener_settings` there, because Ansible does not merge dicts). The zero series of the alerts `ci-runner-listener-not-polling` and `ci-runner-demand-read-failing` are generated from this list at deployment, so adding a repository is this edit plus `make deploy-runner`; the full procedure is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md#step-5--add-the-repository-to-the-list).
 
 ## Where overrides go
 

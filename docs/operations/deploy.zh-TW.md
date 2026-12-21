@@ -30,7 +30,7 @@ make deploy-site ENV=local                             --SSH-->  k3s → 觀測�
 
 ## 合併後重新部署
 
-在 Mac 上 repo 的根目錄跑。存 PAT 這步可以跳過：每次部署都會讀 `inventories/local/ci-runner.vault` 裡存好的 PAT（要存或換 PAT 見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat)）。
+在 Mac 上 repo 的根目錄跑。存 PAT 這步可以跳過：每次部署都會讀 `inventories/local/ci-runner.vault` 裡存好的 PAT（要存或換 PAT 見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#換-pat)）。環境從 v0.4.0 以前的版本升上來時，先照[升級到 v0.4.0](runner-pool.zh-TW.md#升級到-v040) 做：探測的 PAT 要縮減權限，也有幾個變數拿掉了。
 
 ### 第 1 步：打包
 
@@ -120,7 +120,7 @@ sudo k3s kubectl -n ci-runners get deploy,cronjob,pods
 | `get pods -A` | `kube-system`、`monitoring`、`ci-runners` 的 Pod 都是 `Running`（`helm-install-*` 是 `Completed`）。在 `local` 上，Grafana 的 Pod 冷啟動約 5 分鐘才 Ready |
 | `helm list -A` | `loki`、`grafana`、`alloy` 都是 `deployed` |
 | `get configmap -l …` | dashboard 那行是 `grafana-dashboard-ci-runner` 一份，告警那行是 `grafana-alert-ci-runner` 一份（`deploy-runner` 跑過才有） |
-| `ci-runners` | `ci-listener` 是 `1/1`；`ci-probe` 的 CronJob 在（沒給探測的 PAT 時沒有） |
+| `ci-runners` | `ci-listener` 是 `1/1`；`ci-reconcile` 的 CronJob 在（沒給探測的 PAT 時沒有）；沒有 `ci-probe` 的 CronJob |
 
 共用池更細的檢查見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#確認健康)。
 
@@ -147,8 +147,8 @@ sudo k3s kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admi
 | 看哪裡 | 正常 |
 | --- | --- |
 | **Dashboards → CI** | 一份「CI runner」，標 provisioned |
-| **Alerting → Alert rules** 的 `CI` 資料夾 | 「Runner cannot pick up jobs」「Probe is not running」「Runner Pod cannot be scheduled」是 Normal；「Job may be stuck (not implemented)」「Queue time exceeds SLO」是 Paused |
-| **Explore** 選 Loki，查 `{namespace="ci-runners"}` | 列得出 listener 與探測的 JSON 事件 |
+| **Alerting → Alert rules** 的 `CI` 資料夾 | 「Listener is not polling」「Runner Pods keep failing」「Runner cannot pick up jobs」「Listener cannot read the queue」「Reconcile is not running」「Runner Pod cannot be scheduled」是 Normal；「Job may be stuck (not implemented)」「Queue time exceeds SLO」是 Paused |
+| **Explore** 選 Loki，查 `{namespace="ci-runners"}` | 列得出 listener 與對帳的 JSON 事件 |
 
 Grafana 的 admin 密碼由 playbook 第一次部署時在叢集裡產生，不經過 Mac、不進 repo。Secret 被刪掉時，下次部署會產生一個新的。
 
@@ -163,7 +163,7 @@ Grafana 的 admin 密碼由 playbook 第一次部署時在叢集裡產生，不�
 部署後確認：
 
 1. kubelet 吃到設定。在主機上跑 `sudo k3s kubectl get --raw /api/v1/nodes/$(hostname)/proxy/configz`，`memoryThrottlingFactor` 是 0.9。
-2. 找一個**重啟後新建**的 Burstable Pod，確認它容器的 cgroup 有 `memory.high`，而且小於 `memory.max`。`memory.high` 設在容器的 cgroup，不在 Pod 的 cgroup；Pod 那一層仍是 `memory.high=max`。runner Pod 只活幾秒，探測的 Pod 比較好抓，套的是同一條公式。重啟前就在跑的容器不會被設。
+2. 找一個**重啟後新建**的 Burstable Pod，確認它容器的 cgroup 有 `memory.high`，而且小於 `memory.max`。`memory.high` 設在容器的 cgroup，不在 Pod 的 cgroup；Pod 那一層仍是 `memory.high=max`。runner Pod 只活到它的 job 結束；每 5 分鐘建一次的對帳 Pod 也可以拿來看，套的是同一條公式。重啟前就在跑的容器不會被設。
 
 kubelet 起不來、節點一直 NotReady 時，照下面關掉。**關掉之前不部署其他東西。**
 
@@ -272,7 +272,7 @@ ls -R "inventories/$NEW_ENV"
 | `github_runner_quota_ephemeral_storage_requests_mib` | N x 2048 + 64 + 16 | 8272 |
 | `github_runner_quota_ephemeral_storage_limits_mib` | N x 25600 + 128 + 64 | 102592 |
 
-- 記憶體：系統與 k3s 約 1536 MiB，加上預設值下觀測元件的 2432 MiB、listener 與探測的 512 MiB、N x 2048 MiB，總和要放得進主機的記憶體，還要留一些餘裕。`server` 合計約 12672 MiB，主機有 16384。
+- 記憶體：系統與 k3s 約 1536 MiB，加上預設值下觀測元件的 2432 MiB、listener 與對帳的 512 MiB、N x 2048 MiB，總和要放得進主機的記憶體，還要留一些餘裕。`server` 合計約 12672 MiB，主機有 16384。
 - `perRepoMax`（預設 3）不能大於 N。N 比較小時，把 `group_vars/all/github_runner.yml` 的整個 `github_runner_listener_settings` 複製到 `group_vars/<環境>.yml`，在那裡調低 `perRepoMax`（Ansible 不會合併 dict；`inventories/local/group_vars/local.yml` 就是這樣做）。
 - arm64 主機要設 `host_arch: arm64`；預設是 amd64。
 - 檔案開頭說明機器大小的註解，也改成這台機器的數字。

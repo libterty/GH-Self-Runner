@@ -48,7 +48,7 @@ The names in code font are agent skills under `.rulesync/skills/`. Without an ag
 
 Unit tests mock the GitHub API and the cluster, so permissions, network policy, cold start and real GitHub behavior only show up on a real deployment. When a change touches these, deploy it to `local` (the OrbStack machine on a Mac) and send a real request before you call it done.
 
-**A manual check with your own CLI login can pass when the service would fail.** Your account is usually an administrator; the listener and the probe each use their own PAT. A CLI check proves the settings are right, not that the service is allowed to make the call.
+**A manual check with your own CLI login can pass when the service would fail.** Your account is usually an administrator; the listener and the reconcile job each use their own PAT. A CLI check proves the settings are right, not that the service is allowed to make the call.
 
 Outside contributors have no shared pool to test on. List what needs a real host under Deployment notes in the pull request; a maintainer verifies it on `local`.
 
@@ -116,7 +116,7 @@ Commits use a short form of [Conventional Commits](https://www.conventionalcommi
 | `chore` | Build, tools, dependencies and other upkeep |
 | `style` | Formatting only, no logic change |
 
-- **scope** is the module or doc area, for example `runner`, `probe`, `spec` or `ci`. Leave it out when the change spans the whole repository.
+- **scope** is the module or doc area, for example `runner`, `reconcile`, `spec` or `ci`. Leave it out when the change spans the whole repository.
 - **subject** is English, imperative, lowercase, without a trailing period, and at most 50 characters.
 - **body** is optional and says **why**: the cause, the trade-off, the decision it follows. Do not restate the subject.
 - One commit is one complete change that makes sense on its own.

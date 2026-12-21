@@ -2,7 +2,7 @@
 
 # GH-Self-Runner
 
-A shared pool of self-hosted GitHub Actions runners on a single Linux host. From a Mac, Ansible installs k3s on the host over SSH, deploys a listener, one-job runner Pods and an availability probe into the `ci-runners` namespace, and adds Alloy, Loki and Grafana to collect the pool's events and show its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgap-style, so the host never pulls from a registry.
+A shared pool of self-hosted GitHub Actions runners on a single Linux host. From a Mac, Ansible installs k3s on the host over SSH, deploys a listener, one-job runner Pods and a read-only queue-time reconcile into the `ci-runners` namespace, and adds Alloy, Loki and Grafana to collect the pool's events and show its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgap-style, so the host never pulls from a registry.
 
 The listener is written in this repository (`ci-scheduler/`). It uses GitHub's official `actions/scaleset` client to register two scale sets for each served repository (`<repo>-push` and `<repo>-pr`) and hands out slots based on node usage and a cap per repository. Each job gets its own runner Pod, which runs that one job and is then deleted. The Python in this repository is tests and tooling only; there is no application.
 
@@ -32,12 +32,12 @@ The ARC column comes from [Deploying runner scale sets with ARC](https://docs.gi
 - **One job per runner Pod.** Runner Pods run as non-root with no capabilities and no Kubernetes credentials, and can reach only the public internet: not the cluster, the host or the LAN. An admission policy locks the Pod template the listener may create.
 - **Opt in with one switch.** A served repository moves between the pool and GitHub-hosted runners by setting its `CI_SELF_HOSTED` repository variable. Falling back needs no pull request and does not touch the cluster.
 - **Airgapped host.** k3s, helm, charts and images are bundled and checksummed on the Mac. Every Pod uses `imagePullPolicy: Never`.
-- **Alerts and dashboard.** A probe checks every 5 minutes that each repository can still get a job onto a runner, and skips repositories where real jobs just ran. Queue time, probe results and slots are JSON events on stdout that Grafana reads from Loki.
+- **Alerts and dashboard.** The pool never creates a run in a served repository. Health alerts come from the listener's own events (is every scale set polling, do assigned jobs start, do runner Pods keep failing) and a read-only reconcile that reports real jobs' queue time every 5 minutes. All of it is JSON events on stdout that Grafana reads from Loki.
 - **PATs stay out of the repository.** The two fine-grained PATs are encrypted with ansible-vault in a file that lives only on the administrator's Mac. At deploy time they are decrypted on the Mac and sent over SSH; they are never written to a file on the host.
 
 ## Architecture
 
-![Architecture: bundled on the Mac and deployed over SSH to k3s on the host; the listener, runner Pods and probe all connect out to GitHub; Pod logs go through Alloy into Loki, and Grafana queries Loki](docs/images/architecture.svg)
+![Architecture: bundled on the Mac and deployed over SSH to k3s on the host; the listener, runner Pods and reconcile all connect out to GitHub; Pod logs go through Alloy into Loki, and Grafana queries Loki](docs/images/architecture.svg)
 
 The source is [`docs/images/architecture.excalidraw`](docs/images/architecture.excalidraw).
 
@@ -47,9 +47,9 @@ Every connection from the cluster is outbound; GitHub never connects into it. Ho
 
 **Host**: one Linux machine, amd64 or arm64, that the Mac can reach over SSH, with `python3`, sudo, cgroup v2 and outbound access to `api.github.com`. The full list is in [`docs/spec/k3s-host.md`](docs/spec/k3s-host.md#host-prerequisites).
 
-**Served repositories** must be private: in a public repository, a pull request from a fork could run any code in a runner Pod. Each served repository needs the workflow templates in [`examples/consumer-workflows/`](examples/consumer-workflows/).
+**Served repositories** must be private: in a public repository, a pull request from a fork could run any code in a runner Pod. Each served repository writes its `runs-on` with the switch and adds the self-test workflow from [`examples/consumer-workflows/`](examples/consumer-workflows/).
 
-**GitHub credentials**: two fine-grained PATs that cover only the served repositories, one for the listener and one for the probe. Their permissions are in [`docs/spec/ci-runner.md`](docs/spec/ci-runner.md#where-the-pats-come-from).
+**GitHub credentials**: two fine-grained PATs that cover only the served repositories, one for the listener and one for the reconcile (stored under the name `probe`). Their permissions are in [`docs/spec/ci-runner.md`](docs/spec/ci-runner.md#where-the-pats-come-from).
 
 **Tools on the Mac**: `make doctor` checks them and prints the install command for anything missing. It installs nothing.
 
@@ -64,7 +64,7 @@ Ansible runs at the version pinned in the Makefile through `uvx`; do not install
 
 | Environment | Status |
 |---|---|
-| Linux host, arm64, cgroup v2: the `local` environment, an OrbStack machine on a Mac running amd64 images through Rosetta | Verified end to end on 2026-12-18: deploy from scratch, jobs on the pool, the probe, dashboard and alerts, the isolation self-test, and removal. Details are in [Verification status](docs/spec/ci-runner.md#verification-status) |
+| Linux host, arm64, cgroup v2: the `local` environment, an OrbStack machine on a Mac running amd64 images through Rosetta | Verified end to end on 2026-12-18: deploy from scratch, jobs on the pool, the probe (removed in v0.4.0), dashboard and alerts, the isolation self-test, and removal. Details are in [Verification status](docs/spec/ci-runner.md#verification-status) |
 | Linux host, amd64, native | k3s and the observability stack are deployed from scratch on a GitHub-hosted `ubuntu-24.04` runner by `compatibility.yml` on every relevant change, including a second run with no changes. The shared pool itself has not been deployed on such a host yet |
 | `server`: example environment for a native amd64 host with 8 vCPU, 16 GiB and 100 GB of disk | Example provided, not deployed yet. Copy it for your own host as in [Add an environment](docs/operations/deploy.md#add-an-environment) |
 | Kernel with AppArmor, for example recent Ubuntu | Not yet verified: containerd's default profile may stop jobs from killing child processes ([#50](https://github.com/libterty/GH-Self-Runner/issues/50)) |
@@ -91,7 +91,7 @@ This deploys the `local` environment. It assumes the arm64 OrbStack machine alre
 cp inventories/local/hosts.example.yml inventories/local/hosts.yml
 cp inventories/local/host_vars/gh-self-runner-local.example.yml inventories/local/host_vars/gh-self-runner-local.yml
 make deploy-bundle                 # bundle everything the airgapped host needs, on the Mac
-make ci-pat-store FOR=both         # encrypt the listener and probe PATs into inventories/local/ci-runner.vault (once)
+make ci-pat-store FOR=both         # encrypt the listener and probe (reconcile) PATs into inventories/local/ci-runner.vault (once)
 make deploy-site-check ENV=local   # dry-run
 make deploy-site ENV=local         # preflight, k3s, observability stack, shared pool; asks for the vault password
 ```
@@ -100,7 +100,7 @@ Rerunning one part and removing everything are in [`docs/operations/deploy.md`](
 
 ## Use the pool from a repository
 
-The workflow templates for a served repository (`ci-probe.yml` for the probe, `runner-selftest.yml` for the isolation self-test) and how to use the `CI_SELF_HOSTED` switch are in [`examples/consumer-workflows/`](examples/consumer-workflows/). The full steps are in [`docs/getting-started/onboard-a-repository.md`](docs/getting-started/onboard-a-repository.md).
+The workflow template for a served repository (`runner-selftest.yml`, the isolation self-test) and how to use the `CI_SELF_HOSTED` switch are in [`examples/consumer-workflows/`](examples/consumer-workflows/). The full steps are in [`docs/getting-started/onboard-a-repository.md`](docs/getting-started/onboard-a-repository.md).
 
 ## Development
 

@@ -4,7 +4,7 @@
 
 For administrators of the shared CI runner pool. You use SSH, sudo, kubectl and `gh`; changing repository variables and creating fine-grained PATs needs an admin of the served repository.
 
-Use this page to deploy or upgrade the pool, store or replace the GitHub PATs, check its health, change concurrency, run the isolation self-test, send CI back to GitHub-hosted runners, or remove the whole pool. When something is broken, go to [`troubleshooting.md`](troubleshooting.md#find-your-symptom). Adding or removing one repository is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); k3s, the observability stack and bundling are in [`deploy.md`](deploy.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md).
+Use this page to deploy or upgrade the pool (including [the upgrade to v0.4.0](#upgrade-to-v040)), store or replace the GitHub PATs, check its health, change concurrency, run the isolation self-test, send CI back to GitHub-hosted runners, or remove the whole pool. When something is broken, go to [`troubleshooting.md`](troubleshooting.md#find-your-symptom). Adding or removing one repository is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); k3s, the observability stack and bundling are in [`deploy.md`](deploy.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md).
 
 The pool was deployed from scratch on `local` (an arm64 OrbStack machine on a Mac) on 2026-12-18; what that run verified is in [the CI runner verification status](../spec/ci-runner.md#verification-status). There is no production host yet.
 
@@ -13,10 +13,10 @@ The pool was deployed from scratch on `local` (an arm64 OrbStack machine on a Ma
 | Served repositories | Private repositories listed in `github_runner_repos` in `inventories/<env>/host_vars/<host>.yml`, which is not under version control. The commands below write a served repository as `<owner>/<repo>` |
 | Listener | Deployment `ci-listener` in namespace `ci-runners`, 1 replica, image `gh-self-runner-tools:<12 characters>` |
 | Runners | One Pod per job, named `<scale set>-<5 characters>` (for example `<repo>-push-<5 characters>`), image `gh-self-runner-runner:<runner version>-<12 characters>`. At most `github_runner_max_runners` at once (default 20, `local` 2), and each repository has its own cap (`perRepoMax`, default 3, `local` 2); push jobs get slots first |
-| Probe | CronJob `ci-probe`, which dispatches `ci-probe.yml` to every repository every 5 minutes |
-| Alerts and dashboard | Grafana's `CI` folder: alerts "Runner cannot pick up jobs", "Probe is not running", "Runner Pod cannot be scheduled", and the dashboard "CI runner" |
+| Reconcile | CronJob `ci-reconcile`, which every 5 minutes reads (`GET` only) each repository's runs and jobs and prints the queue time of real jobs. It creates no run in a served repository |
+| Alerts and dashboard | Grafana's `CI` folder: the health alerts "Listener is not polling", "Runner Pods keep failing", "Runner cannot pick up jobs", "Listener cannot read the queue" and "Reconcile is not running", plus "Runner Pod cannot be scheduled" and two paused rules; and the dashboard "CI runner" |
 | Settings | `group_vars/all/github_runner.yml`, overridden for `local` in `inventories/local/group_vars/local.yml`; the repository list is in the host_vars file; the runner version is in `group_vars/all/versions.yml` |
-| PATs | Secrets `ci-listener-pat` and `ci-probe-pat` in the cluster; `inventories/<env>/ci-runner.vault` on the Mac (ansible-vault encrypted, not under version control, back it up separately) |
+| PATs | Secrets `ci-listener-pat` and `ci-reconcile-pat` in the cluster; `inventories/<env>/ci-runner.vault` on the Mac (ansible-vault encrypted, not under version control, back it up separately) |
 | Where commands run | `make` and `gh` on the Mac in the repository root (Ansible reaches the host over SSH); `sudo k3s kubectl` on the host (`ssh gh-self-runner-arm64@orb`, see `ansible_user` and `ansible_host` in `inventories/local/hosts.yml`) |
 
 **Change settings only through "edit `group_vars`, merge the PR, dry-run on the Mac, `make deploy-runner`".** Do not `kubectl edit` the listener's ConfigMap or Deployment in the cluster: the next playbook run puts them back.
@@ -56,7 +56,7 @@ Use this after any change to `group_vars`, `images/` or `ci-scheduler/`. Everyth
    | --- | --- |
    | The diff has changes to ConfigMap `ci-listener-config` or Deployment `ci-listener` | The real run recreates the listener (see below) |
    | Stops at `Stop when a repo is public or its visibility is unknown` | A repository is not private, or looking it up on the GitHub API without credentials did not return 404 |
-   | Stops at `Stop when the pool does not fit in the quota` or `Stop when the pool exceeds the Pod count of the quota` | The hard max plus the listener and the probe do not fit in the quota |
+   | Stops at `Stop when the pool does not fit in the quota` or `Stop when the pool exceeds the Pod count of the quota` | The hard max plus the listener and the reconcile do not fit in the quota |
    | Stops at one of the environment checks, such as `Check that the environment has its group_vars file` | `ENV` does not name a valid environment; see [Preflight](troubleshooting.md#preflight) |
 
    When it stops, act on the message; do not work around it.
@@ -71,7 +71,8 @@ To deploy k3s and the observability stack too, run `make deploy-site ENV=local` 
 
 - When `inventories/local/ci-runner.vault` exists, make adds `--ask-vault-pass` and the playbook asks `Vault password:` at the start. `deploy_runner.yml` decrypts the file on the Mac and the PATs reach the host only over Ansible's SSH connection, through stdin to kubectl. They never appear on a command line or in a file on the host.
 - Without the encrypted file, or when it lacks a key, the deploy falls back to the environment variables `CI_LISTENER_PAT` and `CI_PROBE_PAT`, and without those it prompts (no echo).
-- Without a listener PAT it stops and changes nothing. Without a probe PAT it deploys the listener as usual, the probe part prints `[SKIPPED]`, and any probe already in the cluster stays as it is.
+- Without a listener PAT it stops and changes nothing. Without a probe PAT (the reconcile's credential) it deploys the listener as usual, the reconcile part prints `[SKIPPED]`, and any reconcile already in the cluster stays as it is.
+- Every deploy, with or without a probe PAT, deletes the objects of the old probe if they are still there (`cronjob/ci-probe`, `secret/ci-probe-pat`, `serviceaccount/ci-probe`, `networkpolicy/ci-probe-egress`). If a delete fails or takes longer than 120 seconds, the deploy stops at `Delete the old probe CronJob, PAT Secret, service account and network policy`; see [`troubleshooting.md`](troubleshooting.md#alerts-and-reconcile).
 - With no setting changed, a rerun still reports the two Secrets as changed: server-side apply counts them every time.
 - Add `ANSIBLE_ARGS=-K` when sudo on the host asks for a password.
 
@@ -86,7 +87,8 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
    ```
 
    - `deployment.apps/ci-listener` is `1/1`.
-   - `cronjob.batch/ci-probe` has `SUSPEND` `False` and `LAST SCHEDULE` within 5 minutes.
+   - `cronjob.batch/ci-reconcile` has `SUSPEND` `False` and `LAST SCHEDULE` within 5 minutes.
+   - There is no `cronjob.batch/ci-probe`.
    - `ci-listener-<hash>` is `1/1 Running`, and `RESTARTS` is not climbing.
    - While jobs run you see `<repo>-push-<5 characters>` or `<repo>-pr-<5 characters>` Pods; no runner Pods while idle is normal.
 2. What the listener did in the last hour:
@@ -95,14 +97,15 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=1h | grep -o '"event":"[a-z_]*"' | sort | uniq -c
    ```
 
-   Healthy output has only `slot_granted`, `pod_created`, `job_started`, `job_completed` and the occasional `capacity_limit`, plus `listener_start` and `reconciled` right after the listener starts. If you see `session_*`, `poll_failed`, `demand_*`, `pod_create_failed`, `pod_*_reclaimed` or `pod_retries_exhausted`, go to [`troubleshooting.md`](troubleshooting.md#find-your-symptom). What each event means is in [stdout events](../spec/ci-runner.md#stdout-events).
-3. Every scale set is connected (the listener logs one `reconciled` per scale set when it starts):
+   Healthy output has `poll_ok` (each scale set at least once every 5 minutes), `slot_granted`, `pod_created`, `job_started`, `job_completed` and the occasional `capacity_limit`, plus `listener_start` and `reconciled` right after the listener starts. If you see `session_*`, `poll_failed`, `demand_*`, `job_start_overdue`, `pod_create_failed`, `pod_*_reclaimed` or `pod_retries_exhausted`, go to [`troubleshooting.md`](troubleshooting.md#find-your-symptom). What each event means is in [stdout events](../spec/ci-runner.md#stdout-events).
+3. Every scale set is connected and polling (the listener logs one `reconciled` per scale set when it starts, then `poll_ok` per scale set at least every 5 minutes, also while idle):
 
    ```bash
    sudo k3s kubectl -n ci-runners logs deploy/ci-listener | grep '"event":"reconciled"'
+   sudo k3s kubectl -n ci-runners logs deploy/ci-listener --since=10m | grep '"event":"poll_ok"' | grep -o '"scale_set":"[^"]*"' | sort | uniq -c
    ```
 
-   There are two lines for each served repository, with `scale_set` `<repo>-push` and `<repo>-pr`.
+   The first command prints two lines for each served repository, with `scale_set` `<repo>-push` and `<repo>-pr`. The second prints the same scale sets, each with a count of at least 1. A scale set missing from the second output is not polling; see [Listener is not polling](troubleshooting.md#alerts-and-reconcile).
 4. Whether the slot limit is held down:
 
    ```bash
@@ -110,24 +113,24 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
    ```
 
    In the last line `usage_ok` is `true` and `to` is between `capacityMin` (default 2, `local` 1) and the hard max (default 20, `local` 2). If `to` stays at `capacityMin` with `usage_ok` `false`, the listener cannot read node usage; see [Queueing or wrong concurrency](troubleshooting.md#queueing-or-wrong-concurrency).
-5. The latest probe round:
+5. The latest reconcile run:
 
    ```bash
-   job=$(sudo k3s kubectl -n ci-runners get jobs --sort-by=.metadata.creationTimestamp -o name | grep ci-probe | tail -1)
-   sudo k3s kubectl -n ci-runners logs "$job" | grep -E '"event":"probe_(sample|cycle)"'
+   job=$(sudo k3s kubectl -n ci-runners get jobs --sort-by=.metadata.creationTimestamp -o name | grep ci-reconcile | tail -1)
+   sudo k3s kubectl -n ci-runners logs "$job" | grep -E '"event":"reconcile_(cycle|gap)"'
    ```
 
-   There is one `probe_sample` per repository with `result` `success` (`queue_seconds` within tens of seconds) or `covered` (real jobs of that repository ran on the pool in the last 10 minutes, so this round did not probe it), and the final `probe_cycle` has `failed` 0. A successful probe run is deleted right after its sample is printed (`probe_run_deleted`), so not finding it in GitHub's Actions list is normal; `probe_delete_failed` only means the delete did not happen and does not affect health. While a round is still running the log may not have `probe_cycle` yet; look again in a few minutes.
+   The last line is one `reconcile_cycle` with `repos` equal to the number of served repositories and `gaps` 0, and there is no `reconcile_gap`. `gaps` equal to `repos` usually means the probe PAT cannot read Actions; see [Reconcile is not running or reports gaps](troubleshooting.md#alerts-and-reconcile). A run ends within 240 seconds; while the latest Job is still running its log has no `reconcile_cycle` yet, so look again in a few minutes. The reconcile only reads, so nothing appears in the served repositories' Actions list.
 6. Quota usage:
 
    ```bash
    sudo k3s kubectl -n ci-runners describe resourcequota ci-runners
    ```
 
-   Used `pods` is "1 listener + 0 or 1 probe + the runners running or Pending", and never exceeds Hard (default 22, `local` 4; check whether the inventory overrides `github_runner_quota_pods`).
+   Used `pods` is "1 listener + 0 or 1 reconcile + the runners running or Pending", and never exceeds Hard (default 22, `local` 4; check whether the inventory overrides `github_runner_quota_pods`).
 7. Grafana: open it as in [`deploy.md`](deploy.md#grafana).
-   - In the `CI` folder under **Alerting → Alert rules**, "Runner cannot pick up jobs", "Probe is not running" and "Runner Pod cannot be scheduled" are Normal ("Job may be stuck (not implemented)" and "Queue time exceeds SLO" are Paused, which is expected).
-   - **Dashboards → CI → CI runner** shows "Probe success rate" at 100%.
+   - In the `CI` folder under **Alerting → Alert rules**, "Listener is not polling", "Runner Pods keep failing", "Runner cannot pick up jobs", "Listener cannot read the queue", "Reconcile is not running" and "Runner Pod cannot be scheduled" are Normal ("Job may be stuck (not implemented)" and "Queue time exceeds SLO" are Paused, which is expected). There is no rule named "Probe is not running".
+   - **Dashboards → CI → CI runner** shows every scale set in "Scale sets polling", and "Pool faults" is empty.
 8. On GitHub (on the Mac):
 
    ```bash
@@ -138,7 +141,7 @@ Steps 1 to 6 run on the host (`ssh gh-self-runner-arm64@orb`), step 7 in a brows
 
 ## Measure queue time and job duration
 
-`scripts/ci_benchmark.py` reads one repository's runs and jobs from the GitHub REST API and prints queue time and job duration as p50, p95 and sample count, split by runner (the pool or GitHub-hosted) and by event class (push, which includes `workflow_dispatch`, or pr). It uses the same rules as the probe: a job ran on the pool when its only label is `<repo>-push` or `<repo>-pr`, queue time is the job's `created_at` to `started_at`, and a job counts as started only when a runner took it (GitHub also fills `started_at` on queued jobs). Run it on the Mac:
+`scripts/ci_benchmark.py` reads one repository's runs and jobs from the GitHub REST API and prints queue time and job duration as p50, p95 and sample count, split by runner (the pool or GitHub-hosted) and by event class (push, which includes `workflow_dispatch`, or pr). It uses the same rules as the reconcile: a job ran on the pool when its only label is `<repo>-push` or `<repo>-pr`, queue time is the job's `created_at` to `started_at`, and a job counts as started only when a runner took it (GitHub also fills `started_at` on queued jobs). Run it on the Mac:
 
 ```bash
 GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \
@@ -146,15 +149,15 @@ GH_TOKEN=$(gh auth token) python3 scripts/ci_benchmark.py <owner>/<repo> \
 ```
 
 - The output never contains the repository name; it prints `--label` instead, so the table can be published.
-- Skipped jobs, jobs cancelled before they started and unfinished jobs are counted in their own columns, not dropped. Runs of `ci-probe.yml` are left out and counted.
+- Skipped jobs, jobs cancelled before they started and unfinished jobs are counted in their own columns, not dropped. Runs of `ci-probe.yml` are left out and counted: history from before v0.4.0 still has the probe's synthetic runs.
 - Only the latest attempt of each run is read. One window returns at most 1000 runs; the script warns when there are more, so split the window.
 - The minutes are each job's duration rounded up to a whole minute, the way GitHub bills a hosted job. For pool jobs that is what the same durations would have cost on GitHub-hosted runners, not a measured hosted duration.
 - Numbers from `local` only show that the script works: jobs there run under Rosetta.
 
-The REST API does not see the windows the probe could not reconcile. Count them in Grafana's Explore over the same range:
+The REST API does not see the windows the reconcile could not read. Count them in Grafana's Explore over the same range (data from before v0.4.0 is under `container="probe"` instead):
 
 ```logql
-sum(count_over_time({namespace="ci-runners", container="probe"} | json | event="reconcile_gap" [$__range]))
+sum(count_over_time({namespace="ci-runners", container="reconcile"} | json | event="reconcile_gap" [$__range]))
 ```
 
 ## Change concurrency
@@ -241,25 +244,70 @@ The listener writes the runner image name and tag into the runner Pod's environm
 When `ci-scheduler/` or `images/ci-tools/Dockerfile` changed, bundle, dry-run and deploy as in [Deploy or redeploy](#deploy-or-redeploy); the tag changes by itself. On the host, confirm:
 
 ```bash
-sudo k3s kubectl -n ci-runners get deployment/ci-listener cronjob/ci-probe -o wide
+sudo k3s kubectl -n ci-runners get deployment/ci-listener cronjob/ci-reconcile -o wide
 ```
 
 Both rows show the new `gh-self-runner-tools:<12 characters>` under `IMAGES`. Then run steps 2 to 5 of [Check health](#check-health).
+
+## Upgrade to v0.4.0
+
+v0.4.0 removes the probe: the CronJob `ci-probe`, which dispatched `ci-probe.yml` to every served repository, is replaced by the read-only CronJob `ci-reconcile`, which only reports queue time. The pool's health comes from listener and reconcile events instead. Do this once per environment, when it moves from an earlier version to v0.4.0. Everything runs on the Mac in the repository root, on the merged `main` at the `v0.4.0` tag or later.
+
+1. Narrow the probe PAT on GitHub. Under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**, either edit the PAT you stored under `probe` so that its repository permissions are only **Actions: Read-only** and **Metadata: Read-only**, or create a new one with only those two on the served repositories. The PAT keeps the name `probe`; only its permissions change.
+
+   Key: nothing in the deploy checks the permissions. A PAT that still has Actions write keeps working, and the cluster then still holds a token that can create runs in the served repositories.
+2. Only if the token value changed (for example you created a new PAT), store it again:
+
+   ```bash
+   make ci-pat-store FOR=probe
+   ```
+
+   It prints `Stored the probe PAT in inventories/local/ci-runner.vault. …`. Then update the backup outside the repository.
+
+   Not verified: whether editing an existing fine-grained PAT's permissions keeps its token value. If GitHub shows you a new token after the edit, treat it as changed and store it.
+3. If the environment's inventory sets any of these variables, delete them from `inventories/<env>/host_vars/<host>.yml` or `inventories/<env>/group_vars/<env>.yml`. They are removed and ignored if left:
+
+   | Variable | What to do |
+   | --- | --- |
+   | `github_runner_probe_timeout_minutes`, `github_runner_probe_skip_window_minutes`, `github_runner_probe_refs`, `github_runner_probe_default_ref` | Delete |
+   | `github_runner_probe_resources` | Rename to `github_runner_reconcile_resources` (same keys); left under the old name, it is ignored and the defaults apply |
+
+   `github_runner_probe_pat` keeps its name.
+4. Bundle again (the tools image now holds `/reconcile` instead of `/probe`), then dry-run and deploy:
+
+   ```bash
+   make deploy-bundle
+   make deploy-runner-check ENV=local
+   make deploy-runner ENV=local
+   ```
+
+   Each ends with `failed=0`. The real run reports `changed` at `Delete the old probe CronJob, PAT Secret, service account and network policy`: it deletes `cronjob/ci-probe`, `secret/ci-probe-pat`, `serviceaccount/ci-probe` and `networkpolicy/ci-probe-egress`, and **stops if it cannot delete them**, so a CronJob that still dispatches is never left running unnoticed (see [`troubleshooting.md`](troubleshooting.md#alerts-and-reconcile)). The dry run skips this task. The deploy also deletes the old alert rules `ci-runner-probe-failing` ("Runner cannot pick up jobs") and `ci-runner-probe-cycle-missing` ("Probe is not running") from Grafana through `deleteRules` in the rule file; "Runner cannot pick up jobs" comes back under the new uid `ci-runner-job-start-overdue`.
+5. If you created a new PAT in step 1, delete the old one on GitHub under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**.
+6. Check the pool as in [Check health](#check-health). On the host, confirm the old objects are gone:
+
+   ```bash
+   sudo k3s kubectl -n ci-runners get cronjob,secret,serviceaccount,networkpolicy | grep ci-probe
+   ```
+
+   It prints nothing.
+7. Tell the served repositories that they may delete `.github/workflows/ci-probe.yml` at any time. Nothing dispatches or reads it any more; deleting it is not required.
+
+Without a probe PAT the listener still deploys, the reconcile part prints `[SKIPPED]`, and "Reconcile is not running" fires until a PAT is given. The old probe objects are deleted either way. Queue-time panels and "Queue time exceeds SLO" now read `container="reconcile"`, so data from before the upgrade (under `container="probe"`) no longer shows on the dashboard; Loki keeps it for 720 hours.
 
 ## Rotate the PATs
 
 Do this the first time, before a PAT expires, or when you suspect a leak. The steps are the same in every case.
 
-**Never paste a PAT into a chat, issue, note or anywhere that keeps it.** The probe PAT can dispatch and cancel any workflow of the served repositories; the listener PAT can manage their runners.
+**Never paste a PAT into a chat, issue, note or anywhere that keeps it.** The listener PAT can manage the served repositories' runners; the probe PAT can read their runs and jobs (and more, if it was never narrowed).
 
 ### Permissions of the two PATs
 
-Both are fine-grained PATs, created on the account of the repository owner, with Repository access set to only the served repositories (the repositories in `github_runner_repos`):
+Both are fine-grained PATs, created on the account of the repository owner, with Repository access set to only the served repositories (the repositories in `github_runner_repos`). The second one is the reconcile's credential; it keeps the name probe from earlier versions:
 
 | PAT | Key in the encrypted file | Environment variable (without the file) | Permissions | Secret in the cluster |
 | --- | --- | --- | --- | --- |
 | Listener | `listener` | `CI_LISTENER_PAT` | Administration: Read and write; Actions: Read-only | `ci-listener-pat` |
-| Probe | `probe` | `CI_PROBE_PAT` | Actions: Read and write; Metadata: Read-only | `ci-probe-pat` |
+| Probe (used by the reconcile) | `probe` | `CI_PROBE_PAT` | Actions: Read-only; Metadata: Read-only | `ci-reconcile-pat` |
 
 ### Store a PAT in the encrypted file
 
@@ -302,8 +350,8 @@ The first line must be `$ANSIBLE_VAULT;1.1;AES256`, and the second command must 
    sudo k3s kubectl -n ci-runners get pods -l app.kubernetes.io/component=listener
    ```
 
-   The first line differs from step 2, and the listener Pod's `AGE` matches the deploy you just ran. If only the probe PAT changed, the hash stays the same and the listener is not recreated, which is expected. Every probe round is a new Pod, so the next round uses the new PAT.
-6. Run steps 2, 3 and 5 of [Check health](#check-health): a new `reconciled`, the listener gets jobs, and the next probe round is all `success`.
+   The first line differs from step 2, and the listener Pod's `AGE` matches the deploy you just ran. If only the probe PAT changed, the hash stays the same and the listener is not recreated, which is expected. Every reconcile run is a new Pod, so the next run uses the new PAT.
+6. Run steps 2, 3 and 5 of [Check health](#check-health): a new `reconciled`, the listener gets jobs, and the next reconcile run prints `reconcile_cycle` with `gaps` 0.
 7. Delete the old PAT on GitHub under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**.
 
 **Do not skip step 7: old backups still hold the old PAT encrypted, and anyone with the vault password can decrypt them.** Only revoking it on GitHub makes the old PAT stop working. If you revoke it before steps 5 and 6 confirm that the listener was recreated and gets jobs, problems show up later (`session_open_giving_up` or `poll_failed`, and CI keeps queueing).
@@ -398,9 +446,9 @@ When the listener does not start, sessions do not open, a PAT is invalid, runner
    ```
 
    `runner_name` is something like `GitHub Actions <number>`.
-4. Find the cause in [`troubleshooting.md`](troubleshooting.md#find-your-symptom). After fixing it, check the listener with steps 1 to 4 of [Check health](#check-health), set `CI_SELF_HOSTED` back to `true`, and watch the next probe round.
+4. Find the cause in [`troubleshooting.md`](troubleshooting.md#find-your-symptom). After fixing it, check the listener with steps 1 to 4 of [Check health](#check-health), set `CI_SELF_HOSTED` back to `true`, and watch the next job start on the pool.
 
-**During a fallback the probe also runs on `ubuntu-latest`, so its `success` does not prove the pool is fixed**, and the "Runner cannot pick up jobs" alert stays silent. Every probe round also spends GitHub-hosted minutes.
+**During a fallback the pool gets no jobs, so a silent "Runner cannot pick up jobs" or "Runner Pods keep failing" does not prove the pool is fixed.** "Listener is not polling" and "Listener cannot read the queue" still report on the listener.
 
 ### Stop the listener from granting slots
 
@@ -417,7 +465,7 @@ Do this to remove the whole pool. Removing one repository is in [`../getting-sta
    make remove-runner ENV=local
    ```
 
-   Removal needs no PAT, does not read the encrypted file and does not ask for the vault password. The playbook deletes the whole `ci-runners` namespace (waiting up to 300 seconds), then the PriorityClass `ci-runner-low`, the admission rules `ci-runner-pod-template` and `ci-listener-secrets` with their bindings, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`. It then prints a `[WARNING]` that the scale sets still exist on GitHub, pointing to step 4 of this section. Last, it clears the CI content from Grafana: it deletes the five alert rules and confirms Grafana no longer has them (waiting up to 2 minutes) before deleting the alert and dashboard ConfigMaps, then waits for the dashboard to disappear (up to 1 minute) and deletes the empty `CI` folder. This runs last, so if Grafana has a problem the pool is already gone; after fixing Grafana, rerun the same command.
+   Removal needs no PAT, does not read the encrypted file and does not ask for the vault password. The playbook deletes the whole `ci-runners` namespace (waiting up to 300 seconds), then the PriorityClass `ci-runner-low`, the admission rules `ci-runner-pod-template` and `ci-listener-secrets` with their bindings, and the ClusterRole and ClusterRoleBinding `ci-listener-node-stats`. It then prints a `[WARNING]` that the scale sets still exist on GitHub, pointing to step 4 of this section. Last, it clears the CI content from Grafana: it deletes the eight alert rules (and the two old probe uids, if still there) and confirms Grafana no longer has them (waiting up to 2 minutes) before deleting the alert and dashboard ConfigMaps, then waits for the dashboard to disappear (up to 1 minute) and deletes the empty `CI` folder. This runs last, so if Grafana has a problem the pool is already gone; after fixing Grafana, rerun the same command.
    - Grafana does not exist: it prints a `[WARNING]` and skips that part.
    - The `CI` folder holds items someone else put there: it keeps the folder and prints a `[WARNING]`.
    - Grafana is still an old version without sidecars: it stops. Run `make deploy-observability ENV=local` to upgrade it, then rerun `make remove-runner ENV=local`.
@@ -430,7 +478,7 @@ Do this to remove the whole pool. Removing one repository is in [`../getting-sta
    sudo k3s kubectl -n monitoring get configmap grafana-dashboard-ci-runner grafana-alert-ci-runner
    ```
 
-   Every command returns `Error from server (NotFound)`. Grafana has no `CI` folder and none of the five rules either (check Alerting → Alert rules through the port-forward in [`deploy.md`](deploy.md#grafana)). If the namespace stays `Terminating` for more than a few minutes, stop and investigate; **do not remove the finalizer by hand**.
+   Every command returns `Error from server (NotFound)`. Grafana has no `CI` folder and none of the eight rules either (check Alerting → Alert rules through the port-forward in [`deploy.md`](deploy.md#grafana)). If the namespace stays `Terminating` for more than a few minutes, stop and investigate; **do not remove the finalizer by hand**.
 4. Delete the scale sets on GitHub: ask a repository admin to open **Settings → Actions → Runners** in each served repository and delete `<repo>-push` and `<repo>-pr` (this screen has not been tested; go by GitHub's actual buttons). A scale set left behind receives no jobs without a listener; it just stays in the list.
 5. Delete both PATs on GitHub under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**, then delete `inventories/local/ci-runner.vault` on the Mac and its backup. **Deleting the Secret does not invalidate the PAT.**
 

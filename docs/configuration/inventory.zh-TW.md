@@ -31,7 +31,7 @@ github_runner_repos:
     url: https://github.com/<owner>/<repo>  # repo 層級，不是 organization 層級
 ```
 
-清單是空的或有一筆不合格時，`roles/github_runner/tasks/validate.yml` 會讓 `deploy_runner.yml` 停下。寫到 repo 名稱的設定也放同一個檔案：`repoMax` 的一筆（Ansible 不合併 dict，要把整個 `github_runner_listener_settings` 複製過去）。告警 `ci-runner-probe-failing` 在部署時從這份清單產生，所以加一個 repo 就是改這個檔案再跑 `make deploy-runner`；完整步驟見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-5--把-repo-加進清單)。
+清單是空的或有一筆不合格時，`roles/github_runner/tasks/validate.yml` 會讓 `deploy_runner.yml` 停下。寫到 repo 名稱的設定也放同一個檔案：`repoMax` 的一筆（Ansible 不合併 dict，要把整個 `github_runner_listener_settings` 複製過去）。告警 `ci-runner-listener-not-polling` 與 `ci-runner-demand-read-failing` 補 0 的 series 在部署時從這份清單產生，所以加一個 repo 就是改這個檔案再跑 `make deploy-runner`；完整步驟見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-5--把-repo-加進清單)。
 
 ## 覆寫值放哪裡
 
