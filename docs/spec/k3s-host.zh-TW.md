@@ -218,7 +218,7 @@ repo 內建兩個進版控的環境：
 |---|---|---|---|
 | `local` | Mac 上 OrbStack 的 arm64 機器：8 核、約 8 GiB、約 17 GiB 可用磁碟；amd64 映像透過 Rosetta 執行 | 2 | 4500m、4608Mi、4、4176Mi、51392Mi |
 | `server` | 原生 amd64 的 Linux 主機：8 vCPU、16 GiB、100 GB 磁碟 | 4 | 8500m、8704Mi、6、8272Mi、102592Mi |
-| `ci` `[planned: 2026-12-20-compatibility-ci]` | public repo 的 GitHub-hosted `ubuntu-24.04` runner：4 vCPU、16 GiB；runner 同時是控制機與主機（`ansible_connection: local`） | 2 | 4500m、4608Mi、4、4176Mi、51392Mi |
+| `ci` | public repo 的 GitHub-hosted `ubuntu-24.04` runner：4 vCPU、16 GiB；runner 同時是控制機與主機（`ansible_connection: local`） | 2 | 4500m、4608Mi、4、4176Mi、51392Mi |
 
 `server` 其他設定都用預設值：`host_arch` 是 `amd64`，`github_runner_listener_settings`（`perRepoMax` 3、`capacityMin` 2）、`lgtm_resources`、`lgtm_disk`（PVC 合計 12 GiB）與 `lgtm_min_free_gb`（25）都不覆寫。它的記憶體分配寫在 `inventories/server/group_vars/server.yml` 的註解：系統與 k3s 約 1536 MiB、觀測元件 2432 MiB、listener 與探測 512 MiB、4 個 runner 各 2048 MiB，剩約 3712 MiB。範例檔是 `inventories/server/hosts.example.yml`（一台主機 `gh-self-runner-server`，位址在 `192.0.2.0/24`，`ansible_user` 是佔位值）與 `inventories/server/host_vars/gh-self-runner-server.example.yml`。`server` 還沒有部署到任何主機。
 
@@ -295,13 +295,12 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 - **在 `local` 驗過的**（arm64 的 OrbStack 機器；正式主機還沒有）：2026-12-18 `make deploy-site ENV=local` 從乾淨的機器跑到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)）。在那之前手動確認過：arm64 的 k3s v1.37.3+k3s1 的系統 Pod 起得來；arm64 節點能匯入並執行 amd64 映像（Rosetta）；kubelet 的 `/stats/summary` 有節點的記憶體與 CPU 用量；核心沒有 AppArmor 與 PSI，有 cgroup v2。
 - **已在 `local` 經 Ansible 驗證（2026-12-19）**：把 `monitoring` 的三個物件改回 client-side 狀態（不帶 `--server-side` 的 `kubectl apply`）後，下一次 `make deploy-observability ENV=local` 完成遷移（`changed=3`，每份 manifest 一次；annotation 移除，managedFields 只剩 `gh-self-runner/Apply`），再下一次回報 `changed=0`。從模板拿掉一個 label 後，下一次 run 也從線上物件刪掉了它，遷移後沒有欄位被共同持有。
 - **在 `local` 驗過的（2026-12-19）**：Memory QoS。主機上 kubelet 的 configz 是 `memoryThrottlingFactor: 0.9`，來自 `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`（cgroup v2，cgroup driver 是 systemd）。重啟後新建的 Burstable Pod（探測的 Pod：requests 64Mi、limits 256Mi），容器的 `memory.high` 是 248299520 bytes（236.8Mi = 64 + 0.9 x (256 - 64)），`memory.max` 是 256Mi；Pod 那一層的 cgroup 仍是 `memory.high=max`。runner Pod 只活幾秒，沒抓到它本身，但套的是同一條公式（requests 1Gi、limits 2Gi 約 1.9Gi）。
-- **還沒驗的**：觀測元件 Pod 的 `.status.qosClass` 是 `Guaranteed`；在原生 amd64 主機上的任何部署。
+- **相容性 workflow 在原生 amd64 主機上驗過（2026-12-20，[run](https://github.com/libterty/GH-Self-Runner/actions/runs/50621357231)）**：在 GitHub-hosted 的 `ubuntu-24.04` runner（核心 7.0.0-1020-azure、AppArmor 有開、cgroup v2、4 CPU、15983 MiB、刪掉預裝工具後可用 104 GB）上，從零跑 `make deploy-bundle`、`make deploy-k3s ENV=ci`、`make deploy-observability ENV=ci` 都是 `failed=0`，兩者第二次都是 `changed=0`，`monitoring` 的每個 Pod 都 `Ready`、`.status.qosClass` 是 `Guaranteed`，`make deploy-runner-check ENV=ci` 也是 `failed=0`。前幾次 run 抓到全新主機第二次部署 k3s 會回報 `changed=3`（比對設定用的暫存檔），已修正。
+- **還沒驗的**：在原生 amd64 主機上部署共用池（要 listener 的 PAT；#61），以及 AppArmor 下 runner 的隔離（#50）。
 
 ### 相容性 workflow
 
-`[planned: 2026-12-20-compatibility-ci]`
-
-`.github/workflows/compatibility.yml` 在相關檔案改動時，部署到一台全新的原生 amd64 主機。它在非草稿的 PR、push 到 `main` 與 `workflow_dispatch` 時跑，而且只有 `roles/`、`group_vars/`、`inventories/`、`images/`、`ci-scheduler/`、`scripts/` 底下的路徑、根目錄的 playbook、`Makefile` 或這個 workflow 本身有改才跑。同一個 ref 有新的 push 時，會取消舊的 run。它不用任何 secret，權限只有 `contents: read`。
+`.github/workflows/compatibility.yml` 在相關檔案改動時，部署到一台全新的原生 amd64 主機。它在非草稿的 PR、push 到 `main` 與 `workflow_dispatch` 時跑，而且只有 `roles/`、`group_vars/`、`inventories/`、`images/`、`ci-scheduler/`、`scripts/` 底下的路徑、根目錄的 playbook、`Makefile`、`ansible.cfg` 或這個 workflow 本身有改才跑。同一個 ref 有新的 push 時，會取消舊的 run。它不用任何 secret，權限只有 `contents: read`。
 
 | job | runner | 檢查什麼 |
 |---|---|---|

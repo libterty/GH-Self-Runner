@@ -1,0 +1,11 @@
+# ci: a GitHub-hosted ubuntu-24.04 runner deploying to itself, used by .github/workflows/compatibility.yml.
+# The workflow copies this file to hosts.yml and host_vars/gh-self-runner-ci.example.yml to host_vars/gh-self-runner-ci.yml.
+# The runner is both the control machine and the host, so Ansible does not use SSH. Do not deploy this environment anywhere else.
+# The host must stay under the ci group: the settings in group_vars/ci.yml only apply to hosts in this group.
+all:
+  children:
+    ci:
+      hosts:
+        gh-self-runner-ci:
+          ansible_host: localhost
+          ansible_connection: local

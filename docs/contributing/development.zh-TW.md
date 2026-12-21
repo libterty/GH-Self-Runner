@@ -70,6 +70,13 @@ CI（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)）跑同一套
 - draft PR 不跑任何 job。標成 ready for review 會觸發一次完整的 CI。
 - 唯一的必要檢查是 `ci-ok`，它彙整其他 job 的結果。
 
+第二個 workflow [`.github/workflows/compatibility.yml`](../../.github/workflows/compatibility.yml) 會真的部署。改動 role、inventory、映像、`ci-scheduler/`、scripts、playbook、`Makefile` 或 `ansible.cfg` 的 PR，以及 push 到 `main` 時會跑：
+
+- `linux`（約 10 分鐘）：GitHub-hosted 的 `ubuntu-24.04` runner 從零把 k3s 與觀測元件部署到自己身上（`inventories/ci/`），再部署一次，第二次不是 `changed=0` 就失敗；確認 `monitoring` 的每個 Pod 都 `Ready` 而且是 `Guaranteed`；不給 PAT 對共用池跑 dry-run。job 摘要會記下核心、AppArmor、cgroup、CPU、記憶體與可用磁碟。
+- `macos`（約 4 分鐘）：照沒裝 docker 的 Mac 那樣跑 `make test`，再跑 `make ansible-check`。
+
+它不用任何 secret，也不會在 GitHub 上註冊任何東西。它還不是必要的 check；合併改到 role 的 PR 前，先看它的結果。
+
 本機還是要跑 `make check`。CI 只跑你動到的部分，而且是以最後一次 push 當時的 base 跑，所以兩支各自綠的 PR 合在一起，`main` 還是可能壞。合併後看一次 `main` 的 CI。
 
 ## 分支與合併

@@ -22,7 +22,7 @@ from helpers import INVENTORIES, ROOT, environments, git, group_vars, load_yaml
 
 # Ansible automatically loads host_vars/<host> plus these extensions (or a directory with that name)
 HOST_VARS_SUFFIXES = ("", ".yml", ".yaml", ".json")
-EXPECTED_ENVIRONMENTS = {"local", "server"}
+EXPECTED_ENVIRONMENTS = {"ci", "local", "server"}
 ENVIRONMENT_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # Reserved addresses for documentation (RFC 5737): if an example writes an IP, it may only use this
 # range
@@ -315,6 +315,9 @@ MACHINES = {
     "local": {"memory_mib": 8 * 1024, "reserve_mib": 1536, "disk_free_gb": 17},
     # A native amd64 host with 8 vCPU, 16 GiB of memory and 100 GB of disk
     "server": {"memory_mib": 16 * 1024, "reserve_mib": 1536, "disk_free_gb": 100},
+    # A GitHub-hosted ubuntu-24.04 runner of a public repository: 4 vCPU, 16 GiB; GitHub lists 14 GB
+    # of SSD, and the workflow frees more by removing preinstalled toolsets
+    "ci": {"memory_mib": 16 * 1024, "reserve_mib": 1536, "disk_free_gb": 14},
 }
 
 

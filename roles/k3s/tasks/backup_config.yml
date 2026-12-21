@@ -8,6 +8,9 @@
   changed_when: false
   check_mode: false
 
+# A scratch copy only used for the diff below: writing it is not a change to the host. The first run on a fresh host has no current
+# file and skips this, so the second run would otherwise report it as changed and break idempotence (caught by compatibility.yml).
+# The real change is reported by the task that writes k3s_config_file.dest
 - name: Render the new content aside
   ansible.builtin.template:
     src: "{{ k3s_config_file.template }}"
@@ -15,6 +18,7 @@
     owner: root
     group: root
     mode: "0600"
+  changed_when: false
   when: k3s_current.stat.exists
 
 # diff exit code 1 means the files differ. The raw output may carry the cluster token, so it stays out of the log (no_log);

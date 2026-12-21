@@ -1,0 +1,142 @@
+name: Compatibility
+
+# Deploys to a fresh native amd64 host on every relevant change: a GitHub-hosted ubuntu-24.04 runner is both the
+# control machine and the host (inventories/ci/, ansible_connection: local). The spec is docs/spec/k3s-host.md,
+# "Compatibility workflow".
+# - linux: bundle, deploy k3s and the observability stack from scratch, deploy both again expecting changed=0,
+#   check every monitoring Pod is Ready and Guaranteed, and dry-run the shared pool (no PAT, so nothing is
+#   registered on GitHub).
+# - macos: make test the way a Mac without docker runs it (CI unset, docker-only tests skip), then make ansible-check.
+# No secret and no write permission (tests/test_ci_workflow.py). runs-on may only be the GitHub-hosted literals
+# listed in HOSTED_LABELS of that test; never a scale set name or an expression.
+# A draft PR runs nothing; a PR that changes only docs does not trigger it (paths).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "roles/**"
+      - "group_vars/**"
+      - "inventories/**"
+      - "images/**"
+      - "ci-scheduler/**"
+      - "scripts/**"
+      - "*.yml"
+      - "Makefile"
+      - "ansible.cfg"
+      - ".github/workflows/compatibility.yml"
+  push:
+    branches: [main]
+    paths:
+      - "roles/**"
+      - "group_vars/**"
+      - "inventories/**"
+      - "images/**"
+      - "ci-scheduler/**"
+      - "scripts/**"
+      - "*.yml"
+      - "Makefile"
+      - "ansible.cfg"
+      - ".github/workflows/compatibility.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Free disk by removing preinstalled toolsets this job does not use
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Record the machine in the job summary
+        run: |
+          {
+            echo "### Machine"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Kernel | $(uname -r) |"
+            echo "| AppArmor enabled | $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null || echo 'no module') |"
+            echo "| cgroup filesystem | $(stat -fc %T /sys/fs/cgroup) |"
+            echo "| CPUs | $(nproc) |"
+            echo "| Memory | $(free -m | awk '/^Mem:/ {print $2}') MiB |"
+            echo "| Free disk on / | $(df -BG --output=avail / | tail -1 | tr -d ' ') |"
+            echo "| skopeo | $(skopeo --version) |"
+            echo "| helm | $(helm version --short) |"
+            echo "| docker | $(docker version --format '{{.Server.Version}}') |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Prepare the ci inventory
+        run: |
+          cp inventories/ci/hosts.example.yml inventories/ci/hosts.yml
+          cp inventories/ci/host_vars/gh-self-runner-ci.example.yml inventories/ci/host_vars/gh-self-runner-ci.yml
+      # The runner's default buildx driver (docker) cannot write a type=docker tarball; a docker-container builder can
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Bundle
+        run: make deploy-bundle
+      - name: Deploy k3s and the observability stack
+        run: |
+          make deploy-k3s ENV=ci
+          make deploy-observability ENV=ci
+      - name: Deploy both again, expecting changed=0
+        run: |
+          set -euo pipefail
+          make deploy-k3s ENV=ci | tee "$RUNNER_TEMP/k3s-again.log"
+          make deploy-observability ENV=ci | tee "$RUNNER_TEMP/observability-again.log"
+          for log in "$RUNNER_TEMP/k3s-again.log" "$RUNNER_TEMP/observability-again.log"; do
+            if ! grep -Eq 'changed=0 +unreachable=0 +failed=0' "$log"; then
+              grep -E '^changed:' "$log" || true
+              echo "::error::the second run of $(basename "$log" -again.log) changed something"
+              exit 1
+            fi
+          done
+      - name: Every monitoring Pod is Ready and Guaranteed
+        run: |
+          set -euo pipefail
+          sudo k3s kubectl -n monitoring wait pods --all --field-selector=status.phase!=Succeeded \
+            --for=condition=Ready --timeout=10m
+          sudo k3s kubectl -n monitoring get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,QOS:.status.qosClass
+          not_guaranteed=$(sudo k3s kubectl -n monitoring get pods --field-selector=status.phase!=Succeeded \
+            -o jsonpath='{range .items[*]}{.metadata.name}={.status.qosClass}{"\n"}{end}' | grep -v '=Guaranteed$' || true)
+          if [ -n "$not_guaranteed" ]; then
+            echo "::error::monitoring Pods whose qosClass is not Guaranteed: $not_guaranteed"
+            exit 1
+          fi
+      - name: Dry-run the shared pool without a PAT
+        run: make deploy-runner-check ENV=ci
+      - name: Show the cluster
+        if: failure()
+        run: |
+          sudo k3s kubectl get pods -A -o wide || true
+          sudo journalctl -u k3s --no-pager | tail -200 || true
+
+  macos:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install the tools the tests use, except docker
+        run: brew install helm shellcheck
+      # With CI unset, tests whose tool is missing (docker) skip instead of failing, as on a Mac without docker;
+      # pytest's -ra (pyproject.toml) lists every skipped test and its reason
+      - name: Run the tests like a Mac without docker
+        env:
+          CI: ""
+        run: make test
+      - run: make ansible-check

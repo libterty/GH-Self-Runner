@@ -65,7 +65,7 @@ Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單�
 | 環境 | 狀態 |
 |---|---|
 | Linux 主機、arm64、cgroup v2：`local` 環境，也就是 Mac 上的 OrbStack 機器，amd64 映像透過 Rosetta 執行 | 2026-12-18 從頭到尾驗證過：從零部署、job 跑在共用池、探測、dashboard 與告警、隔離自我檢查、移除。細節見[驗證到哪裡](docs/spec/ci-runner.zh-TW.md#驗證到哪裡) |
-| Linux 主機、amd64、原生 | playbook 預設是 amd64，範例環境 `server` 也是照這種主機設定的，但還沒有部署過任何 amd64 主機 |
+| Linux 主機、amd64、原生 | 每次相關改動，`compatibility.yml` 都會在 GitHub-hosted 的 `ubuntu-24.04` runner 上從零部署 k3s 與觀測元件，包括確認第二次部署沒有變更。共用池本身還沒在這種主機上部署過 |
 | `server`：原生 amd64 主機的範例環境，8 vCPU、16 GiB、100 GB 磁碟 | 有提供範例，還沒部署過。照[加一個環境](docs/operations/deploy.zh-TW.md#加一個環境)複製成自己主機的環境 |
 | 有 AppArmor 的核心，例如較新的 Ubuntu | 還沒驗證：containerd 的預設 profile 可能讓 job 殺不掉自己的子程序（[#50](https://github.com/libterty/GH-Self-Runner/issues/50)） |
 | 從 Linux 或 WSL2 部署，不用 Mac | 還沒驗證（[#49](https://github.com/libterty/GH-Self-Runner/issues/49)） |
