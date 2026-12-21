@@ -70,7 +70,7 @@ PAT 加密檔存在時，`make deploy-site` 會加 `--ask-vault-pass`，vault �
 | 映像 | Dockerfile | tag | 紀錄檔 |
 |---|---|---|---|
 | runner 映像 `gh-self-runner-runner` | `images/ci-runner/`。官方的底層映像以 linux/amd64 manifest 的 digest 釘住（這是它唯一的外部錨） | runner 版本，加上 Dockerfile 與進入點腳本內容的 sha256 前 12 碼 | `bundle/ci-runner-image` |
-| 工具映像 `gh-self-runner-tools`（listener 與探測） | `images/ci-tools/`，build context 是 `ci-scheduler/`。golang 與 distroless 底層映像以 digest 釘住 | Dockerfile 加上 `ci-scheduler/` 所有檔案（不含 `*_test.go`）內容的 sha256 前 12 碼 | `bundle/ci-tools-image` |
+| 工具映像 `gh-self-runner-tools`（listener 與探測） | `images/ci-tools/`，build context 是 `ci-scheduler/`。golang 與 distroless 底層映像以 digest 釘住 | Dockerfile 加上 `ci-scheduler/` 所有檔案（不含 `*_test.go`）內容的 sha256 前 12 碼。目標行為：映像裡的 binary 改成 `/listener` 與 `/reconcile`，不再有 `/probe`。`[planned: 2026-12-21-remove-probe-dispatch]` | `bundle/ci-tools-image` |
 
 已經下載過的檔案不重抓。版本全部釘在 `group_vars/all/versions.yml`：
 
@@ -135,7 +135,7 @@ ServiceLB 用 hostPort 把 Traefik 的 443 開在主機上。**主機上原本�
 
 觀測元件與共用池在同一台主機上。主機資源吃緊時，先被拖慢、先被殺的要是 CI。
 
-**觀測元件是 Guaranteed QoS**：每個 container（含 Alloy chart 注入的 config reloader）的 cpu 與 memory 都是 request 等於 limit，數值在 `group_vars/all/lgtm.yml` 的 `lgtm_resources`。共用池的 runner、listener、探測刻意是 Burstable，用 PriorityClass `ci-runner-low`（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#資源上限)）。`tests/test_guaranteed_qos.py` render chart 實際產生的 Pod 逐一檢查，例外清單是空的。在主機上驗證時看 Pod 的 `.status.qosClass` 與 cgroup，不看設定檔。
+**觀測元件是 Guaranteed QoS**：每個 container（含 Alloy chart 注入的 config reloader）的 cpu 與 memory 都是 request 等於 limit，數值在 `group_vars/all/lgtm.yml` 的 `lgtm_resources`。共用池的 runner、listener、探測刻意是 Burstable，用 PriorityClass `ci-runner-low`（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#資源上限)）。目標行為：對帳取代探測，QoS 等級與 PriorityClass 不變。`[planned: 2026-12-21-remove-probe-dispatch]``tests/test_guaranteed_qos.py` render chart 實際產生的 Pod 逐一檢查，例外清單是空的。在主機上驗證時看 Pod 的 `.status.qosClass` 與 cgroup，不看設定檔。
 
 **Memory QoS**：k3s 的 kubelet 設了 `memoryThrottlingFactor` 與 `memoryReservationPolicy`，Burstable Pod 的 cgroup 才會有 `memory.high`。`roles/k3s` 把這兩個設定寫成 kubelet 的 drop-in `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`，k3s 以 `--config-dir` 載入，依檔名排在它自己的 `00-`、`10-` 之後。寫之前先檢查 factor 在 0 與 1 之間、policy 是 `None` 或 `TieredReservation`；改寫時先備份、印出差異。值在 `group_vars/all/k3s.yml`：`k3s_memory_qos_enabled: true`、`k3s_memory_throttling_factor: 0.9`、`k3s_memory_reservation_policy: "None"`。`k3s_memory_qos_enabled` 改成 false 時，先備份再刪掉 drop-in。
 
@@ -220,7 +220,7 @@ repo 內建兩個進版控的環境：
 | `server` | 原生 amd64 的 Linux 主機：8 vCPU、16 GiB、100 GB 磁碟 | 4 | 8500m、8704Mi、6、8272Mi、102592Mi |
 | `ci` | public repo 的 GitHub-hosted `ubuntu-24.04` runner：4 vCPU、16 GiB；runner 同時是控制機與主機（`ansible_connection: local`） | 2 | 4500m、4608Mi、4、4176Mi、51392Mi |
 
-`server` 其他設定都用預設值：`host_arch` 是 `amd64`，`github_runner_listener_settings`（`perRepoMax` 3、`capacityMin` 2）、`lgtm_resources`、`lgtm_disk`（PVC 合計 12 GiB）與 `lgtm_min_free_gb`（25）都不覆寫。它的記憶體分配寫在 `inventories/server/group_vars/server.yml` 的註解：系統與 k3s 約 1536 MiB、觀測元件 2432 MiB、listener 與探測 512 MiB、4 個 runner 各 2048 MiB，剩約 3712 MiB。範例檔是 `inventories/server/hosts.example.yml`（一台主機 `gh-self-runner-server`，位址在 `192.0.2.0/24`，`ansible_user` 是佔位值）與 `inventories/server/host_vars/gh-self-runner-server.example.yml`。`server` 還沒有部署到任何主機。
+`server` 其他設定都用預設值：`host_arch` 是 `amd64`，`github_runner_listener_settings`（`perRepoMax` 3、`capacityMin` 2）、`lgtm_resources`、`lgtm_disk`（PVC 合計 12 GiB）與 `lgtm_min_free_gb`（25）都不覆寫。它的記憶體分配寫在 `inventories/server/group_vars/server.yml` 的註解：系統與 k3s 約 1536 MiB、觀測元件 2432 MiB、listener 與探測 512 MiB、4 個 runner 各 2048 MiB，剩約 3712 MiB。目標行為：這 512 MiB 改給 listener 與對帳，總數不變。`[planned: 2026-12-21-remove-probe-dispatch]`範例檔是 `inventories/server/hosts.example.yml`（一台主機 `gh-self-runner-server`，位址在 `192.0.2.0/24`，`ansible_user` 是佔位值）與 `inventories/server/host_vars/gh-self-runner-server.example.yml`。`server` 還沒有部署到任何主機。
 
 環境相關的測試只把有 git 追蹤檔案的目錄當成環境（`git ls-files inventories/`），所以管理者自己不進版控的 `inventories/<環境>/` 不會被拿來檢查尺寸，也不會跟預期的清單比對。但 `make check` 不是完全看不到它：YAML 解析測試與 `ansible-check` 仍會讀 `inventories/` 底下找得到的每個檔案。進版控卻缺 `group_vars/<環境>.yml` 的目錄會讓測試失敗。每個進版控的環境都會檢查 `validate.yml` 的 quota 加總、`github_runner_max_runners + 2` 放得進 `github_runner_quota_pods`，以及 `perRepoMax` 不超過 `github_runner_max_runners`。失敗時會寫出是哪個環境、哪個值放不下。
 
