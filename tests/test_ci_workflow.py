@@ -521,27 +521,18 @@ def test_the_examples_keep_self_hosted_jobs_harmless() -> None:
         f"scanned {len(examples)} templates, {len(jobs)} jobs, "
         f"{len(risky)} may run on self-hosted, {len(problems)} violations"
     )
-    assert set(examples) == {"ci-probe.yml", "runner-selftest.yml"}
-    assert len(risky) == 2
+    assert set(examples) == {"runner-selftest.yml"}
+    assert len(risky) == 1
     assert problems == []
 
 
-def test_ci_probe_follows_the_probe_contract() -> None:
-    workflow = load_examples()["ci-probe.yml"]
-    assert triggers(workflow) == {"workflow_dispatch"}
-    probe_id = _on(workflow)["workflow_dispatch"]["inputs"]["probe_id"]
-    assert probe_id["required"] is True
-    assert probe_id["type"] == "string"
-    assert workflow["run-name"] == "ci-probe ${{ inputs.probe_id }}"
-    assert workflow["permissions"] == {}
-    assert set(workflow["jobs"]) == {"probe"}
-    job = workflow["jobs"]["probe"]
-    assert job["timeout-minutes"] == 2
-    assert job["runs-on"] == SWITCHED_RUNS_ON
-    (step,) = job["steps"]
-    assert "inputs.probe_id" not in step["run"], "probe_id must not be written directly into run:"
-    assert step["env"] == {"PROBE_ID": "${{ inputs.probe_id }}"}
-    assert "$PROBE_ID" in step["run"]
+def test_the_probe_template_is_gone_and_the_readme_says_it_may_be_deleted() -> None:
+    """Nothing dispatches ci-probe.yml since the probe was removed; the README tells served repos
+    they may delete their copy (docs/prd/2026-12-21-remove-probe-dispatch.md, D7)."""
+    assert not (EXAMPLES / "ci-probe.yml").exists()
+    for name in ("README.md", "README.zh-TW.md"):
+        readme = (EXAMPLES / name).read_text(encoding="utf-8")
+        assert ".github/workflows/ci-probe.yml" in readme, name
 
 
 def test_the_example_scale_sets_match_the_repo_of_the_example_inventory() -> None:
@@ -558,13 +549,16 @@ def test_the_example_scale_sets_match_the_repo_of_the_example_inventory() -> Non
 
 
 def test_the_switch_expression_parses_to_the_spec_text() -> None:
-    """A >- folded into two lines (ansible-lint's line length limit is 160) reads back as exactly
-    the same line."""
+    """The runs-on example in both READMEs, a >- folded into two lines (ansible-lint's line
+    length limit is 160), reads back as exactly the same line."""
     head, tail = SWITCHED_RUNS_ON.split(" || (", 1)
     block = f"    runs-on: >-\n      {head} ||\n      ({tail}\n"
     assert yaml.safe_load(f"x: >-\n  {head} ||\n  ({tail}\n")["x"] == SWITCHED_RUNS_ON
-    text = (EXAMPLES / "ci-probe.yml").read_text(encoding="utf-8")
-    assert text.count(block) == 1
+    for name in ("README.md", "README.zh-TW.md"):
+        text = (EXAMPLES / name).read_text(encoding="utf-8")
+        assert text.count(block) == 1, name
+        snippet = text.split("```yaml\n", 1)[1].split("```", 1)[0]
+        assert yaml.safe_load(snippet)["jobs"]["test"]["runs-on"] == SWITCHED_RUNS_ON, name
 
 
 def test_runner_selftest_is_manual_only_and_runs_on_the_runner() -> None:

@@ -7,7 +7,7 @@ globs: **/*
 
 # CLAUDE.md
 
-**GH-Self-Runner** is a shared pool of self-hosted GitHub Actions runners. From a Mac, Ansible installs k3s on one Linux host over SSH, deploys the listener, the runner Pods and the probe into the `ci-runners` namespace, and installs Alloy, Loki and Grafana to collect the pool's events and serve its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgapped. The served repositories are listed in `github_runner_repos` in each environment's untracked `inventories/<env>/host_vars/<host>.yml`. The Python in this repository is tests and tools only; there is no application. The project overview and development workflow are in [`README.md`](./README.md). **Before you start, read [`docs/concepts/glossary.md`](./docs/concepts/glossary.md)** for the domain terms, and check a term's _Avoid_ line before you use a word that is easy to misread.
+**GH-Self-Runner** is a shared pool of self-hosted GitHub Actions runners. From a Mac, Ansible installs k3s on one Linux host over SSH, deploys the listener, the runner Pods and the read-only reconcile CronJob into the `ci-runners` namespace, and installs Alloy, Loki and Grafana to collect the pool's events and serve its alerts and dashboard. Images are bundled on the Mac and imported into k3s airgapped. The served repositories are listed in `github_runner_repos` in each environment's untracked `inventories/<env>/host_vars/<host>.yml`. The Python in this repository is tests and tools only; there is no application. The project overview and development workflow are in [`README.md`](./README.md). **Before you start, read [`docs/concepts/glossary.md`](./docs/concepts/glossary.md)** for the domain terms, and check a term's _Avoid_ line before you use a word that is easy to misread.
 
 ## Which document wins
 
@@ -35,7 +35,7 @@ idea -[create-prd]-> PRD (draft -> confirmed) -[prd-to-spec]-> spec with planned
 
 Unit tests mock external services, SDKs and the GitHub API, so **permissions, SDK internals, cold start and network settings only show up on a real deployment with real requests**. When a change touches these, green tests do not mean it can ship; it is verified only after one real request in a deployed environment.
 
-Note: **a manual check with your personal CLI login can pass when the service would fail.** Your identity is usually an administrator, while the service uses its own (the listener and the probe each have their own PAT). A passing CLI check proves the settings are right, not that the service is allowed to make the call; a missing permission often shows up as every request failing with 4xx or 5xx, which looks like a broken downstream.
+Note: **a manual check with your personal CLI login can pass when the service would fail.** Your identity is usually an administrator, while the service uses its own (the listener and the reconcile job each have their own PAT). A passing CLI check proves the settings are right, not that the service is allowed to make the call; a missing permission often shows up as every request failing with 4xx or 5xx, which looks like a broken downstream.
 
 Three more traps where the feature looks fine, the configuration checks are clean and the resources are healthy, each caught by something different:
 
@@ -55,7 +55,7 @@ Do not carry a conclusion from one observation point to another: different exits
 | New host | Production; not here yet | Deployment rules will be set when it arrives |
 
 - **Every deployment runs Ansible from the Mac over SSH.** The repository is not put on the host to run there. Images are bundled on the Mac (airgap) and Ansible copies them to the host and imports them into k3s.
-- No secret enters version control, encrypted or not: the repository is public, and a public encrypted file can be brute-forced offline. The CI runner's two PATs (listener and probe) are encrypted by `make ci-pat-store` with ansible-vault into `inventories/<env>/ci-runner.vault`, which `.gitignore` blocks; it lives only on the administrator's Mac and must be backed up separately. The vault password is also only on the Mac; neither the host nor CI has it. At deploy time `deploy_runner.yml` decrypts it on the Mac and sends the PATs to the host over the SSH connection. Other secrets (for example the Grafana admin password) exist only in the cluster.
+- No secret enters version control, encrypted or not: the repository is public, and a public encrypted file can be brute-forced offline. The CI runner's two PATs (listener, and probe for the reconcile job) are encrypted by `make ci-pat-store` with ansible-vault into `inventories/<env>/ci-runner.vault`, which `.gitignore` blocks; it lives only on the administrator's Mac and must be backed up separately. The vault password is also only on the Mac; neither the host nor CI has it. At deploy time `deploy_runner.yml` decrypts it on the Mac and sends the PATs to the host over the SSH connection. Other secrets (for example the Grafana admin password) exist only in the cluster.
 - The real inventory values (`hosts.yml`, `host_vars/<host>.yml`) are not committed; only the example files are.
 - The shared pool serves **private** repositories only: a pull request from a fork of a public repository could run any code in a runner Pod.
 
@@ -116,7 +116,7 @@ Do not carry a conclusion from one observation point to another: different exits
 | Development setup, checks, commits and pull requests | `docs/contributing/development.md` |
 | Writing docs and keeping both languages in step | `docs/contributing/documentation.md` |
 | Releases, stacked pull requests, issues and labels | `docs/contributing/release.md`, `docs/contributing/stacked-prs.md`, `docs/contributing/issues-and-labels.md` |
-| Workflow templates for served repositories (probe, isolation self-test) | `examples/consumer-workflows/` |
+| Workflow template for served repositories (isolation self-test) | `examples/consumer-workflows/` |
 | Investigation and measurement reports, work plans | Local `docs/reports/` and `docs/plans/`, not committed; conclusions worth keeping go into a spec, an ADR or a runbook |
 | Collaboration conventions (communication, running commands, approvals) | `.rulesync/rules/working-agreements.md` (generated into `.claude/rules/` and `.agents/memories/`) |
 | The source of this file | `.rulesync/rules/overview.md`; run `make rulesync` after editing |
