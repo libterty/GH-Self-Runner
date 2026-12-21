@@ -107,7 +107,7 @@ Do not carry a conclusion from one observation point to another: different exits
 | How the system works now | `docs/spec/` |
 | Architecture decisions | `docs/adr/` |
 | Host and account prerequisites, the first deployment | `docs/getting-started/requirements.md`, `docs/getting-started/quick-start.md` |
-| Adding a repository to the shared pool or taking it off | `docs/getting-started/onboard-a-repository.md` |
+| Adding a repository to the shared pool or taking it off | `docs/getting-started/onboard-a-repository.md`; the commands in order: `docs/getting-started/onboard-a-repository-checklist.md` |
 | Operating procedures (deploy, operate, fix) | `docs/operations/` |
 | Redeploying after a merge, rerunning one part, verifying, removing, adding an environment | `docs/operations/deploy.md` |
 | Deploying the pool, health checks, concurrency, upgrades, rotating PATs, fallback, removing everything | `docs/operations/runner-pool.md` |

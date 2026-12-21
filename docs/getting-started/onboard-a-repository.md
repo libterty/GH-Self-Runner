@@ -2,7 +2,7 @@
 
 # Onboard a repository
 
-Move another repository's CI onto the shared pool, or take a repository off it. This is for the pool's administrator; you need `make`, `kubectl` and `gh`, and changing the repository variable and the PATs' repository access needs an admin of that repository. Deploying, the PATs, routine checks and troubleshooting are in [`../operations/runner-pool.md`](../operations/runner-pool.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md); the workflow templates for served repositories are in [`../../examples/consumer-workflows/`](../../examples/consumer-workflows/README.md).
+Move another repository's CI onto the shared pool, or take a repository off it. This is for the pool's administrator; you need `make`, `kubectl` and `gh`, and changing the repository variable and the PATs' repository access needs an admin of that repository. Deploying, the PATs, routine checks and troubleshooting are in [`../operations/runner-pool.md`](../operations/runner-pool.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md); the workflow templates for served repositories are in [`../../examples/consumer-workflows/`](../../examples/consumer-workflows/README.md). Once you know the steps, [`onboard-a-repository-checklist.md`](./onboard-a-repository-checklist.md) has only the commands, in order.
 
 **Deploying needs approval first.** The only environment deployed so far is `local` (an OrbStack machine on the Mac); the rules for a production host will be set when it arrives.
 

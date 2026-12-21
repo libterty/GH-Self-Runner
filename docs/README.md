@@ -11,6 +11,7 @@ This is the documentation home of GH-Self-Runner. Find a page by what you want t
 | Check what the host, the served repositories and the Mac need | [`getting-started/requirements.md`](./getting-started/requirements.md) |
 | Deploy the `local` environment for the first time | [`getting-started/quick-start.md`](./getting-started/quick-start.md) |
 | Add a repository to the shared pool, or remove one | [`getting-started/onboard-a-repository.md`](./getting-started/onboard-a-repository.md) |
+| The commands for adding one repository on `local`, in order | [`getting-started/onboard-a-repository-checklist.md`](./getting-started/onboard-a-repository-checklist.md) |
 | Redeploy a host from the Mac, rerun one part, remove everything | [`operations/deploy.md`](./operations/deploy.md) |
 | Run the shared pool day to day: health checks, concurrency, upgrades, rotating PATs, falling back | [`operations/runner-pool.md`](./operations/runner-pool.md) |
 | A deployment stopped, the pool misbehaves, or an alert fires | [`operations/troubleshooting.md`](./operations/troubleshooting.md) |

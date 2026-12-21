@@ -11,6 +11,7 @@
 | 確認主機、被服務的 repo 與 Mac 要準備什麼 | [`getting-started/requirements.zh-TW.md`](./getting-started/requirements.zh-TW.md) |
 | 第一次部署 `local` 環境 | [`getting-started/quick-start.zh-TW.md`](./getting-started/quick-start.zh-TW.md) |
 | 把一個 repo 加進共用池，或拿掉 | [`getting-started/onboard-a-repository.zh-TW.md`](./getting-started/onboard-a-repository.zh-TW.md) |
+| 在 `local` 加一個 repo 要跑的指令，照順序 | [`getting-started/onboard-a-repository-checklist.zh-TW.md`](./getting-started/onboard-a-repository-checklist.zh-TW.md) |
 | 從 Mac 重新部署主機、重跑其中一段、全部移除 | [`operations/deploy.zh-TW.md`](./operations/deploy.zh-TW.md) |
 | 共用池的日常維運：巡檢、調並行數、升版、換 PAT、回退 | [`operations/runner-pool.zh-TW.md`](./operations/runner-pool.zh-TW.md) |
 | 部署停下來、共用池不正常，或告警響了 | [`operations/troubleshooting.zh-TW.md`](./operations/troubleshooting.zh-TW.md) |
