@@ -114,7 +114,20 @@ jobs:
               echo "does not exist"
               return 0
             fi
-            ! python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])' "$1"
+            # Pass only on the errors that mean the socket is blocked. Connecting fails the check, and so does anything
+            # that stops the check itself from running (no python3 exits 127, any other error exits 1 with a traceback)
+            python3 -c '
+          import socket, sys
+          s = socket.socket(socket.AF_UNIX)
+          s.settimeout(5)
+          try:
+              s.connect(sys.argv[1])
+          except (ConnectionRefusedError, PermissionError, FileNotFoundError, TimeoutError) as e:
+              print(type(e).__name__)
+              sys.exit(0)
+          print("connected")
+          sys.exit(1)
+          ' "$1"
           }
           # The Pod uses the public nameservers from dnsConfig: exactly the expected ones, in the same order, with no search domain
           resolv_conf_is_public_only() {
