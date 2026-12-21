@@ -1,5 +1,5 @@
 ---
-status: "draft"
+status: "confirmed"
 ---
 
 # PRD: Remove the probe's workflow dispatch; take pool health from the pool side only
@@ -145,7 +145,8 @@ Enumerated from `roles/github_runner/templates/ci-runner-alerts.yaml.j2` and `ro
 ## 5. Acceptance criteria
 - [ ] A Go test fails when a non-test file of `ci-scheduler/` contains `/dispatches`, `/cancel`, `/force-cancel` or `/rerun`, or when `internal/ghrest` uses a method other than `GET`; it passes on the changed code and fails on a copy that re-adds `Dispatch`.
 - [ ] A reconcile test against an HTTP test server fails on any non-`GET` request, and passes for a full run over 2 repositories.
-- [ ] `grep -rn "ci-probe.yml\|probe_sample\|probe_cycle\|ci-probe-pat\|ci-probe-egress" --exclude-dir=.git .` outside `docs/prd/`, `docs/adr/`, `scripts/ci_benchmark.py` and the deletion task for the old objects returns nothing.
+- [ ] Active code and configuration no longer name the probe: `grep -rn "probe_sample\|probe_cycle\|ci-probe-pat\|ci-probe-egress\|ci-probe.yml" ci-scheduler/ roles/ group_vars/ examples/ inventories/ *.yml` returns only the task that deletes the old objects.
+- [ ] Elsewhere, `ci-probe.yml` is named only where it is still needed: the upgrade notes and docs that tell served repositories they may delete it, `scripts/ci_benchmark.py` and its tests (which keep excluding old probe runs from history), and `docs/prd/`, `docs/adr/`.
 - [ ] `examples/consumer-workflows/ci-probe.yml` does not exist, and `docs/getting-started/onboard-a-repository.md` has no step that adds it; `examples/consumer-workflows/README.md` says a served repository may delete its copy.
 - [ ] The rendered CronJob `ci-reconcile` has schedule `*/5 * * * *`, `RECONCILE_PERIOD` `5m`, `concurrencyPolicy: Forbid` and `activeDeadlineSeconds: 240`, and mounts only `ci-reconcile-pat`.
 - [ ] A template test shows the Secret `ci-reconcile-pat` gets its value from `github_runner_probe_pat`, which `deploy_runner.yml` still takes from the vault key `probe`, then `CI_PROBE_PAT`; `tests/test_ci_pat_vault.py` passes unchanged.
