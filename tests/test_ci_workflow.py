@@ -19,9 +19,12 @@ scripts/ (this test only looks at the literal content of workflows).
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
+import socket
 import subprocess
+import tempfile
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -609,6 +612,54 @@ def test_runner_selftest_is_manual_only_and_runs_on_the_runner() -> None:
     # Print the number of checked items, and if any check fails the whole job fails
     assert "total" in script and "failed" in script
     assert "exit 1" in script
+
+
+def _selftest_function(name: str) -> str:
+    workflow = load_examples()["runner-selftest.yml"]
+    (job,) = workflow["jobs"].values()
+    (step,) = [step for step in job["steps"] if "run" in step]
+    lines = step["run"].splitlines()
+    start = lines.index(f"{name}() {{")
+    end = lines.index("}", start)
+    return "\n".join(lines[start : end + 1])
+
+
+def _run_cannot_connect_unix(tmp_path: Path, target: Path, path_env: str) -> int:
+    script = tmp_path / "f.sh"
+    script.write_text(_selftest_function("cannot_connect_unix") + '\ncannot_connect_unix "$1"\n')
+    bash = shutil.which("bash")
+    assert bash
+    return subprocess.run(
+        [bash, str(script), str(target)], env={"PATH": path_env}, capture_output=True, check=False
+    ).returncode
+
+
+def test_the_socket_check_passes_only_when_the_connection_is_refused(tmp_path: Path) -> None:
+    """A socket nobody listens on is blocked (pass); one that accepts is not (fail).
+
+    A check that cannot run, such as a missing python3, must fail instead of passing.
+    """
+    path = os.environ["PATH"]
+    # A Unix socket path is limited to about 100 bytes, and tmp_path on macOS is longer
+    sockets = Path(tempfile.mkdtemp(prefix="sock", dir="/tmp"))
+    assert _run_cannot_connect_unix(tmp_path, sockets / "absent.sock", path) == 0
+    refused = sockets / "refused.sock"
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(refused))
+    s.close()
+    assert _run_cannot_connect_unix(tmp_path, refused, path) == 0
+    listening = sockets / "listening.sock"
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(listening))
+    server.listen(1)
+    try:
+        assert _run_cannot_connect_unix(tmp_path, listening, path) != 0
+    finally:
+        server.close()
+    no_python = tmp_path / "bin"
+    no_python.mkdir()
+    assert _run_cannot_connect_unix(tmp_path, refused, str(no_python)) != 0
+    shutil.rmtree(sockets)
 
 
 def test_the_selftest_script_passes_shellcheck(tmp_path: Path) -> None:
