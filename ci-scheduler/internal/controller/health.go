@@ -9,12 +9,16 @@ const (
 	// startOverdueAfter is how long an assigned job may wait for its runner to
 	// start before job_start_overdue is logged. It matches pendingTimeout.
 	startOverdueAfter = 10 * time.Minute
+	// startOverdueRepeat is how often job_start_overdue is logged again while
+	// the job still waits. It must stay below the 15-minute window of the
+	// "Runner cannot pick up jobs" rule, or the alert clears while stuck.
+	startOverdueRepeat = 10 * time.Minute
 )
 
 // assignment is a job GitHub assigned to a scale set that has not started yet.
 type assignment struct {
 	at       time.Time // first assignment; a re-queue does not reset it
-	reported bool      // job_start_overdue was already logged
+	reported time.Time // last job_start_overdue; zero until the first one
 }
 
 // pollOK records one successful GetMessage (an empty long-poll included) and
@@ -38,16 +42,20 @@ func (c *Controller) trackAssigned(s *setState, id int64) {
 	}
 }
 
-// checkStartOverdue logs job_start_overdue once per runner request that was
-// assigned at least startOverdueAfter ago and neither started nor completed.
+// checkStartOverdue logs job_start_overdue for each runner request that was
+// assigned at least startOverdueAfter ago and neither started nor completed,
+// and again every startOverdueRepeat while it keeps waiting.
 func (c *Controller) checkStartOverdue() {
 	now := c.deps.Now()
 	for _, s := range c.sets {
 		for id, a := range s.pending {
-			if a.reported || now.Sub(a.at) < startOverdueAfter {
+			if now.Sub(a.at) < startOverdueAfter {
 				continue
 			}
-			a.reported = true
+			if !a.reported.IsZero() && now.Sub(a.reported) < startOverdueRepeat {
+				continue
+			}
+			a.reported = now
 			c.log("job_start_overdue", "scale_set", s.ss.Name, "request_id", id, "waited_seconds", int(now.Sub(a.at).Seconds()))
 		}
 	}

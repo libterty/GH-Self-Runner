@@ -131,7 +131,7 @@ groups:
           component: ci-runner
         annotations:
           summary: "A job was assigned but no runner started it within 10 minutes (job_start_overdue)"
-          description: "The listener prints job_start_overdue when an assigned job has not started or completed 10 minutes later (pendingTimeout). Action: check whether the runner Pod was created and is not stuck Pending, and the listener logs of that scale set. An idle pool never fires this rule; rules Listener is not polling and Runner Pods keep failing cover the idle case."
+          description: "The listener prints job_start_overdue when an assigned job has not started or completed 10 minutes later (pendingTimeout), and again every 10 minutes while it waits. Action: check whether the runner Pod was created and is not stuck Pending, and the listener logs of that scale set. An idle pool never fires this rule; rules Listener is not polling and Runner Pods keep failing cover the idle case."
         data:
           - refId: A
             relativeTimeRange: {from: 900, to: 0}

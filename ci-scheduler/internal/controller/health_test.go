@@ -100,7 +100,7 @@ func TestRunLogsNoPollOKWhilePollsFail(t *testing.T) {
 	}
 }
 
-func TestJobStartOverdueLogsOnceAfterTenMinutes(t *testing.T) {
+func TestJobStartOverdueLogsAfterTenMinutesAndRepeatsWhileStuck(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 2)
 	e.setup()
 	e.assign("a-push", 42)
@@ -117,12 +117,25 @@ func TestJobStartOverdueLogsOnceAfterTenMinutes(t *testing.T) {
 	if !strings.Contains(e.logs.String(), `"event":"job_start_overdue","scale_set":"a-push","request_id":42,"waited_seconds":600`) {
 		t.Fatalf("job_start_overdue must carry scale_set, request_id and waited_seconds\n%s", e.logs)
 	}
-	e.advance(time.Hour)
+	// Still stuck: nothing more until startOverdueRepeat has passed, so the
+	// 15-minute alert window always holds an event while the job waits.
+	e.advance(startOverdueRepeat - time.Second)
 	e.c.checkStartOverdue()
 	e.assign("a-push", 42) // re-queued: still the same request
 	e.c.checkStartOverdue()
 	if n := e.count("job_start_overdue"); n != 1 {
-		t.Fatalf("job_start_overdue = %d, want it never repeated\n%s", n, e.logs)
+		t.Fatalf("job_start_overdue = %d before the repeat interval, want 1\n%s", n, e.logs)
+	}
+	e.advance(time.Second)
+	e.c.checkStartOverdue()
+	if n := e.count("job_start_overdue"); n != 2 {
+		t.Fatalf("job_start_overdue = %d after the repeat interval, want 2\n%s", n, e.logs)
+	}
+	if !strings.Contains(e.logs.String(), `"request_id":42,"waited_seconds":1200`) {
+		t.Fatalf("the repeat must carry the time since the first assignment\n%s", e.logs)
+	}
+	if startOverdueRepeat >= 15*time.Minute {
+		t.Fatalf("startOverdueRepeat = %v, must be shorter than the 15m window of the alert", startOverdueRepeat)
 	}
 }
 
