@@ -166,7 +166,7 @@ dashboard `ci-runner`（`roles/github_runner/files/ci-runner-dashboard.json`）�
 | `ci-runner-listener-not-polling` | Listener is not polling | 啟用 | 每個 scale set 分開算：20 分鐘內來自 `container="listener"` 的 `poll_ok` 少於 1 筆。健康的 listener 至少每 5 分鐘印一筆 `poll_ok`，閒著時也一樣。涵蓋 listener 當掉或被縮到 0、session 一直開不起來、scale set 從沒完成對帳，以及 log 沒進 Loki |
 | `ci-runner-pod-retries-exhausted` | Runner Pods keep failing | 啟用 | 每個 scale set 分開算：15 分鐘內至少一筆 `pod_retries_exhausted`，代表 runner Pod 連續失敗 3 次；之後 listener 不再替這個 scale set 建 Pod，直到有 runner 開始跑 job |
 | `ci-runner-job-start-overdue` | Runner cannot pick up jobs | 啟用 | 每個 scale set 分開算：15 分鐘內至少一筆 `job_start_overdue`，代表有 job 已經指派 10 分鐘卻沒有 runner 開始跑 |
-| `ci-runner-demand-read-failing` | Listener cannot read the queue | 啟用 | 每個 repo 分開算：20 分鐘內 `demand_read_failed` 達 60 筆以上。listener 每 15 秒讀一次，20 分鐘是 80 次，失敗 60 次代表至少 15 分鐘幾乎一直失敗。`demand_rate_limited` 不算 |
+| `ci-runner-demand-read-failing` | Listener cannot read the queue | 啟用 | 每個 repo 分開算：20 分鐘內 `demand_read_failed` 達到這段時間讀佇列次數的四分之三，次數由模板依 `demandInterval` 算出（預設 15 秒：80 次，60 筆觸發；`30s`：30 筆；`1m`：15 筆），不論間隔多長，都代表約 15 分鐘幾乎一直失敗。`demandInterval` 只能是整數秒或整數分鐘、最多 `5m`，否則部署在改任何東西之前就停下。`demand_rate_limited` 不算 |
 | `ci-runner-reconcile-missing` | Reconcile is not running | 啟用 | 20 分鐘內來自 `container="reconcile"` 的 `reconcile_cycle` 少於 1 筆（連續漏了 4 次）：CronJob 沒跑、每次都撞到期限、映像沒匯入，或 log 沒進 Loki |
 | `ci-runner-job-stuck` | Job may be stuck (not implemented) | 暫停 | 不變 |
 | `ci-runner-pod-unschedulable` | Runner Pod cannot be scheduled | 啟用 | 不變 |
