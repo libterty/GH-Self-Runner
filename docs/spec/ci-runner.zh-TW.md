@@ -586,7 +586,9 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 - listener 在 05:11:08Z 與 05:16:10Z（相隔 5 分鐘）替驗證 repo 的兩個 scale set 都印了 `poll_ok`，`assigned` 是 0、`running` 是 0。
 - 升級後驗證 repo 沒有新的 `workflow_dispatch` run；最後一個（01:45:03Z）是升級前探測觸發的。
 - 升級後 Grafana 的 provisioning API 列出八條 CI 告警規則，狀態都是 inactive、health 都是 `ok`；`ci-runner-probe-failing` 與 `ci-runner-probe-cycle-missing` 回 404（細節見[觀測元件的驗證](observability.zh-TW.md#驗證到哪裡)）。
-- 升級後對帳在 05:15、05:20、05:25、05:30、05:35 印了 `reconcile_cycle`（連續五輪），`gaps` 都是 0；05:25 到 05:35 之間替驗證 repo 的五個真實 job 印了 `job_queue_time`，`queue_seconds` 從 17 到 39。
+- 升級後對帳從 05:15 到 08:10 每 5 分鐘印一次 `reconcile_cycle`（36 輪，沒有缺），`gaps` 都是 0；05:25 到 05:35 之間替驗證 repo 的五個真實 job 印了 `job_queue_time`，`queue_seconds` 從 17 到 39。
+- 沒有探測的 PAT 時部署（`-e github_runner_probe_pat=`，提示直接按 Enter），叢集上有 08:28 建的四個探測物件替身：部署後四個都是 NotFound，`ci-reconcile` 與 `ci-reconcile-pat` 沒變（05:10 建立、映像相同，08:30 那輪照常排程）。
+- listener 縮到 0 個時的「Listener is not polling」：10 分鐘（08:13:54 到 08:24:04）一直是 Normal；25 分鐘（08:36:15 到 09:01:15）在 08:56:00 對兩個 scale set 都響了，也就是最後一筆 `poll_ok`（08:35:05）之後 20 分鐘，09:03:00（第一筆 `poll_ok` 09:02:16 之後一分鐘） 回到 Normal。
 - 升級到 b2ecd87 後，一個在 `<repo>-push` 上 sleep 12 分鐘的 job（07:41 開始、07:53 結束），`job_started` 與 `job_completed` 帶的是同一個 `job_id`（GUID）；07:51:11 已經指派超過 10 分鐘，`poll_ok` 顯示 `assigned` 1、`running` 1，沒有印 `job_start_overdue`。八條 CI 告警規則都維持 inactive、health `ok`。修正前每一筆 `job_started` 與 `job_completed` 的 runner request ID 都是 0。
 
 ### 還沒驗證的
@@ -601,7 +603,5 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 - 同一個 scale set 同時有多個 job 排隊、capacity 一次加 1 時，GitHub 先指派最舊的 job。
 - 一個 job 寫超過 ephemeral-storage 的 limit 時被逐出，節點沒有進入 DiskPressure。
 - 排隊時間與 Rosetta 下的執行效能：`local` 只驗能不能動。
-- 告警「Listener is not polling」（`poll_ok`）、「Runner cannot pick up jobs」（`job_start_overdue`）、「Runner Pods keep failing」（`pod_retries_exhausted`）、「Listener cannot read the queue」與「Reconcile is not running」真的響：`local` 上沒有製造故障。事件由 controller 與對帳的測試涵蓋，規則由 `tests/test_ci_runner_alerts.py` 涵蓋（[觀測元件的驗證](observability.zh-TW.md#驗證到哪裡)）。
-- 整整 30 分鐘內每 5 分鐘一筆 `reconcile_cycle`：升級後看過連續五輪（20 分鐘）。
-- 沒有探測的 PAT 時在有 `cronjob/ci-probe` 的叢集上部署（印 `[SKIPPED]`、`failed=0`，四個探測物件照樣刪掉）：升級時有給探測的 PAT。
+- 告警「Runner cannot pick up jobs」（`job_start_overdue`）、「Runner Pods keep failing」（`pod_retries_exhausted`）、「Listener cannot read the queue」與「Reconcile is not running」真的響：`local` 上沒有製造故障。事件由 controller 與對帳的測試涵蓋，規則由 `tests/test_ci_runner_alerts.py` 涵蓋（[觀測元件的驗證](observability.zh-TW.md#驗證到哪裡)）。
 - GitHub 的 dispatch、rerun、delete 端點是否都拒絕只有 Actions 讀取的 PAT；cancel 已經驗過（待確認，見[權限分開](#權限分開)）。

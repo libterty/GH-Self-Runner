@@ -8,7 +8,7 @@ listener 是這個 repo 自己寫的（`ci-scheduler/`），用 GitHub 官方的
 
 ![Grafana 裡的 CI runner dashboard，涵蓋 3 小時：依事件類型與優先順序分的 job 排隊時間 p95 在 20 到 32 秒之間、一個 repo 的兩個 scale set 每 5 分鐘回報一次 poll_ok、這個 repo 佔用的名額在 0 與 1 之間變動而上限是 2，以及兩次 listener 啟動、沒有對帳缺口](docs/images/dashboard.png)
 
-`local` 環境上 `CI runner` dashboard 的四個面板，時間是 2026-12-19 22:45 到 23:35（UTC+8）。repo 名稱換成了 `example/repo`。
+`local` 環境上 `CI runner` dashboard 的四個面板，時間是 2026-12-21 12:56 到 15:56（UTC+8）。repo 名稱換成了 `example/repo`。
 
 ## 什麼時候用這個，而不是 actions-runner-controller
 

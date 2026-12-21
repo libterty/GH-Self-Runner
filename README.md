@@ -8,7 +8,7 @@ The listener is written in this repository (`ci-scheduler/`). It uses GitHub's o
 
 ![The CI runner dashboard in Grafana over 3 hours: job queue time p95 between 20 and 32 seconds by event type and priority, both scale sets of one repository reporting poll_ok every 5 minutes, the repository's held slots moving between 0 and 1 against its cap of 2, and two listener starts with no reconcile gaps](docs/images/dashboard.png)
 
-Four panels of the `CI runner` dashboard on the `local` environment, 2026-12-19 22:45 to 23:35 (UTC+8). The repository name is replaced with `example/repo`.
+Four panels of the `CI runner` dashboard on the `local` environment, 2026-12-21 12:56 to 15:56 (UTC+8). The repository name is replaced with `example/repo`.
 
 ## When to use this instead of actions-runner-controller
 
