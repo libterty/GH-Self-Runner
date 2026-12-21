@@ -362,7 +362,7 @@ listener 與探測各有自己的 NetworkPolicy，不受上面這條影響：
 
 `tests/test_ci_workflow.py` 讀這個 repo 的 `.github/workflows/` 與 `examples/consumer-workflows/` 的 YAML。判斷「會不會跑在 self-hosted」用允許清單：`runs-on` 的字面值是 `ubuntu-latest` 的 job 才算 GitHub-hosted，其他寫法（含運算式、`vars.`、matrix、只寫 scale set 名稱、`[ubuntu-latest]`、`ubuntu-24.04`）一律當成可能是 self-hosted。下列任一情況測試失敗：
 
-- `.github/workflows/` 裡任何 job 的 `runs-on` 不是字面值 `ubuntu-latest`，或用 `uses:` 呼叫 reusable workflow；任何 workflow 出現 `CI_SELF_HOSTED` 或 scale set 名稱。
+- `.github/workflows/` 裡任何 job 的 `runs-on` 不是字面值 `ubuntu-latest`，或用 `uses:` 呼叫 reusable workflow；任何 workflow 出現 `CI_SELF_HOSTED` 或 scale set 名稱。目標行為：`compatibility.yml` 的 job 也可以用字面值 `ubuntu-24.04` 或 `macos-latest`，但不能引用 secret、不能有 `write` 權限；`ci.yml` 與 `release.yml` 仍然只能用 `ubuntu-latest`。`[planned: 2026-12-20-compatibility-ci]`
 - `examples/consumer-workflows/` 裡可能是 self-hosted 的 job：
   - 生效的 `permissions`（job 沒寫就看 workflow 層級；兩層都沒寫也算，因為那時生效的是 repo 預設值）有任何 `write`，或是 `read-all` 以外的字串；
   - 引用 secret，包括 `secrets.X`、`secrets['X']`、`toJSON(secrets)`，也包括經過 workflow 層級的 `env`；

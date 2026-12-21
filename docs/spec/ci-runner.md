@@ -362,7 +362,7 @@ Every job gets a new Pod, so `_work`, the cache and the container file system ar
 
 `tests/test_ci_workflow.py` reads the YAML in this repository's `.github/workflows/` and `examples/consumer-workflows/`. Whether a job may run self-hosted is decided with an allow list: only a job whose `runs-on` is the literal `ubuntu-latest` counts as GitHub-hosted; anything else (expressions, `vars.`, matrix, a bare scale set name, `[ubuntu-latest]`, `ubuntu-24.04`) is treated as possibly self-hosted. The test fails if any of these holds:
 
-- A job in `.github/workflows/` has a `runs-on` other than the literal `ubuntu-latest`, or calls a reusable workflow with `uses:`; any workflow mentions `CI_SELF_HOSTED` or a scale set name.
+- A job in `.github/workflows/` has a `runs-on` other than the literal `ubuntu-latest`, or calls a reusable workflow with `uses:`; any workflow mentions `CI_SELF_HOSTED` or a scale set name. Target behavior: a job in `compatibility.yml` may also use the literal `ubuntu-24.04` or `macos-latest`, and must reference no secret and have no `write` permission; `ci.yml` and `release.yml` stay on `ubuntu-latest` only. `[planned: 2026-12-20-compatibility-ci]`
 - A possibly self-hosted job in `examples/consumer-workflows/`:
   - has any `write` in its effective `permissions` (the workflow level when the job sets none; neither level set also counts, since the repository default applies then), or a string other than `read-all`;
   - references a secret, including `secrets.X`, `secrets['X']` and `toJSON(secrets)`, also through workflow-level `env`;

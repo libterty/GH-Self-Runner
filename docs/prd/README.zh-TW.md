@@ -51,7 +51,11 @@ status 寫在 frontmatter，只有五種值（英文原樣，不翻譯）：
 由 `scripts/docs-governance-prd.sh` 依每份 PRD 的 status 產生，不要手改。只掃根目錄。
 
 <!-- BEGIN_PRD_DASHBOARD -->
-目前沒有進行中的 PRD。
+### confirmed
+| 日期 | 標題 | 檔案 |
+|---|---|---|
+| 2026-12-20 | Compatibility CI that deploys to a fresh Linux host | [`2026-12-20-compatibility-ci.md`](./2026-12-20-compatibility-ci.md) |
+
 <!-- END_PRD_DASHBOARD -->
 
 ## 自動化治理
