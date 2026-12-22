@@ -43,7 +43,16 @@ EVENT_FIELDS: dict[str, set[str]] = {
     "pod_unschedulable_released": {"scale_set", "pod"},
     "listener_start": {"repos", "namespace"},
     # At most once per 5 minutes per scale set, after a GetMessage that returned without error
-    "poll_ok": {"scale_set", "assigned", "running"},
+    "poll_ok": {
+        "scale_set",
+        "assigned",
+        "running",
+        "available",
+        "acquired",
+        "registered_runners",
+        "busy_runners",
+        "idle_runners",
+    },
     # A job was assigned but no runner started it within pendingTimeout
     "job_start_overdue": {"scale_set", "job_id", "waited_seconds"},
     "pod_retries_exhausted": {"scale_set", "failures", "hint"},

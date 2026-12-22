@@ -159,5 +159,7 @@ func toStats(st *scaleset.RunnerScaleSetStatistic) Stats {
 	if st == nil {
 		return Stats{}
 	}
-	return Stats{TotalAssignedJobs: st.TotalAssignedJobs, TotalRunningJobs: st.TotalRunningJobs}
+	// Same fields in the same order: a field added upstream breaks the build
+	// here instead of being dropped silently.
+	return Stats(*st)
 }

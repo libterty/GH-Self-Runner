@@ -30,3 +30,20 @@ func TestToMessageCarriesTheJobIDOfEveryJobMessage(t *testing.T) {
 		t.Fatalf("Completed = %+v, want job a succeeded", m.Completed)
 	}
 }
+
+func TestToMessageKeepsEveryStatistic(t *testing.T) {
+	m := toMessage(&scaleset.RunnerScaleSetMessage{
+		MessageID: 1,
+		Statistics: &scaleset.RunnerScaleSetStatistic{
+			TotalAvailableJobs: 1, TotalAcquiredJobs: 2, TotalAssignedJobs: 3, TotalRunningJobs: 4,
+			TotalRegisteredRunners: 5, TotalBusyRunners: 6, TotalIdleRunners: 7,
+		},
+	})
+	want := Stats{
+		TotalAvailableJobs: 1, TotalAcquiredJobs: 2, TotalAssignedJobs: 3, TotalRunningJobs: 4,
+		TotalRegisteredRunners: 5, TotalBusyRunners: 6, TotalIdleRunners: 7,
+	}
+	if m.Stats == nil || *m.Stats != want {
+		t.Fatalf("Stats = %+v, want %+v", m.Stats, want)
+	}
+}

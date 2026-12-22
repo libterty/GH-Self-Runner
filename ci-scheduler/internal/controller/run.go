@@ -43,16 +43,20 @@ type poller struct {
 	used   int
 }
 
-func (p *poller) setCapacity(n int) {
+// setCapacity sets the capacity of the next poll and reports the previous
+// one and whether it changed.
+func (p *poller) setCapacity(n int) (from int, changed bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.cap == n {
-		return
+	from = p.cap
+	if from == n {
+		return from, false
 	}
 	p.cap = n
 	if p.cancel != nil && p.used != n {
 		p.cancel()
 	}
+	return from, true
 }
 
 // begin returns the capacity to poll with and a context that is cancelled if
@@ -63,6 +67,16 @@ func (p *poller) begin(parent context.Context) (context.Context, context.CancelF
 	defer p.mu.Unlock()
 	p.cancel, p.used = cancel, p.cap
 	return ctx, cancel, p.cap
+}
+
+// pushCapacity hands the scale set's current capacity to its poller and logs
+// capacity_sent when it changed, so the value GitHub assigns against is in the
+// log without one event per poll.
+func (c *Controller) pushCapacity(p *poller) {
+	to := c.Capacity(p.set.ss.Name)
+	if from, changed := p.setCapacity(to); changed {
+		c.log("capacity_sent", "scale_set", p.set.ss.Name, "from", from, "to", to)
+	}
 }
 
 // Poll retry delays: 5s doubling up to 60s (then jittered) between failures.
@@ -153,7 +167,7 @@ func (c *Controller) Run(ctx context.Context, iv Intervals) error {
 	}
 	push := func() {
 		for _, p := range pollers {
-			p.setCapacity(c.Capacity(p.set.ss.Name))
+			c.pushCapacity(p)
 		}
 	}
 

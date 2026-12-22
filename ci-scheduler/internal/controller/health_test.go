@@ -225,3 +225,79 @@ func TestJobStartOverdueIgnoresAssignmentsWithoutAJobID(t *testing.T) {
 		t.Fatalf("job_start_overdue = %d for an assignment without a job ID, want 0\n%s", n, e.logs)
 	}
 }
+
+// fullStats has a different value in every field, so a field logged under the
+// wrong name shows up.
+var fullStats = source.Stats{
+	TotalAvailableJobs: 1, TotalAcquiredJobs: 2, TotalAssignedJobs: 3, TotalRunningJobs: 4,
+	TotalRegisteredRunners: 5, TotalBusyRunners: 6, TotalIdleRunners: 7,
+}
+
+const fullStatsJSON = `"assigned":3,"running":4,"available":1,"acquired":2,"registered_runners":5,"busy_runners":6,"idle_runners":7`
+
+func TestPollOKCarriesEveryStatistic(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 8, 8)
+	e.setup()
+	st := fullStats
+	e.c.HandleMessage(context.Background(), e.set("a-push"), &source.Message{ID: 1, Stats: &st})
+	e.pollOK("a-push")
+	if !strings.Contains(e.logs.String(), `"event":"poll_ok","scale_set":"a-push",`+fullStatsJSON) {
+		t.Fatalf("poll_ok must carry every statistic\n%s", e.logs)
+	}
+}
+
+func TestReconciledCarriesEveryStatistic(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 8, 8)
+	e.src.SetInitial(1, fullStats)
+	e.setup()
+	if !strings.Contains(e.logs.String(), `"event":"reconciled","scale_set":"a-push","pods":0,`+fullStatsJSON) {
+		t.Fatalf("reconciled must carry every statistic\n%s", e.logs)
+	}
+}
+
+func TestJobsAvailableIsLoggedWhenGitHubStartsReportingAvailableJobs(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 2, 2)
+	e.setup()
+	send := func(available int) {
+		e.c.HandleMessage(context.Background(), e.set("a-push"), &source.Message{
+			ID: 1, Stats: &source.Stats{TotalAvailableJobs: available},
+		})
+	}
+	send(0)
+	if n := e.count("jobs_available"); n != 0 {
+		t.Fatalf("jobs_available = %d with none available, want 0\n%s", n, e.logs)
+	}
+	send(2)
+	send(3) // still above 0: no second event
+	if n := e.count("jobs_available"); n != 1 {
+		t.Fatalf("jobs_available = %d, want 1 when the count leaves 0\n%s", n, e.logs)
+	}
+	if !strings.Contains(e.logs.String(), `"event":"jobs_available","scale_set":"a-push","available":2`) {
+		t.Fatalf("jobs_available must carry scale_set and available\n%s", e.logs)
+	}
+	send(0)
+	send(1)
+	if n := e.count("jobs_available"); n != 2 {
+		t.Fatalf("jobs_available = %d, want a new event after dropping to 0 and rising again\n%s", n, e.logs)
+	}
+}
+
+func TestCapacitySentIsLoggedOnlyWhenItChanges(t *testing.T) {
+	e := newEnv(t, []string{"o/a"}, 2, 2)
+	e.setup()
+	p := &poller{set: e.set("a-push")}
+	e.c.pushCapacity(p) // 0, as the poller started
+	if n := e.count("capacity_sent"); n != 0 {
+		t.Fatalf("capacity_sent = %d for an unchanged capacity, want 0\n%s", n, e.logs)
+	}
+	e.src.SetQueued("o/a", []source.QueuedJob{queued("o/a", 1, "a-push", t0)})
+	e.settle()
+	e.c.pushCapacity(p)
+	e.c.pushCapacity(p)
+	if n := e.count("capacity_sent"); n != 1 {
+		t.Fatalf("capacity_sent = %d, want 1\n%s", n, e.logs)
+	}
+	if !strings.Contains(e.logs.String(), `"event":"capacity_sent","scale_set":"a-push","from":0,"to":1`) {
+		t.Fatalf("capacity_sent must carry scale_set, from and to\n%s", e.logs)
+	}
+}

@@ -109,7 +109,9 @@ listener 同時連著每個 scale set，它們共用同一個名額上限。runn
 - listener 收到 SIGTERM 時關掉每個 session（最多等 10 秒）。**沒關 session 就結束（OOM kill、節點重開）時，GitHub 在約 75 秒內拒絕同一個 scale set 開新的 session（409 `RunnerScaleSetSessionConflictException`，在原本的部署環境實測過一次）。** listener 記 `session_conflict_retry`，從 5 秒開始加倍退避、最長間隔 30 秒，一直重試到成功；這段時間新的 job 留在 GitHub 排隊。
 - 409 以外的錯誤（token 無效、scale set 不見）等也不會好：同一個 scale set 失敗 3 次，listener 就記 `session_open_giving_up` 並結束程序，由 Deployment 重啟。
 - 一個 session 的 long-poll 連續失敗 6 次（間隔從 5 秒加倍、最長 60 秒，加減 20% 抖動），listener 記 `poll_failed` 帶 `fatal: true` 並結束程序，重啟後重開 session。
-- listener 對每個 scale set，在啟動後第一次沒出錯的 long-poll 印 `poll_ok`（`scale_set`、`assigned`、`running`：listener 手上這個 scale set 最新的 `TotalAssignedJobs` 與 `TotalRunningJobs`；空的 long-poll 沒有統計值，而有訊息時是先印事件再套用訊息，所以數字可能落後一則訊息），之後每個 scale set 最多每 5 分鐘印一次。空的 long-poll 也算成功。listener 沒辦法 poll 時一筆都不印，告警「Listener is not polling」數的就是這個。
+- listener 對每個 scale set，在啟動後第一次沒出錯的 long-poll 印 `poll_ok`（`scale_set` 加上下面的統計欄位），之後每個 scale set 最多每 5 分鐘印一次。空的 long-poll 也算成功。listener 沒辦法 poll 時一筆都不印，告警「Listener is not polling」數的就是這個。
+- `poll_ok` 與 `reconciled` 帶著 GitHub 給這個 scale set 的每一項統計，取 listener 手上最新的值：`assigned`（`TotalAssignedJobs`）、`running`（`TotalRunningJobs`）、`available`（`TotalAvailableJobs`）、`acquired`（`TotalAcquiredJobs`）、`registered_runners`（`TotalRegisteredRunners`）、`busy_runners`（`TotalBusyRunners`）與 `idle_runners`（`TotalIdleRunners`）。空的 long-poll 沒有統計值，而 `poll_ok` 是在套用訊息之前印的，所以數字可能落後一則訊息。名額只用 `assigned` 與 `running`。
+- 某則訊息讓 scale set 的 `TotalAvailableJobs` 從 0 變成大於 0 時，listener 記一筆 `jobs_available`（`scale_set`、`available`），之後要等數字回到 0 才會再記。[ADR-0003](../adr/0003-own-listener-with-two-repo-level-scale-sets.zh-TW.md) 的 spike 看到 repo 層級的 scale set 完全不回報有 job 在等，所以出現這個事件代表 GitHub 的行為變了。名額不用這個數字。
 
 ### 誰決定先跑哪個 job
 
@@ -157,7 +159,7 @@ REST 查詢失敗時，那個 repo 沿用上一次讀到的排隊清單，但最
 |---|---|
 | 已佔用（held） | 這個 scale set 的 runner Pod 數，與 GitHub 回報的 `TotalAssignedJobs`，取大的那個 |
 | 已分出（grants） | listener 分給這個 scale set、GitHub 還沒指派的名額。`TotalAssignedJobs` 每增加一個就減一個；那個 scale set 的排隊數變少時跟著收回 |
-| capacity | held 加 grants，每次 long-poll 時交給 GitHub。capacity 變了，進行中的 long-poll 會取消重來，不用等滿約 50 秒 |
+| capacity | held 加 grants，每次 long-poll 時交給 GitHub。capacity 變了，進行中的 long-poll 會取消重來，不用等滿約 50 秒，listener 也會記一筆 `capacity_sent`（`scale_set`、`from`、`to`） |
 | 全域佔用 | 每個 scale set 的 held 加 grants 的總和，再加上不屬於任何已知 scale set 的 runner Pod |
 
 空名額是名額上限減全域佔用。每有一個空名額，listener 就照[誰決定先跑哪個 job](#誰決定先跑哪個-job)的規則挑一次，並記 `slot_granted`。一個 job 從 listener 這邊看到的狀態：
@@ -537,13 +539,15 @@ listener 與對帳每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC
 | 事件 | 誰印 | 欄位 | 意思 |
 |---|---|---|---|
 | `listener_start`、`listener_stop` | listener | `repos`、`namespace`（只有 start） | 啟動與結束 |
-| `reconciled` | listener | `scale_set`、`pods`、`assigned`、`running` | 啟動對帳完成，每個 scale set 一筆 |
+| `reconciled` | listener | `scale_set`、`pods`、`assigned`、`running`、`available`、`acquired`、`registered_runners`、`busy_runners`、`idle_runners` | 啟動對帳完成，每個 scale set 一筆，帶 session 的初始統計 |
 | `session_conflict_retry` | listener | `scale_set`、`attempt`、`retry_in`、`error` | 開 session 遇到 409，退避後重試 |
 | `session_open_failed`、`session_open_giving_up` | listener | `scale_set`、`attempt` 或 `attempts`、`error` | 開 session 失敗；同一個 scale set 失敗 3 次後放棄並結束程序 |
 | `session_close_failed` | listener | `scale_set`、`error` | 結束時關 session 失敗 |
 | `poll_failed` | listener | `scale_set`、`error`、`fatal` | long-poll 失敗；`fatal: true` 代表連續 6 次、程序結束 |
 | `demand_read_failed`、`demand_rate_limited`、`demand_snapshot_expired` | listener | `repo`、`error`（expired 是 `age_seconds`） | 用 REST 讀排隊失敗、被 rate limit 暫停、上一次的排隊清單超過 5 分鐘而作廢 |
 | `capacity_limit` | listener | `from`、`to`、`usage_ok` | 名額上限改變 |
+| `capacity_sent` | listener | `scale_set`、`from`、`to` | listener 交給 GitHub 的這個 scale set 的 capacity 改變（[job 的狀態與名額](#job-的狀態與名額)） |
+| `jobs_available` | listener | `scale_set`、`available` | GitHub 回報這個 scale set 有可用的 job，實測時 repo 層級的 scale set 不會這樣回報 |
 | `slot_granted` | listener | `repo`、`scale_set`、`job_id`、`priority`、`queue_seconds` | 分出一個名額 |
 | `slot_repo_capped`、`repo_slots` | listener | `repo`、`held`、`cap`（`repo_slots` 另有 `limit`） | repo 用滿上限而沒分到名額；每個 repo 的佔用、上限與名額上限（[每個 repo 的上限](#每個-repo-的上限)） |
 | `pod_created`、`pod_create_blocked`、`pod_create_failed` | listener | `scale_set`、`pod`（blocked 另有 `reason`、`pods`；failed 另有 `quota_rejected`、`error`） | 建 runner Pod 成功、到硬上限不再建、建失敗 |
@@ -553,7 +557,7 @@ listener 與對帳每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC
 | `pod_list_failed` | listener | `error` | 列 Pod 失敗 |
 | `job_started`、`job_completed` | listener | `scale_set`、`runner`、`job_id`（結束時另有 `result`） | GitHub 通知 job 開始與結束 |
 | `job_queue_time`、`job_cancelled_before_start`、`reconcile_gap` | 對帳 | 見 `tests/ci_events.py` | 見[排隊時間的對帳](#排隊時間的對帳) |
-| `poll_ok` | listener | `scale_set`、`assigned`、`running` | long-poll 沒出錯地回來；啟動後第一次印，之後每個 scale set 最多每 5 分鐘印一次 |
+| `poll_ok` | listener | `scale_set`、`assigned`、`running`、`available`、`acquired`、`registered_runners`、`busy_runners`、`idle_runners` | long-poll 沒出錯地回來；啟動後第一次印，之後每個 scale set 最多每 5 分鐘印一次 |
 | `job_start_overdue` | listener | `scale_set`、`job_id`、`waited_seconds` | 指派給這個 scale set 的 job 在 10 分鐘內沒有 `JobStarted` 也沒有 `JobCompleted`；還在等就每 10 分鐘再印一次 |
 | `reconcile_cycle` | 對帳 | `repos`、`gaps` | 一次對帳跑完；被中斷的那次不印 |
 

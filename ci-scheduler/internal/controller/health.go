@@ -1,6 +1,10 @@
 package controller
 
-import "time"
+import (
+	"time"
+
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/source"
+)
 
 const (
 	// pollOKInterval is the longest gap between two poll_ok events of a scale
@@ -29,7 +33,21 @@ func (c *Controller) pollOK(s *setState) {
 		return
 	}
 	s.lastPollOK = now
-	c.log("poll_ok", "scale_set", s.ss.Name, "assigned", s.stats.TotalAssignedJobs, "running", s.stats.TotalRunningJobs)
+	c.log("poll_ok", append([]any{"scale_set", s.ss.Name}, statsAttrs(s.stats)...)...)
+}
+
+// statsAttrs is every scale set statistic as event fields, for poll_ok and
+// reconciled.
+func statsAttrs(st source.Stats) []any {
+	return []any{
+		"assigned", st.TotalAssignedJobs,
+		"running", st.TotalRunningJobs,
+		"available", st.TotalAvailableJobs,
+		"acquired", st.TotalAcquiredJobs,
+		"registered_runners", st.TotalRegisteredRunners,
+		"busy_runners", st.TotalBusyRunners,
+		"idle_runners", st.TotalIdleRunners,
+	}
 }
 
 // trackAssigned remembers when each job was first assigned. A job without an

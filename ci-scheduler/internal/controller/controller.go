@@ -322,7 +322,7 @@ func (c *Controller) reconcile(ctx context.Context) error {
 	}
 	c.reconciled = true
 	for _, s := range c.sets {
-		c.log("reconciled", "scale_set", s.ss.Name, "pods", c.podCount(s.ss.Name), "assigned", s.stats.TotalAssignedJobs, "running", s.stats.TotalRunningJobs)
+		c.log("reconciled", append([]any{"scale_set", s.ss.Name, "pods", c.podCount(s.ss.Name)}, statsAttrs(s.stats)...)...)
 	}
 	return nil
 }
@@ -419,6 +419,11 @@ func (c *Controller) HandleMessage(ctx context.Context, s *setState, m *source.M
 		c.trackAssigned(s, j.JobID)
 	}
 	if m.Stats != nil {
+		// The ADR-0003 spike saw repository-level scale sets report no
+		// waiting job at all, so an available job means GitHub changed.
+		if m.Stats.TotalAvailableJobs > 0 && s.stats.TotalAvailableJobs == 0 {
+			c.log("jobs_available", "scale_set", s.ss.Name, "available", m.Stats.TotalAvailableJobs)
+		}
 		if d := m.Stats.TotalAssignedJobs - s.stats.TotalAssignedJobs; d > 0 {
 			s.grants = max(0, s.grants-d)
 		}

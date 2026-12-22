@@ -25,10 +25,16 @@ type ScaleSet struct {
 	Name string
 }
 
-// Stats is the scale set's job counters as GitHub reports them.
+// Stats is the scale set's statistics as GitHub reports them. Slots use only
+// TotalAssignedJobs and TotalRunningJobs; the rest is logged for diagnosis.
 type Stats struct {
-	TotalAssignedJobs int
-	TotalRunningJobs  int
+	TotalAvailableJobs     int
+	TotalAcquiredJobs      int
+	TotalAssignedJobs      int
+	TotalRunningJobs       int
+	TotalRegisteredRunners int
+	TotalBusyRunners       int
+	TotalIdleRunners       int
 }
 
 // RunnerJob is the part of a job message the listener uses.
