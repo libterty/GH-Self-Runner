@@ -28,6 +28,7 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | CI 排隊比平常久、某個 repo 一直排隊，或開出來的 runner 比預期少 | [CI 排隊或並行數不對](#ci-排隊或並行數不對) |
 | runner Pod 停在 `Pending`、`Terminating`、`ErrImageNeverPull`，或 log 有 `pod_create_failed` | [runner Pod 建不起來或卡住](#runner-pod-建不起來或卡住) |
 | Grafana 告警響了、對帳回報缺漏，或 `make deploy-runner` 停在刪舊探測 | [告警與對帳](#告警與對帳) |
+| `make deploy-runner` 停下來、訊息提到 AppArmor 或 `apparmor_parser`，或有 AppArmor 的主機重開機後 runner Pod 起不來 | [主機與 k3s](#主機與-k3s)、[runner Pod 建不起來或卡住](#runner-pod-建不起來或卡住) |
 | job 在 runner 上失敗、在 GitHub-hosted 成功 | [job 在 runner 上失敗](#job-在-runner-上失敗) |
 
 ## preflight
@@ -61,6 +62,8 @@ sudo k3s kubectl -n ci-runners get events --sort-by=.lastTimestamp | tail -20
 | 部署等 node Ready 等到停下：在 `Wait until the node is Ready` 等了大約 5 分鐘，停在 `Stop because the node did not become Ready` | k3s 或它的 kubelet 起不來，或 node 註冊了卻一直 NotReady。括號裡是 kubectl wait 最後一次的訊息：`no matching resources found` 是 node 從沒註冊（通常是 kubelet 沒起來）；`timed out waiting for the condition` 是 node 註冊了但 NotReady；`connection to the server 127.0.0.1:6443 was refused` 是 k3s 的 API server 本身沒在跑，常是因為 k3s 在重啟 | 看失敗訊息正上方 `Show why the node did not become Ready` 的輸出。`SubState=auto-restart` 加上偏高的 `NRestarts` 代表 k3s 一直崩潰重啟，錯誤行通常會寫出原因（例如 `Failed to start ContainerManager`）。要看更多行，在主機上跑 `sudo journalctl -u k3s -n 500 --no-pager`。有開 Memory QoS 的話，先照 [`deploy.zh-TW.md`](deploy.zh-TW.md#開關-kubelet-的-memory-qos) 排除它 |
 | `deploy-observability` 停在「k3s is not Ready yet, or … is missing」 | `deploy-k3s` 還沒跑過或沒跑完 | 先跑 `make deploy-k3s ENV=local`，或用 `make deploy-site ENV=local` 照順序全部跑 |
 | 第二次 `deploy-site` 除了兩個 PAT 的 Secret 之外還有 `changed` | 某個 task 每次都改東西，或主機上有人手動改過 | 看哪些 task 是 `changed`。`kube` 套用的 manifest 會先 `kubectl diff`，有差才 apply，所以那裡有 changed 代表叢集裡的物件真的跟 render 出來的不同 |
+| `make deploy-runner` 停下來，說要裝 `apparmor` 套件 | 主機的核心有 AppArmor（`/sys/kernel/security/lsm` 列有 `apparmor`），但沒有 `apparmor_parser`。部署在改動主機之前就停了 | 在主機上跑 `sudo apt-get install apparmor`，用 `command -v apparmor_parser` 確認，再重跑 `make deploy-runner ENV=<環境>` |
+| `make deploy-runner` 停在載入設定檔，並印出 `apparmor_parser` 的輸出 | `apparmor_parser` 拒絕了 `/etc/apparmor.d/gh-self-runner-runner`：repo 裡的檔案有錯，或主機上的檔案被人手動改過。載入之後的步驟都還沒做（沒有改 listener 設定、admission 規則或 Pod） | 看訊息指到哪一行。主機上手動改過的檔案，下一次部署會換掉。repo 裡的檔案有錯就開 PR 修。k3s 升級後照[主機的 k3s 變更之後](runner-pool.zh-TW.md#主機的-k3s-變更之後)做。然後重跑 `make deploy-runner ENV=<環境>` |
 
 **注意：不要對整個 `/var/lib/gh-self-runner/manifests` 目錄跑 `kubectl apply -f`。** 除了現行的檔案，目錄裡還留著先前 run 的過期檔案（例如只有 `deleteRules` 的告警 manifest、舊的 dashboard 檔），套用會蓋掉或刪掉叢集上的現行物件。要手動套用時，一次套用一個現行的檔案：`sudo k3s kubectl apply --server-side --force-conflicts --field-manager=gh-self-runner -f <檔案>`，旗標與 role 相同。
 
@@ -85,6 +88,7 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 | `CrashLoopBackOff`，`--previous` 的最後一行是 `listener: get scale set ...` 或 `listener: create scale set ...` | 啟動時找或建 scale set 失敗，最常見是 PAT 在某個 repo 沒有 Administration 寫入（例如剛加的 repo）。這種失敗不會印 `session_open_giving_up` | 看錯誤裡的 scale set 名稱與狀態碼，照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#兩把-pat-的權限) 補權限或 repo，再換 PAT |
 | `CrashLoopBackOff`，`--previous` 的最後一行是 `listener: token file /run/ci-listener-pat/token is empty`、`listener: read token: ...` 或 `listener: parse config ...` | Secret `ci-listener-pat` 是空的或掛不進來，或 ConfigMap 有程式不認得的鍵 | PAT：照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#部署怎麼拿到-pat) 重跑 `make deploy-runner ENV=local`。ConfigMap：確認 `github_runner_listener_settings` 只有 spec 列的那幾個鍵 |
 | log 一直有 `poll_failed`，最後一筆 `fatal: true`，listener 重啟 | 同一個 session 的 long-poll 連續失敗 6 次（GitHub 或網路出問題、session 被 GitHub 丟掉） | 重啟本身就是修法。一直重複時，在主機上跑 `curl -sS -o /dev/null -w '%{http_code}\n' https://api.github.com` 確認連得到 GitHub，再看 [GitHub Status](https://www.githubstatus.com/) |
+| `CrashLoopBackOff`，而且 `--previous` 的 log 結尾是 `listener: parse config: unknown field "appArmorProfile"` | listener 比設定舊：`make deploy-runner` 已把新的鍵 `appArmorProfile` 寫進 ConfigMap，但 listener 是用舊的工具映像建的，不認得這個鍵。這個鍵是隨 AppArmor 設定檔加入的 | 跑 `make deploy-bundle`，再跑 `make deploy-runner ENV=<環境>`。bundle 會建出新的工具映像，部署再把它連同新設定推上去 |
 
 ## CI 排隊或並行數不對
 
@@ -111,6 +115,7 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 | log 有 `pod_create_failed` 帶 `quota_rejected: true` | ResourceQuota 滿了。正常情況下硬上限加 listener 與對帳剛好放得下，滿了代表 namespace 裡有多出來的 Pod（例如卡在 Terminating 的 runner） | `sudo k3s kubectl -n ci-runners describe resourcequota ci-runners` 與 `get pods`。卡在 `Terminating` 的見下一列 |
 | runner Pod 卡在 `Terminating` 很久，佔著名額 | listener 不會強制刪除 Terminating 的 Pod，它一直算佔用 | 先確認那個 job 在 GitHub 上已經結束（`gh run view`）。結束了才在主機上跑 `sudo k3s kubectl -n ci-runners delete pod <Pod> --grace-period=0 --force` |
 | runner Pod 是 `ErrImageNeverPull` | runner 映像不在 containerd 裡：打包後沒有跑 `make deploy-runner` 匯入 | 看 `sudo k3s crictl images \| grep gh-self-runner-runner` 有沒有 `bundle/ci-runner-image` 那個 tag。重跑 `make deploy-runner ENV=local` |
+| 有 AppArmor 的主機上，重開機後或有人卸載設定檔後，runner Pod 起不來 | 設定檔 `gh-self-runner-runner` 沒有載入核心。主機重開機時會從 `/etc/apparmor.d/` 重新載入它，所以只有被人卸載或檔案不見時才會缺少 | `sudo grep '^gh-self-runner-runner ' /sys/kernel/security/apparmor/profiles` 沒有輸出。重跑 `make deploy-runner ENV=<環境>`，它會再載入一次；再用同一個指令確認 |
 
 ## 告警與對帳
 
@@ -132,7 +137,7 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 | --- | --- | --- |
 | 某個 job 在 runner 上失敗、在 GitHub-hosted 成功 | runner 映像缺了 `ubuntu-latest` 預裝的工具，或工具版本不同；runner Pod 裡也沒有 docker | 看 log 找 `command not found`。在 job 加 setup action，或照 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md#步驟-2--runner-映像沒有的工具) 加進映像；要 `docker run` 的 job 留在 `ubuntu-latest` |
 | job 裡的 `sudo apt-get install` 失敗 | runner 沒有 sudo | 工具加進映像，那一步加 `if: vars.CI_SELF_HOSTED != 'true'` |
-| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試要等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 的預設設定檔不准容器內的程序互送信號 | 只發生在核心有 AppArmor 的主機：runner Pod 不設 AppArmor，containerd 就套它的預設設定檔。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到；新主機要先跑自我檢查的「kill 得了自己的子程序」，不過就回頭處理 Pod 的 AppArmor 設定（見 [runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)） |
+| 測試 kill 子程序時 `PermissionError: [Errno 13]`，或取消、逾時的測試要等滿時間才失敗 | Ubuntu 26.04 的容器 AppArmor 標籤是疊加的（`cri-containerd.apparmor.d//&unconfined`），containerd 的預設設定檔不准容器內的程序互送信號 | 只發生在核心有 AppArmor 的主機。常見原因是 `gh-self-runner-runner` 沒有載入，所以 containerd 的預設設定檔照樣套用。先確認設定檔有載入：`sudo grep '^gh-self-runner-runner ' /sys/kernel/security/apparmor/profiles` 要印出 `gh-self-runner-runner (enforce)`。沒有輸出就重跑 `make deploy-runner ENV=<環境>`，再跑一次測試。設定檔已載入而測試仍失敗，就跑[隔離的自我檢查](runner-pool.zh-TW.md#跑隔離的自我檢查)，並保留它的輸出。`local` 的 OrbStack 機器沒有 AppArmor，不會遇到（見 [runner Pod 的隔離](../spec/ci-runner.zh-TW.md#runner-pod-的隔離)） |
 | shellcheck 印出 `commitBuffer: invalid argument (invalid character)` 後失敗 | Pod 沒有 UTF-8 語系，shellcheck 印非 ASCII 的訊息時當掉 | 已修：runner 容器設 `LANG`、`LC_ALL` 為 `C.UTF-8`。再出現就查 Pod 範本裡這兩個變數 |
 | shellcheck 在共用池上回報 `ubuntu-latest` 沒報的警告（例如 SC2015） | 版本不同 | 映像用官方 release 的 0.11.0。`ubuntu-latest` 升 shellcheck 時要跟著改 `images/ci-runner/Dockerfile` |
 | job 被 OOM kill 而失敗 | 那個 job 用超過 2Gi。Memory QoS 會先在約 1.9Gi 拖慢它，但超過 `memory.max` 仍會被殺 | 重跑。常發生就評估調高每個 Pod 的上限，要一起改 `pod.go` 與 `github_runner_pod_resources`，同樣受 quota 總額限制 |

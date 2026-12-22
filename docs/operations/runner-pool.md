@@ -4,7 +4,7 @@
 
 For administrators of the shared CI runner pool. You use SSH, sudo, kubectl and `gh`; changing repository variables and creating fine-grained PATs needs an admin of the served repository.
 
-Use this page to deploy or upgrade the pool (including [the upgrade to v0.4.0](#upgrade-to-v040)), store or replace the GitHub PATs, check its health, change concurrency, run the isolation self-test, send CI back to GitHub-hosted runners, or remove the whole pool. When something is broken, go to [`troubleshooting.md`](troubleshooting.md#find-your-symptom). Adding or removing one repository is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); k3s, the observability stack and bundling are in [`deploy.md`](deploy.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md).
+Use this page to deploy or upgrade the pool (including [the upgrade to v0.4.0](#upgrade-to-v040) and [the check after the host's k3s changes](#after-the-hosts-k3s-changes)), store or replace the GitHub PATs, check its health, change concurrency, run the isolation self-test, send CI back to GitHub-hosted runners, or remove the whole pool. When something is broken, go to [`troubleshooting.md`](troubleshooting.md#find-your-symptom). Adding or removing one repository is in [`../getting-started/onboard-a-repository.md`](../getting-started/onboard-a-repository.md); k3s, the observability stack and bundling are in [`deploy.md`](deploy.md); how the pool works is in [`../spec/ci-runner.md`](../spec/ci-runner.md).
 
 The pool was deployed from scratch on `local` (an arm64 OrbStack machine on a Mac) on 2026-12-18; what that run verified is in [the CI runner verification status](../spec/ci-runner.md#verification-status). There is no production host yet.
 
@@ -64,6 +64,8 @@ Use this after any change to `group_vars`, `images/` or `ci-scheduler/`. Everyth
 5. Check the pool as in [Check health](#check-health).
 
 **When the listener is recreated, new jobs wait on GitHub for a while.** The Deployment uses `Recreate`: the old listener gets SIGTERM and closes its sessions, then the new one starts. New jobs wait on GitHub until the new listener logs one `reconciled` per scale set (how long has not been measured). Runner Pods that are already running are not affected.
+
+**The first deploy on a host with AppArmor.** Choose a time with no jobs running. This deploy applies the new admission rule before it recreates the listener, so Pods that the old listener creates (they set no AppArmor profile) are rejected and retried until the new listener runs. Run step 2 (`make deploy-bundle`) even when it would otherwise be skipped: the listener config has the new key `appArmorProfile`, and a listener built from an older tools image does not know it, so it fails with `parse config: unknown field "appArmorProfile"` and crash-loops. What the deploy does on the host is in [Runner Pod AppArmor profile](../spec/ci-runner.md#runner-pod-apparmor-profile).
 
 To deploy k3s and the observability stack too, run `make deploy-site ENV=local` instead, as in [`deploy.md`](deploy.md#redeploy-after-a-merge).
 
@@ -294,6 +296,37 @@ v0.4.0 removes the probe: the CronJob `ci-probe`, which dispatched `ci-probe.yml
 
 Without a probe PAT the listener still deploys, the reconcile part prints `[SKIPPED]`, and "Reconcile is not running" fires until a PAT is given. The old probe objects are deleted either way. Queue-time panels and "Queue time exceeds SLO" now read `container="reconcile"`, so data from before the upgrade (under `container="probe"`) no longer shows on the dashboard; Loki keeps it for 720 hours.
 
+## After the host's k3s changes
+
+On a host with AppArmor, runner Pods run under the profile `gh-self-runner-runner`, which is a copy of containerd's default profile with two changes ([Runner Pod AppArmor profile](../spec/ci-runner.md#runner-pod-apparmor-profile)). The copy does not follow containerd by itself when k3s changes version. Do these steps after k3s is installed or upgraded on every host with AppArmor, including when someone else upgrades a shared cluster. A host without AppArmor needs none of them.
+
+containerd generates the default profile in memory, so no command on the host prints its rules. The check compares the rules in containerd's source at the version k3s runs with the profile file.
+
+1. Check that the host has AppArmor. Both commands must print their line:
+
+   ```bash
+   tr ',' '\n' < /sys/kernel/security/lsm | grep -x apparmor
+   test -e /sys/kernel/security/apparmor/profiles && echo profiles-present
+   ```
+
+   They print `apparmor` and `profiles-present`. If the first prints nothing, the host has no AppArmor and the steps end here.
+2. Find the containerd version that k3s runs on the host:
+
+   ```bash
+   sudo k3s ctr version
+   ```
+
+   Read the `Version` line under `Server`. That is containerd's version; the one under `Client` is not.
+3. Open containerd's AppArmor template at that version on GitHub. containerd tags start with `v`, so version `2.0.0` is the tag `v2.0.0`:
+
+   `https://github.com/containerd/containerd/blob/<tag>/contrib/apparmor/template.go`
+
+   The rules are the profile text inside the template. The Go code around them is not part of the rules.
+4. Compare the rules with `roles/github_runner/files/gh-self-runner-runner.apparmor` in this repository. Leave out the two lines that are the pool's own changes, `signal (send,receive),` and `ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,`. Every other rule must match.
+   - If they match, go to step 5.
+   - If a rule was added, removed or changed, open a pull request that updates the file and keeps the two lines. After it is merged, run `make deploy-runner ENV=<env>` on the Mac to load the new profile, then go to step 5.
+5. Rerun the [isolation self-test](#run-the-isolation-self-test). It must end with `0 failed`. If step 4 changed the profile, run it after the deploy, so that the new profile is the one in use.
+
 ## Rotate the PATs
 
 Do this the first time, before a PAT expires, or when you suspect a leak. The steps are the same in every case.
@@ -484,7 +517,7 @@ Do this to remove the whole pool. Removing one repository is in [`../getting-sta
 
 To install again later, start from [Deploy or redeploy](#deploy-or-redeploy) with a listener PAT; the listener creates the scale sets it does not find.
 
-If the host still has the AppArmor profile `/etc/apparmor.d/ci-runner` from an older version, removal deletes it too (unloading it first if the kernel had it loaded). To remove k3s and the observability stack as well, see [`deploy.md`](deploy.md#remove).
+Removal also unloads and deletes the AppArmor profile `/etc/apparmor.d/gh-self-runner-runner`, and deletes `/etc/apparmor.d/ci-runner` if an older version left it on the host. Each profile is unloaded first when the kernel has AppArmor and the profile is loaded; on a host without AppArmor the unload is skipped. To remove k3s and the observability stack as well, see [`deploy.md`](deploy.md#remove).
 
 ## Command reference
 

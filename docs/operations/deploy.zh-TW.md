@@ -99,6 +99,8 @@ k3s 裝了但 API 沒回應時，dry-run 當成沒有叢集，只印警告，所
 | `make deploy-observability ENV=local` | 裝或升 Loki、Grafana、Alloy | `deploy-k3s` 跑過：它先唯讀確認 k3s Ready、helm 與部署目錄都在，不在就停 |
 | `make deploy-runner ENV=local` | 部署或升級共用池，並把 CI 的 dashboard 與告警規則放進 Grafana | k3s 連得上，且 Grafana 帶有 dashboard 與告警的 sidecar（例如跑過 `deploy-observability`；沒有就在改任何東西之前停下）。部署目錄由它自己建立，不一定要先跑 `deploy-k3s`；PAT 的讀法同[第 3 步：部署](#第-3-步部署) |
 
+有 AppArmor 的主機上，`make deploy-k3s` 裝或升級 k3s 之後，也要做[主機的 k3s 變更之後](runner-pool.zh-TW.md#主機的-k3s-變更之後)的步驟。共用叢集由別人升級 k3s 時，也要做同樣的步驟。
+
 ## 確認已生效
 
 ### 叢集裡的物件
@@ -226,7 +228,7 @@ orb delete gh-self-runner-arm64
 - `/usr/local/bin/kubectl`、`crictl`、`ctr` 只要是 symlink 就會被刪，不管指向哪裡。安裝時只在指令原本不存在時才建這些連結，所以如果機器上的 `kubectl` 原本就是指向別的工具（例如 Docker Desktop）的 symlink，解除安裝會把那個工具弄壞。安裝時設 `INSTALL_K3S_SYMLINK=skip` 也沒用：它只讓安裝不建連結，解除安裝照樣刪掉這些路徑上的 symlink。
 - 會留下 `/etc/rancher/node`（k3s 的節點密碼）與兩個空目錄 `/etc/rancher`、`/var/lib/rancher`。
 
-1. 先照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#全部移除) 拿掉共用池，包括 `make remove-runner ENV=<環境>` 與 GitHub 那幾步。`make remove-runner` 除了提醒 scale set 還在，也會刪掉舊版留在主機上的 AppArmor profile `/etc/apparmor.d/ci-runner`，k3s 的解除安裝不會動到它。
+1. 先照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#全部移除) 拿掉共用池，包括 `make remove-runner ENV=<環境>` 與 GitHub 那幾步。`make remove-runner` 除了提醒 scale set 還在，也會卸載並刪掉 AppArmor 設定檔 `/etc/apparmor.d/gh-self-runner-runner`，以及舊版留在主機上的 `/etc/apparmor.d/ci-runner`。k3s 的解除安裝兩者都不動。
 2. 在主機上看這三個指令指向哪裡：
 
    ```bash
