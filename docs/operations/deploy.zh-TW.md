@@ -234,16 +234,25 @@ orb delete gh-self-runner-arm64
    ```
 
    k3s 安裝建的連結會印 `-> k3s`。`->` 後面是空的，代表那個路徑不是 symlink（是一般檔案或不存在），解除安裝不會動它。
-3. 把沒有指向 `k3s` 的 symlink 先移開：
+3. 把沒有指向 `k3s` 的 symlink 先移開。先確認沒有 `.keep` 檔擋路：
 
    ```bash
-   for cmd in kubectl crictl ctr; do
-     f="/usr/local/bin/$cmd"
-     if [ -L "$f" ] && [ "$(readlink "$f")" != k3s ]; then sudo mv "$f" "$f.keep" && echo "moved $f"; fi
+   for f in /usr/local/bin/kubectl.keep /usr/local/bin/crictl.keep /usr/local/bin/ctr.keep; do
+     if [ -e "$f" ] || [ -L "$f" ]; then echo "stop: $f already exists"; fi
    done
    ```
 
-   每移開一個連結就印一行 `moved <路徑>`；三個都是 k3s 的就什麼都不印。
+   只要印出任何一行 `stop:`，代表那裡已經有先前留下或別的工具放的 `.keep` 檔，直接移開會蓋掉它。不要繼續：先用 `ls -la` 看它是什麼，放回原本的名稱或搬到別處，再跑一次檢查，直到什麼都不印。接著移開連結；第二段會把移開的路徑寫進 `/var/tmp/k3s-moved-links`：
+
+   ```bash
+   : > /var/tmp/k3s-moved-links
+   for cmd in kubectl crictl ctr; do
+     f="/usr/local/bin/$cmd"
+     if [ -L "$f" ] && [ "$(readlink "$f")" != k3s ]; then sudo mv "$f" "$f.keep" && echo "$f" >> /var/tmp/k3s-moved-links && echo "moved $f"; fi
+   done
+   ```
+
+   每移開一個連結就印一行 `moved <路徑>`；三個都是 k3s 的就什麼都不印（清單檔是空的）。
 4. 跑解除安裝：
 
    ```bash
@@ -251,15 +260,14 @@ orb delete gh-self-runner-arm64
    ```
 
    它會印出每一個執行的指令，結束碼是 0；之後 `ls /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh` 兩個都回 `No such file or directory`。如果印出 `Additional k3s services installed, skipping uninstall of k3s`，代表主機上還有另一個 k3s 服務，先停下來查清楚是什麼再繼續。
-5. 把移開的連結放回去：
+5. 照第 3 步寫的清單，只放回那一步移開的連結：
 
    ```bash
-   for f in /usr/local/bin/kubectl.keep /usr/local/bin/crictl.keep /usr/local/bin/ctr.keep; do
-     if [ -L "$f" ]; then sudo mv "$f" "${f%.keep}" && echo "restored ${f%.keep}"; fi
-   done
+   while read -r f; do sudo mv "$f.keep" "$f" && echo "restored $f"; done < /var/tmp/k3s-moved-links
+   rm /var/tmp/k3s-moved-links
    ```
 
-   每放回一個就印一行 `restored <路徑>`，`ls -la /usr/local/bin/kubectl` 又會指向原本的位置。
+   清單裡每放回一個就印一行 `restored <路徑>`（清單是空的就什麼都不印），`ls -la /usr/local/bin/kubectl` 又會指向原本的位置。
 6. 刪掉解除安裝留下的東西，以及部署自己的目錄：
 
    ```bash

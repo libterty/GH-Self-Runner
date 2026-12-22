@@ -234,16 +234,25 @@ The script stops k3s and deletes the k3s binary, its systemd unit, `/etc/rancher
    ```
 
    A link the k3s install created prints `-> k3s`. Nothing after `->` means the path is not a symlink (a regular file, or missing), and the uninstall leaves it alone.
-3. Move aside every symlink that does not point to `k3s`:
+3. Move aside every symlink that does not point to `k3s`. First make sure no `.keep` file is in the way:
 
    ```bash
-   for cmd in kubectl crictl ctr; do
-     f="/usr/local/bin/$cmd"
-     if [ -L "$f" ] && [ "$(readlink "$f")" != k3s ]; then sudo mv "$f" "$f.keep" && echo "moved $f"; fi
+   for f in /usr/local/bin/kubectl.keep /usr/local/bin/crictl.keep /usr/local/bin/ctr.keep; do
+     if [ -e "$f" ] || [ -L "$f" ]; then echo "stop: $f already exists"; fi
    done
    ```
 
-   It prints `moved <path>` for each link it moved, and nothing when all three belong to k3s.
+   If this prints any `stop:` line, a `.keep` file from an earlier attempt or another tool is there, and moving would overwrite it. Do not go on: look at it with `ls -la`, put it back under its original name or move it somewhere else, and run the check again until it prints nothing. Then move the links; the second block writes the paths it moved to `/var/tmp/k3s-moved-links`:
+
+   ```bash
+   : > /var/tmp/k3s-moved-links
+   for cmd in kubectl crictl ctr; do
+     f="/usr/local/bin/$cmd"
+     if [ -L "$f" ] && [ "$(readlink "$f")" != k3s ]; then sudo mv "$f" "$f.keep" && echo "$f" >> /var/tmp/k3s-moved-links && echo "moved $f"; fi
+   done
+   ```
+
+   It prints `moved <path>` for each link it moved, and nothing when all three belong to k3s (the list file is then empty).
 4. Run the uninstall:
 
    ```bash
@@ -251,15 +260,14 @@ The script stops k3s and deletes the k3s binary, its systemd unit, `/etc/rancher
    ```
 
    It prints every command it runs and exits 0; afterwards `ls /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh` reports `No such file or directory` for both. If it prints `Additional k3s services installed, skipping uninstall of k3s`, the host runs another k3s service; stop and find out what it is before you go on.
-5. Put the moved links back:
+5. Put back only the links step 3 moved, from the list it wrote:
 
    ```bash
-   for f in /usr/local/bin/kubectl.keep /usr/local/bin/crictl.keep /usr/local/bin/ctr.keep; do
-     if [ -L "$f" ]; then sudo mv "$f" "${f%.keep}" && echo "restored ${f%.keep}"; fi
-   done
+   while read -r f; do sudo mv "$f.keep" "$f" && echo "restored $f"; done < /var/tmp/k3s-moved-links
+   rm /var/tmp/k3s-moved-links
    ```
 
-   It prints `restored <path>` for each link, and `ls -la /usr/local/bin/kubectl` shows the original target again.
+   It prints `restored <path>` for each link in the list (nothing when the list was empty), and `ls -la /usr/local/bin/kubectl` shows the original target again.
 6. Delete what the uninstall leaves and the deployment's own directories:
 
    ```bash
