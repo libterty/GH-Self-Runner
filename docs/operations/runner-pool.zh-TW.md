@@ -465,7 +465,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
    make remove-runner ENV=local
    ```
 
-   移除不用 PAT，不讀加密檔，也不問 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。接著印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。最後清 Grafana 裡 CI 的內容：先刪掉八條告警規則（還在的話，連同兩個舊探測的 uid）並確認 Grafana 已經沒有（最多等 2 分鐘），才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失（最多 1 分鐘）後刪空的 `CI` 資料夾。這一步放在最後，所以 Grafana 有狀況時共用池已經刪乾淨，修好 Grafana 之後重跑同一個指令就好。
+   移除不用 PAT，不讀加密檔，也不問 vault 密碼。playbook 會刪掉整個 `ci-runners` namespace（最多等 300 秒），再刪 PriorityClass `ci-runner-low`、admission 規則 `ci-runner-pod-template` 與 `ci-listener-secrets` 和它們的 binding、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。接著印出 `[WARNING]`，提醒 GitHub 上的 scale set 還在，並指到這一節的第 4 步。最後清 Grafana 裡 CI 的內容：先刪掉八條告警規則（還在的話，連同兩個舊探測的 uid）並確認 Grafana 已經沒有（最多等 2 分鐘），才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失（最多 1 分鐘）後刪掉空的 `CI` 資料夾（舊版可能留下兩個）。這一步放在最後，所以 Grafana 有狀況時共用池已經刪乾淨，修好 Grafana 之後重跑同一個指令就好。
    - Grafana 不存在：印 `[WARNING]`，跳過這一段。
    - `CI` 資料夾裡還有別人放的東西：不刪資料夾，印 `[WARNING]`。
    - Grafana 還是沒有 sidecar 的舊版：停下來。先跑 `make deploy-observability ENV=local` 升級，再重跑 `make remove-runner ENV=local`。

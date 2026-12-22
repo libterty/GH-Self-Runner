@@ -85,12 +85,14 @@ The CI dashboard and alert rules (`roles/github_runner/files/ci-runner-dashboard
 |---|---|---|
 | `github_runner_grafana_dashboard_configmap` | `grafana-dashboard-ci-runner` | ConfigMap of the dashboard |
 | `github_runner_grafana_alerts_configmap` | `grafana-alert-ci-runner` | ConfigMap of the alert rules |
-| `github_runner_grafana_folder` | `CI` | Grafana folder for the dashboard and the alert rules. Removing the pool deletes it by title, only when it is empty |
+| `github_runner_grafana_folder` | `CI` | Title of the Grafana folder for the dashboard and the alert rules. Removing the pool deletes every empty top folder with this title |
+| `github_runner_grafana_folder_uid` | `gh-self-runner-ci` | Fixed uid the deploy creates the folder with, before applying the ConfigMaps. Must not be a dashboard uid |
 | `github_runner_grafana_dashboard_key` | `ci-runner.json` | ConfigMap key of the dashboard, which is the file name the sidecar writes |
 | `github_runner_grafana_alerts_key` | `ci-runner.yaml` | ConfigMap key of the alert rules. Removal replaces it with a `deleteRules`-only file under the same key, so the sidecar replaces the file instead of adding another |
 | `github_runner_grafana_deployment` | `grafana` | Grafana's Deployment, checked before applying so the sidecars are known to exist |
 | `github_runner_grafana_dashboard_sidecar` | `grafana-init-sc-dashboard` | Name the chart gives the dashboard sidecar (`tests/test_lgtm_charts.py` checks it against the rendered chart) |
 | `github_runner_grafana_alerts_sidecar` | `grafana-init-sc-alerts` | Name the chart gives the alert sidecar |
-| `github_runner_grafana_wait_delay_seconds` | `5` | On removal, seconds between checks that Grafana deleted the rules and the dashboard |
+| `github_runner_grafana_wait_delay_seconds` | `5` | Seconds between checks: on removal, that Grafana deleted the rules and the dashboard; on deploy, that its title search finds the CI folder |
 | `github_runner_grafana_alerts_wait_retries` | `24` | Checks for the alert rules before failing (about 2 minutes; a guess, not measured) |
 | `github_runner_grafana_dashboard_wait_retries` | `12` | Checks for the dashboard before failing (about 1 minute; a guess, not measured) |
+| `github_runner_grafana_folder_wait_retries` | `12` | On deploy, checks that the title search finds the CI folder before failing (about 1 minute; a guess, not measured) |

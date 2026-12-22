@@ -1,11 +1,21 @@
-"""Call Grafana's API from inside Grafana's alerts sidecar container when the pool is removed.
+"""Call Grafana's API from inside Grafana's alerts sidecar container when the pool's CI content
+is deployed or removed.
 
 Usage (Ansible sends this file over stdin with
 `kubectl exec --stdin ... -- python3 - <command> <args>`):
+  ensure-folder <uid> <title>         create the top folder with this fixed uid unless it exists;
+                                      stop (3) when other top folders already have the title
+  folder-findable <uid> <title>       Grafana's title search must return this folder and no other
+                                      top folder with the title (1 while it does not yet)
   alert-rules-gone <uid>[,<uid>...]   every rule must be gone (404)
   dashboard-gone <uid>                the dashboard must be gone (404)
-  delete-empty-folder <title>         find the folder by title and delete it only if it is empty;
-                                      not found counts as done
+  delete-empty-folders <uid> <title>  delete every top folder with this uid or this title that is
+                                      empty; none found counts as done
+
+Why the folder is created first: Grafana 13.3.2 finds the folder by title for both the dashboard
+provider (foldersFromFilesStructure) and the alert provisioning (its file format has no folder
+uid), through a search index that lags behind a folder just created. Two lookups close together
+could each create a folder, splitting the dashboard from the rules (#82).
 
 Why it runs in the container: the monitoring NetworkPolicy only accepts same-namespace
 connections, the Grafana image is distroless (no shell or curl), and the k8s-sidecar image has
@@ -13,9 +23,10 @@ Python. Credentials come from the container's own environment variables REQ_USER
 REQ_PASSWORD (the observability values set them on this sidecar from the admin Secret), so they
 never pass through Ansible and no output prints them. Standard library only.
 
-Exit codes: 0 done; 1 not yet (a rule or the dashboard still exists, the caller retries);
-2 error (unreachable, unexpected status code, bad arguments, no uid given); 3 the folder still
-has contents and was kept.
+Exit codes: 0 done; 1 not yet (a rule or the dashboard still exists, or the title search does
+not find the folder yet; the caller retries); 2 error (unreachable, unexpected status code, bad
+arguments, no uid given, the fixed uid under another title); 3 a folder still has contents and
+was kept, or other top folders have the title so none was created.
 """
 
 import base64
@@ -34,18 +45,19 @@ class ApiError(Exception):
     """An unexpected HTTP status code, or Grafana is unreachable."""
 
 
-def _call(method, path):
-    """Return (status code, parsed JSON or None).
+def _call(method, path, payload=None):
+    """Return (status code, parsed JSON or None); payload, if given, is sent as JSON.
 
     404 is returned as is; other HTTP errors and connection failures raise ApiError.
     """
     base = os.environ.get("GRAFANA_URL", "http://localhost:3000")
     login = "{}:{}".format(os.environ["REQ_USERNAME"], os.environ["REQ_PASSWORD"])
-    request = urllib.request.Request(
-        base + path,
-        method=method,
-        headers={"Authorization": "Basic " + base64.b64encode(login.encode()).decode()},
-    )
+    headers = {"Authorization": "Basic " + base64.b64encode(login.encode()).decode()}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(base + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             status, body = response.status, response.read()
@@ -80,6 +92,71 @@ def _list(path, kind=list):
 
 def _split(values):
     return [item for value in values for item in value.split(",") if item]
+
+
+def _top_folders():
+    """Top-level folders; nested ones are not part of a lookup by title without a parent."""
+    return _list("/api/folders?limit=1000")
+
+
+def _uid_and_title(args):
+    if len(args) != 2 or not all(args):
+        return None
+    return args[0], args[1]
+
+
+def ensure_folder(args):
+    parsed = _uid_and_title(args)
+    if parsed is None:
+        print("A folder uid and a folder title are required")
+        return ERROR
+    uid, title = parsed
+    # Checked before creating: another top folder with the title keeps the lookups by title
+    # ambiguous, and creating ours next to it would only add one more
+    others = [
+        str(item.get("uid"))
+        for item in _top_folders()
+        if item.get("title") == title and item.get("uid") != uid
+    ]
+    if others:
+        print(
+            "Grafana already has {} other top folders titled {}: {}. No folder was created.".format(
+                len(others), title, ", ".join(others)
+            )
+        )
+        return NOT_EMPTY
+    status, body = _call("GET", "/api/folders/" + urllib.parse.quote(uid))
+    if status != 404:
+        found = body.get("title") if isinstance(body, dict) else None
+        if found != title:
+            print(f"Folder {uid} exists with the title {found!r}, not {title!r}")
+            return ERROR
+        print(f"Folder {title} ({uid}) already exists")
+        return OK
+    _call("POST", "/api/folders", {"uid": uid, "title": title})
+    print(f"Created folder {title} ({uid})")
+    return OK
+
+
+def folder_findable(args):
+    parsed = _uid_and_title(args)
+    if parsed is None:
+        print("A folder uid and a folder title are required")
+        return ERROR
+    uid, title = parsed
+    query = urllib.parse.urlencode({"type": "dash-folder", "query": title})
+    hits = _list("/api/search?" + query)
+    found = [
+        str(hit.get("uid"))
+        for hit in hits
+        if hit.get("title") == title and not hit.get("folderUid")
+    ]
+    print(
+        "The title search for {} returns {} top folders: {}".format(
+            title, len(found), ", ".join(found) or "none"
+        )
+    )
+    return OK if found == [uid] else WAITING
 
 
 def alert_rules_gone(args):
@@ -137,36 +214,43 @@ def _contents(uid):
     return found
 
 
-def delete_empty_folder(args):
-    titles = _split(args)
-    if len(titles) != 1:
-        print("Exactly one folder title is required")
+def delete_empty_folders(args):
+    parsed = _uid_and_title(args)
+    if parsed is None:
+        print("A folder uid and a folder title are required")
         return ERROR
-    title = titles[0]
-    folders = _list("/api/folders?limit=1000")
-    matches = [folder for folder in folders if folder.get("title") == title]
+    uid, title = parsed
+    # Every match, not the first: older versions could leave two top folders with the title
+    matches = [
+        item for item in _top_folders() if item.get("title") == title or item.get("uid") == uid
+    ]
     if not matches:
-        print(f"Folder {title} is already gone")
+        print(f"No folder titled {title} or with uid {uid}: nothing to delete")
         return OK
-    uid = matches[0]["uid"]
-    contents = _contents(uid)
-    if contents:
-        print(
-            "Folder {} still has {} items and was kept: {}".format(
-                title, len(contents), "; ".join(contents)
+    kept = 0
+    for item in matches:
+        name = "{} ({})".format(item.get("title"), item.get("uid"))
+        contents = _contents(item["uid"])
+        if contents:
+            kept += 1
+            print(
+                "Kept folder {}: it still has {} items: {}".format(
+                    name, len(contents), "; ".join(contents)
+                )
             )
-        )
-        return NOT_EMPTY
-    # No forceDeleteRules: Grafana itself also refuses when the folder still has alert rules
-    _call("DELETE", "/api/folders/" + urllib.parse.quote(uid))
-    print(f"Folder {title} deleted")
-    return OK
+            continue
+        # No forceDeleteRules: Grafana itself also refuses when the folder still has alert rules
+        _call("DELETE", "/api/folders/" + urllib.parse.quote(item["uid"]))
+        print(f"Deleted folder {name}")
+    return NOT_EMPTY if kept else OK
 
 
 COMMANDS = {
+    "ensure-folder": ensure_folder,
+    "folder-findable": folder_findable,
     "alert-rules-gone": alert_rules_gone,
     "dashboard-gone": dashboard_gone,
-    "delete-empty-folder": delete_empty_folder,
+    "delete-empty-folders": delete_empty_folders,
 }
 
 

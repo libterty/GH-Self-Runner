@@ -85,12 +85,14 @@ CI 的 dashboard 與告警規則（`roles/github_runner/files/ci-runner-dashboar
 |---|---|---|
 | `github_runner_grafana_dashboard_configmap` | `grafana-dashboard-ci-runner` | dashboard 的 ConfigMap |
 | `github_runner_grafana_alerts_configmap` | `grafana-alert-ci-runner` | 告警規則的 ConfigMap |
-| `github_runner_grafana_folder` | `CI` | dashboard 與告警規則所在的 Grafana 資料夾。移除共用池時依標題刪掉，只在資料夾是空的時候刪 |
+| `github_runner_grafana_folder` | `CI` | dashboard 與告警規則所在的 Grafana 資料夾的標題。移除共用池時刪掉這個標題的每個空的最上層資料夾 |
+| `github_runner_grafana_folder_uid` | `gh-self-runner-ci` | 部署時在套用 ConfigMap 之前，用這個固定的 uid 建資料夾。不能是 dashboard 的 uid |
 | `github_runner_grafana_dashboard_key` | `ci-runner.json` | dashboard 在 ConfigMap 裡的鍵，也就是 sidecar 寫出的檔名 |
 | `github_runner_grafana_alerts_key` | `ci-runner.yaml` | 告警規則在 ConfigMap 裡的鍵。移除時換成只有 `deleteRules` 的檔案，用同一個鍵，sidecar 才會蓋掉同一個檔，而不是多一個 |
 | `github_runner_grafana_deployment` | `grafana` | Grafana 的 Deployment，套用前先確認它在，才知道 sidecar 已經存在 |
 | `github_runner_grafana_dashboard_sidecar` | `grafana-init-sc-dashboard` | chart 給 dashboard sidecar 的名稱（`tests/test_lgtm_charts.py` 拿 render 的結果比對） |
 | `github_runner_grafana_alerts_sidecar` | `grafana-init-sc-alerts` | chart 給告警 sidecar 的名稱 |
-| `github_runner_grafana_wait_delay_seconds` | `5` | 移除時每隔幾秒確認一次 Grafana 刪掉了規則與 dashboard |
+| `github_runner_grafana_wait_delay_seconds` | `5` | 每隔幾秒確認一次：移除時確認 Grafana 刪掉了規則與 dashboard；部署時確認標題搜尋找得到 CI 資料夾 |
 | `github_runner_grafana_alerts_wait_retries` | `24` | 告警規則最多確認幾次，之後就失敗（約 2 分鐘，猜的，沒實測） |
 | `github_runner_grafana_dashboard_wait_retries` | `12` | dashboard 最多確認幾次，之後就失敗（約 1 分鐘，猜的，沒實測） |
+| `github_runner_grafana_folder_wait_retries` | `12` | 部署時確認標題搜尋找得到 CI 資料夾，最多幾次，之後就失敗（約 1 分鐘，猜的，沒實測） |

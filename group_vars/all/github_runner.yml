@@ -127,10 +127,14 @@ github_runner_reconcile_resources:
 # ConfigMap names: the dashboard keeps the name of the one observability used to create, so no second copy appears on upgrade.
 github_runner_grafana_dashboard_configmap: grafana-dashboard-ci-runner
 # The Grafana folder the CI dashboard and alert rules go into: the dashboard ConfigMap carries this title through lgtm_grafana_folder_annotation,
-# and the folder in the alert rules template (templates/ci-runner-alerts.yaml.j2) uses it too (Grafana finds or creates it by title, so both land in the
-# same one).
-# On removal of the shared pool it is deleted by title (only if empty)
+# and the folder in the alert rules template (templates/ci-runner-alerts.yaml.j2) uses it too.
+# Grafana 13.3.2 looks the folder up by title on both sides (the alert file format has no folder uid), through a search index that lags behind
+# a folder just created, so two lookups close together could each create a folder (#82). grafana_apply.yml therefore first creates the folder
+# with the fixed uid below and waits until the title search finds it, and only then applies the ConfigMaps.
+# On removal of the shared pool, every empty top folder with this title or the fixed uid is deleted
 github_runner_grafana_folder: CI
+# Not the dashboard's uid: Grafana's legacy storage keeps folders and dashboards in one uid space
+github_runner_grafana_folder_uid: gh-self-runner-ci
 github_runner_grafana_alerts_configmap: grafana-alert-ci-runner
 # The ConfigMap key is the file name the sidecar writes into Grafana's directory. On removal it is replaced by the deleteRules-only one, which
 # must use the same key,
@@ -149,3 +153,5 @@ github_runner_grafana_alerts_sidecar: grafana-init-sc-alerts
 github_runner_grafana_wait_delay_seconds: 5
 github_runner_grafana_alerts_wait_retries: 24
 github_runner_grafana_dashboard_wait_retries: 12
+# On deploy, wait until Grafana's title search finds the CI folder just created (a guess, not measured)
+github_runner_grafana_folder_wait_retries: 12

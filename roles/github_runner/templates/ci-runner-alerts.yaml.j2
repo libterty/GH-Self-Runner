@@ -1,8 +1,10 @@
-# Grafana alert rules for the CI runner. This is a Jinja template: the variables it uses are github_runner_repos and
-# github_runner_listener_settings.scaleSetPrefix (see ci-runner-listener-not-polling and ci-runner-demand-read-failing).
+# Grafana alert rules for the CI runner. This is a Jinja template: the variables it uses are github_runner_repos,
+# github_runner_listener_settings.scaleSetPrefix (see ci-runner-listener-not-polling and ci-runner-demand-read-failing)
+# and github_runner_grafana_folder.
 # roles/github_runner renders it and puts the result into a labelled ConfigMap in the
 # monitoring namespace (ci-grafana.yaml.j2); Grafana's alert sidecar loads it into the provisioning
-# directory, under the CI folder.
+# directory. The folder is found by its title (this file format has no folder uid): grafana_apply.yml creates it
+# with the fixed uid github_runner_grafana_folder_uid before applying, so the rules land in the dashboard's folder.
 # Edits made in the Grafana UI cannot be saved back. Change this file and rerun deploy_runner.yml.
 # When the shared pool is removed, grafana_remove.yml reads the uids in this file and swaps in a
 # ConfigMap that only has deleteRules (the uids of the rules below plus the uids under deleteRules);
@@ -46,7 +48,7 @@ deleteRules:
 groups:
   - orgId: 1
     name: ci-runner
-    folder: CI
+    folder: {{ github_runner_grafana_folder | to_json }}
     interval: 1m
     rules:
       - uid: ci-runner-listener-not-polling
