@@ -26,7 +26,7 @@ make doctor
 
 ## 主機
 
-目前部署過的環境只有 `local`：Mac 上 OrbStack 的 arm64 機器，跑 Ubuntu 24.04（`ubuntu:noble`），用 Rosetta 跑 amd64 的 runner、工具與觀測元件映像。repo 也內建 `server`，是原生 amd64 主機（8 vCPU、16 GiB 記憶體、100 GB 磁碟）的範例環境，還沒部署過。正式主機還沒部署過；替新主機加環境見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#加一個環境)。
+repo 內建的環境裡，目前只部署過 `local`：Mac 上 OrbStack 的 arm64 機器，跑 Ubuntu 24.04（`ubuntu:noble`），用 Rosetta 跑 amd64 的 runner、工具與觀測元件映像。repo 也內建 `server`，是原生 amd64 主機（8 vCPU、16 GiB 記憶體、100 GB 磁碟）的範例環境，還沒部署過。原生 amd64 的 Ubuntu 26.04 主機上，只把共用池部署到別的工具裝好的 k3s 叢集過（[驗證紀錄](../spec/ci-runner.zh-TW.md#在原生-amd64-主機上驗證到的)）；替新主機加環境見 [`../operations/deploy.zh-TW.md`](../operations/deploy.zh-TW.md#加一個環境)。
 
 | 項目 | 為什麼要 | 少了會怎樣 |
 |---|---|---|

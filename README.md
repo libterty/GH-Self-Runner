@@ -65,9 +65,9 @@ Ansible runs at the version pinned in the Makefile through `uvx`; do not install
 | Environment | Status |
 |---|---|
 | Linux host, arm64, cgroup v2: the `local` environment, an OrbStack machine on a Mac running amd64 images through Rosetta | Verified end to end on 2026-12-18: deploy from scratch, jobs on the pool, the probe (removed in v0.4.0), dashboard and alerts, the isolation self-test, and removal. Details are in [Verification status](docs/spec/ci-runner.md#verification-status) |
-| Linux host, amd64, native | k3s and the observability stack are deployed from scratch on a GitHub-hosted `ubuntu-24.04` runner by `compatibility.yml` on every relevant change, including a second run with no changes. The shared pool itself has not been deployed on such a host yet |
+| Linux host, amd64, native | k3s and the observability stack are deployed from scratch on a GitHub-hosted `ubuntu-24.04` runner by `compatibility.yml` on every relevant change, including a second run with no changes. On 2026-12-22 the shared pool alone (`deploy_runner.yml`) was deployed onto an existing k3s cluster on a native amd64 Ubuntu 26.04 host: jobs ran on the pool, the isolation self-test passed 16 of 16, and removal worked ([details](docs/spec/ci-runner.md#verified-on-a-native-amd64-host)). A full deploy with `make deploy-site` on such a host is not verified yet ([#61](https://github.com/libterty/GH-Self-Runner/issues/61)) |
 | `server`: example environment for a native amd64 host with 8 vCPU, 16 GiB and 100 GB of disk | Example provided, not deployed yet. Copy it for your own host as in [Add an environment](docs/operations/deploy.md#add-an-environment) |
-| Kernel with AppArmor, for example recent Ubuntu | Not yet verified: containerd's default profile may stop jobs from killing child processes ([#50](https://github.com/libterty/GH-Self-Runner/issues/50)) |
+| Kernel with AppArmor, for example recent Ubuntu | Verified on Ubuntu 26.04 on 2026-12-22: runner Pods run under the AppArmor profile this repository ships, and the isolation self-test passes ([Runner Pod AppArmor profile](docs/spec/ci-runner.md#runner-pod-apparmor-profile)). Other releases, such as Ubuntu 24.04, are not tried yet ([#61](https://github.com/libterty/GH-Self-Runner/issues/61)) |
 | Deploying from Linux or WSL2 instead of a Mac | Not yet verified ([#49](https://github.com/libterty/GH-Self-Runner/issues/49)) |
 | Served repositories | Private repositories only, see Requirements |
 
@@ -77,9 +77,8 @@ What a new host needs is listed in [Add an environment](docs/operations/deploy.m
 
 No dates; each item has an issue.
 
-- The `server` example deployed on a clean native amd64 VM ([#61](https://github.com/libterty/GH-Self-Runner/issues/61))
+- The `server` example deployed on a clean native amd64 VM, including the isolation self-test under AppArmor on Ubuntu 24.04 ([#61](https://github.com/libterty/GH-Self-Runner/issues/61))
 - Deploying from Linux or WSL2 ([#49](https://github.com/libterty/GH-Self-Runner/issues/49))
-- Runner isolation verified on a native amd64 host with AppArmor, including seccomp ([#50](https://github.com/libterty/GH-Self-Runner/issues/50))
 - A quick start a newcomer can finish on a clean VM, with measured time ([#51](https://github.com/libterty/GH-Self-Runner/issues/51))
 - Measured queue time and job duration against GitHub-hosted runners ([#47](https://github.com/libterty/GH-Self-Runner/issues/47))
 
