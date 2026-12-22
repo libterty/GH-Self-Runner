@@ -7,9 +7,15 @@ without running Ansible.
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from helpers import (
     GROUP_VARS,
     ROLES,
@@ -245,6 +251,115 @@ def test_the_diff_shown_to_the_operator_hides_secret_values() -> None:
     for secret in ("abc123", "def456", "zzz", "s3cr3t"):
         assert secret not in msg
     assert "cluster-cidr: 10.42.0.0/16" in msg  # the other lines are shown as usual
+
+
+CORE_VERSION = re.search(
+    r"^ANSIBLE_CORE_VERSION := (\S+)", (ROOT / "Makefile").read_text(encoding="utf-8"), re.M
+)
+
+
+@pytest.fixture(scope="module")
+def uvx() -> str:
+    found = shutil.which("uvx")
+    if found is None:
+        if os.environ.get("CI"):
+            pytest.fail(
+                "uvx is not available on CI, so the ansible run cannot pass.", pytrace=False
+            )
+        pytest.skip("uvx is not available, skipping the test that really runs ansible.")
+    assert CORE_VERSION, "ANSIBLE_CORE_VERSION not found in the Makefile"
+    return found
+
+
+def _render_with_ansible(uvx: str, tmp_path: Path, source: str, **variables: Any) -> str:
+    """Render a string the way ansible-core does on a host (plain jinja treats backslashes in
+    string literals differently, #90): write it to a file with copy on localhost, offline."""
+    out = tmp_path / "rendered.txt"
+    task = {"ansible.builtin.copy": {"content": source, "dest": str(out), "mode": "0600"}}
+    play = [
+        {
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "vars": variables,
+            "tasks": [task],
+        }
+    ]
+    playbook = tmp_path / "play.yml"
+    playbook.write_text(yaml.safe_dump(play), encoding="utf-8")
+    version = CORE_VERSION.group(1) if CORE_VERSION else ""
+    env = {
+        **os.environ,
+        "ANSIBLE_CONFIG": str(tmp_path / "none.cfg"),
+        "ANSIBLE_LOCALHOST_WARNING": "False",
+        "ANSIBLE_NOCOLOR": "1",
+    }
+    result = subprocess.run(
+        [
+            uvx,
+            "--from",
+            f"ansible-core=={version}",
+            "ansible-playbook",
+            "-i",
+            "localhost,",
+            str(playbook),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+        env=env,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0, (result.stdout + result.stderr)[-4000:]
+    return out.read_text(encoding="utf-8")
+
+
+def test_ansible_shows_the_key_name_and_masks_every_secret_value(uvx: str, tmp_path: Path) -> None:
+    show = next(
+        t
+        for t in tasks_in(K3S / "tasks" / "backup_config.yml")
+        if module_of(t) == "ansible.builtin.debug"
+    )
+    lines = [
+        "--- old",
+        "+++ new",
+        "-token: abc123",
+        "+token: def456",
+        "-agent-token: zzz",
+        '+cluster-secret = "s3cr3t"',
+        # The secret word sits after the first separator: everything after that separator is masked
+        '+node-label: "key=v4lue"',
+        "+kubelet-arg: --psk:pskvalue",
+        "-cluster-cidr: 10.0.0.0/16",
+        "+cluster-cidr: 10.42.0.0/16",
+    ]
+    msg = _render_with_ansible(
+        uvx,
+        tmp_path,
+        show["ansible.builtin.debug"]["msg"],
+        k3s_config_diff={"stdout_lines": lines},
+        k3s_config_file={"dest": "/etc/rancher/k3s/config.yaml"},
+        ansible_date_time={"iso8601_basic_short": "20261205T100000"},
+    )
+    print(repr(msg))
+    assert "\\" not in msg
+    for secret in ("abc123", "def456", "zzz", "s3cr3t", "v4lue", "pskvalue"):
+        assert secret not in msg
+    shown = msg.splitlines()
+    assert shown[0].startswith("/etc/rancher/k3s/config.yaml will be rewritten;")
+    assert shown[1:] == [
+        "--- old",
+        "+++ new",
+        "-token: <masked>",
+        "+token: <masked>",
+        "-agent-token: <masked>",
+        "+cluster-secret = <masked>",
+        "+node-label: <masked>",
+        "+kubelet-arg: <masked>",
+        "-cluster-cidr: 10.0.0.0/16",
+        "+cluster-cidr: 10.42.0.0/16",
+    ]
 
 
 # ---------------------------------------------------------------------------
