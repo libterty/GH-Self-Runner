@@ -145,6 +145,7 @@ REST 查詢失敗時，那個 repo 沿用上一次讀到的排隊清單，但最
 | `repoMax` | 空（`{}`） | 同上；鍵是 `owner/name`，只能是 `repos` 裡的 repo |
 
 - 上限是嚴格的：repo 用滿時，就算池裡還有空名額、其他 repo 也沒有 job 在排隊，名額也留空，不分給它。已經在跑的 job 不會被收回。
+- 每個 scale set 交出去的 capacity 最多是 repo 的上限減掉同一個 repo 另一個 scale set 的佔用（[job 的狀態與名額](#job-的狀態與名額)），所以同一個 repo 的兩個 scale set 加起來，給 GitHub 的不會超過上限。**曾經看到 GitHub 在一個 scale set 上掛的 job 比上限多（[issue #76](https://github.com/libterty/GH-Self-Runner/issues/76)，原因還沒確認）；這個限制不會收回這種 job，只是它結束後不會再補一個進來，而它要等硬上限有空位才拿得到 Pod。**
 - 一輪分好幾個名額時，每分出一個就馬上把那個 repo 的佔用加 1，同一輪不會超過上限。
 - 池裡還有空名額、某個 repo 用滿上限而且還有 job 在排隊時，listener 記一筆 `slot_repo_capped`（`repo`、`held`、`cap`）。同一段用滿只記一次，佔用降到上限以下、再次用滿時才記下一筆。
 - 每個 repo 的數字有變時，listener 記 `repo_slots`（`repo`、`held`、`cap`、`limit`；`cap` 是設定的上限，沒有取小），沒變也至少每分鐘記一次。CI dashboard 用它畫每個 repo 的佔用。
@@ -159,10 +160,10 @@ REST 查詢失敗時，那個 repo 沿用上一次讀到的排隊清單，但最
 |---|---|
 | 已佔用（held） | 這個 scale set 的 runner Pod 數，與 GitHub 回報的 `TotalAssignedJobs`，取大的那個 |
 | 已分出（grants） | listener 分給這個 scale set、GitHub 還沒指派的名額。`TotalAssignedJobs` 每增加一個就減一個；那個 scale set 的排隊數變少時跟著收回 |
-| capacity | held 加 grants，每次 long-poll 時交給 GitHub。capacity 變了，進行中的 long-poll 會取消重來，不用等滿約 50 秒。long-poll 要帶出去的 capacity 跟上一次 long-poll 不同時，listener 在送出前記一筆 `capacity_sent`（`scale_set`、`from`、`to`）；兩次 long-poll 之間 capacity 變了好幾次，只記真正送出去的那個值 |
+| capacity | held 加 grants，每次 long-poll 時交給 GitHub，但不超過 repo 的上限減掉同一個 repo 另一個 scale set 的佔用，也不超過硬上限減掉其他所有 scale set 與不明 runner Pod 的佔用，最小是 0。這個值可能比 GitHub 已經指派的 job 數還小。capacity 變了，進行中的 long-poll 會取消重來，不用等滿約 50 秒。long-poll 要帶出去的 capacity 跟上一次 long-poll 不同時，listener 在送出前記一筆 `capacity_sent`（`scale_set`、`from`、`to`）；兩次 long-poll 之間 capacity 變了好幾次，只記真正送出去的那個值 |
 | 全域佔用 | 每個 scale set 的 held 加 grants 的總和，再加上不屬於任何已知 scale set 的 runner Pod |
 
-空名額是名額上限減全域佔用。每有一個空名額，listener 就照[誰決定先跑哪個 job](#誰決定先跑哪個-job)的規則挑一次，並記 `slot_granted`。一個 job 從 listener 這邊看到的狀態：
+capacity 比已經指派的 job 數還小時，用意是讓 GitHub 先不要再指派，等到夠多 job 結束；GitHub 是否只是停止指派、不會收回已經指派的 job，還沒驗證（`actions/scaleset` 自己的 listener 一律送固定的 `MaxRunners`，沒有送更小值的例子）。空名額是名額上限減全域佔用。每有一個空名額，listener 就照[誰決定先跑哪個 job](#誰決定先跑哪個-job)的規則挑一次，並記 `slot_granted`。一個 job 從 listener 這邊看到的狀態：
 
 ```mermaid
 stateDiagram-v2
@@ -569,7 +570,7 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 
 ### 測試鎖住的部分
 
-- `ci-scheduler` 的 Go 測試鎖住 listener 的挑選、名額、repo 上限、Pending 的處理、對帳、事件與 runner Pod 的範本（含隨機事件下每個 repo 被指派的 job 不超過上限的 property test、`runner-pod.golden.json`），以及對帳（窗口對齊、去重、共用池 label 的篩選、`reconcile_gap`、`reconcile_cycle`）。
+- `ci-scheduler` 的 Go 測試鎖住 listener 的挑選、名額、repo 上限、Pending 的處理、對帳、事件與 runner Pod 的範本（含一個 property test：隨機事件下，交出去的 capacity 不超過 repo 的上限與硬上限，超過上限的 job 只來自 GitHub 自己超出 capacity 的指派，job 結束與下一個指派在同一則訊息、刪掉的 Pod 停在 Terminating 時也一樣；以及 `runner-pod.golden.json`），以及對帳（窗口對齊、去重、共用池 label 的篩選、`reconcile_gap`、`reconcile_cycle`）。
 - `tests/` 用 jinja2 render 模板、求值條件式，鎖住 quota 與 `validate.yml` 的加總（`tests/test_github_runner.py`）、admission 規則的 CEL（`tests/test_runner_admission.py`、`tests/test_listener_secret_admission.py`）、listener 與對帳的模板、PAT 的讀法與 `make ci-pat-store`（`tests/test_ci_pat_vault.py`）、workflow 的護欄（`tests/test_ci_workflow.py`）。
 - `ci-scheduler/` 的非測試檔出現 `/dispatches`、`/cancel`、`/force-cancel` 或 `/rerun`，或 `internal/ghrest` 用了 `GET` 以外的 method，有一個 Go 測試（`ci-scheduler/internal/ghrest/readonly_guard_test.go`）會失敗；對帳在 HTTP 測試伺服器上完整跑過 2 個 repo，期間收到任何非 `GET` 請求就失敗；同一個測試確認其中一個 repo 失敗的那次會印出帶 `repos` 與 `gaps` 的 `reconcile_cycle`，設定測試確認 `RECONCILE_REPOS` 帶 `@ref` 會被拒絕（`ci-scheduler/cmd/reconcile/main_test.go`）；controller 測試鎖住 `poll_ok` 與 `job_start_overdue`（`ci-scheduler/internal/controller/health_test.go`）；模板測試鎖住 CronJob `ci-reconcile`、舊探測物件的刪除，以及 `ci-reconcile-pat` 的值來自 `github_runner_probe_pat`（`tests/test_ci_reconcile.py`、`tests/test_ci_pool_wiring.py`）。
 - `make ansible-check` 對每個環境（`local` 與 `server`）的範例 inventory 跑 syntax-check 與 ansible-lint（production profile）。

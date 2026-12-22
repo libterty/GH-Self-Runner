@@ -230,3 +230,36 @@ func TestUnschedulablePodWhoseJobIsGoneIsDeletedWithoutAFailure(t *testing.T) {
 		t.Fatalf("want one pod_unschedulable_released\n%s", e.logs)
 	}
 }
+
+// Issue #76: GitHub had 3 jobs assigned to a scale set of a repo capped at 2.
+// Capacity used to follow held (max of Pods and assigned jobs), so it told
+// GitHub 3 and every completion was refilled up to 3.
+func TestCapacityNeverExceedsTheRepoCapWhenGitHubAssignsTooMany(t *testing.T) {
+	e := newEnvCaps(t, []string{"o/a"}, 4, 4, map[string]int{"o/a": 2})
+	e.setup()
+	e.message("a-push", 3, 0)
+	if got := e.c.Capacity("a-push"); got != 2 {
+		t.Fatalf("a-push capacity = %d with 3 assigned, want the cap 2", got)
+	}
+	e.message("a-pr", 1, 0)
+	if got := e.c.Capacity("a-push"); got != 1 {
+		t.Fatalf("a-push capacity = %d with a-pr holding 1, want 2-1 = 1", got)
+	}
+	if got := e.c.Capacity("a-pr"); got != 0 {
+		t.Fatalf("a-pr capacity = %d with a-push holding 3, want 0", got)
+	}
+}
+
+func TestCapacityNeverExceedsTheHardMaxLeftByOtherScaleSets(t *testing.T) {
+	e := newEnv(t, []string{"o/a", "o/b"}, 2, 2)
+	e.setup()
+	e.message("b-push", 1, 0)
+	e.message("a-push", 2, 0)
+	if got := e.c.Capacity("a-push"); got != 1 {
+		t.Fatalf("a-push capacity = %d with b-push holding 1 of the hard max 2, want 1", got)
+	}
+	e.message("b-pr", 2, 0)
+	if got := e.c.Capacity("a-push"); got != 0 {
+		t.Fatalf("a-push capacity = %d with the others holding 3, want 0, never negative", got)
+	}
+}
