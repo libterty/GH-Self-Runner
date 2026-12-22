@@ -43,11 +43,18 @@
     mode: "0600"
   when: k3s_config_diff.rc | default(0) == 1
 
+# A changed line that mentions token, secret, password, psk or key keeps only the text before its first : or =, then
+# the separator and <masked>. No backslash anywhere: ansible-core keeps backslashes in Jinja string literals as they
+# are (plain Jinja unescapes them), so a backreference like \1 or a '\n' would print literally (#90)
 - name: Show what will change
   ansible.builtin.debug:
-    msg: >-
+    msg: |-
       {{ k3s_config_file.dest }} will be rewritten; the original was backed up as .bak-{{ ansible_date_time.iso8601_basic_short }}.
-      {{ k3s_config_diff.stdout_lines
-         | map('regex_replace', '(?i)^([+-].*(token|secret|password|psk|key)[^:=]*[:=]).*$', '\\1 <masked>')
-         | join('\n') }}
+      {% for line in k3s_config_diff.stdout_lines %}
+      {% if line is search('(?i)^[+-].*(token|secret|password|psk|key)[^:=]*[:=]') %}
+      {{ line | regex_replace('[:=].*$', '') }}{{ line | regex_search('[:=]') }} <masked>
+      {% else %}
+      {{ line }}
+      {% endif %}
+      {% endfor %}
   when: k3s_config_diff.rc | default(0) == 1
