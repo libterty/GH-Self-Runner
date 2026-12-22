@@ -65,9 +65,9 @@ Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單�
 | 環境 | 狀態 |
 |---|---|
 | Linux 主機、arm64、cgroup v2：`local` 環境，也就是 Mac 上的 OrbStack 機器，amd64 映像透過 Rosetta 執行 | 2026-12-18 從頭到尾驗證過：從零部署、job 跑在共用池、探測（v0.4.0 已拿掉）、dashboard 與告警、隔離自我檢查、移除。細節見[驗證到哪裡](docs/spec/ci-runner.zh-TW.md#驗證到哪裡) |
-| Linux 主機、amd64、原生 | 每次相關改動，`compatibility.yml` 都會在 GitHub-hosted 的 `ubuntu-24.04` runner 上從零部署 k3s 與觀測元件，包括確認第二次部署沒有變更。共用池本身還沒在這種主機上部署過 |
+| Linux 主機、amd64、原生 | 每次相關改動，`compatibility.yml` 都會在 GitHub-hosted 的 `ubuntu-24.04` runner 上從零部署 k3s 與觀測元件，包括確認第二次部署沒有變更。2026-12-22 在一台原生 amd64 的 Ubuntu 26.04 主機上，只用 `deploy_runner.yml` 把共用池部署到既有的 k3s 叢集：job 跑在共用池上，隔離自我檢查 16 項全過，移除也正常（[細節](docs/spec/ci-runner.zh-TW.md#在原生-amd64-主機上驗證到的)）。在這種主機上用 `make deploy-site` 完整部署還沒驗證（[#61](https://github.com/libterty/GH-Self-Runner/issues/61)） |
 | `server`：原生 amd64 主機的範例環境，8 vCPU、16 GiB、100 GB 磁碟 | 有提供範例，還沒部署過。照[加一個環境](docs/operations/deploy.zh-TW.md#加一個環境)複製成自己主機的環境 |
-| 有 AppArmor 的核心，例如較新的 Ubuntu | 還沒驗證：containerd 的預設 profile 可能讓 job 殺不掉自己的子程序（[#50](https://github.com/libterty/GH-Self-Runner/issues/50)） |
+| 有 AppArmor 的核心，例如較新的 Ubuntu | 2026-12-22 在 Ubuntu 26.04 驗證過：runner Pod 用這個 repo 提供的 AppArmor 設定檔，隔離自我檢查全過（[runner Pod 的 AppArmor 設定檔](docs/spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)）。其他版本（例如 Ubuntu 24.04）還沒試過（[#61](https://github.com/libterty/GH-Self-Runner/issues/61)） |
 | 從 Linux 或 WSL2 部署，不用 Mac | 還沒驗證（[#49](https://github.com/libterty/GH-Self-Runner/issues/49)） |
 | 被服務的 repo | 只能是 private repo，見「需要什麼」 |
 
@@ -77,9 +77,8 @@ Ansible 由 `uvx` 跑 Makefile 釘住的版本，不用自己裝。完整清單�
 
 不寫日期，每一項都有對應的 issue。
 
-- 在乾淨的原生 amd64 VM 上部署 `server` 範例（[#61](https://github.com/libterty/GH-Self-Runner/issues/61)）
+- 在乾淨的原生 amd64 VM 上部署 `server` 範例，包括在 Ubuntu 24.04 的 AppArmor 下跑隔離自我檢查（[#61](https://github.com/libterty/GH-Self-Runner/issues/61)）
 - 從 Linux 或 WSL2 部署（[#49](https://github.com/libterty/GH-Self-Runner/issues/49)）
-- 在有 AppArmor 的原生 amd64 主機上驗證 runner 的隔離，包含 seccomp（[#50](https://github.com/libterty/GH-Self-Runner/issues/50)）
 - 新手在乾淨的 VM 上照著做得完的快速開始，時間實際量過（[#51](https://github.com/libterty/GH-Self-Runner/issues/51)）
 - 跟 GitHub-hosted runner 比較的實測排隊時間與 job 執行時間（[#47](https://github.com/libterty/GH-Self-Runner/issues/47)）
 

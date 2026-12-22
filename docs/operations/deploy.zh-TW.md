@@ -6,7 +6,7 @@
 
 這份文件涵蓋合併後重新部署、只重跑其中一段、確認部署已生效、kubelet 的 Memory QoS、移除，以及加一個環境。第一次部署新主機（工具、OrbStack 的機器、inventory、存 PAT）見[快速上手](../getting-started/quick-start.zh-TW.md)。共用池的日常操作（PAT、並行數、回退）見 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md)，症狀與修法見 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md)。系統怎麼運作見 [`../spec/k3s-host.zh-TW.md`](../spec/k3s-host.zh-TW.md)、[`../spec/observability.zh-TW.md`](../spec/observability.zh-TW.md)、[`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
-**目前部署過的環境只有 `local`（Mac 上 OrbStack 的 arm64 機器），下面的指令都用它。** 2026-12-18 在乾淨的機器上跑 `make deploy-site ENV=local` 到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（見[主機與 k3s 的驗證狀態](../spec/k3s-host.zh-TW.md#驗證到哪裡)）。還沒驗證的：在原生 amd64 主機上的任何部署。repo 也內建這類主機的範例環境 `server`，還沒部署過；替自己的主機加環境見[加一個環境](#加一個環境)。
+**repo 內建的環境裡，目前只部署過 `local`（Mac 上 OrbStack 的 arm64 機器），下面的指令都用它。** 2026-12-18 在乾淨的機器上跑 `make deploy-site ENV=local` 到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（見[主機與 k3s 的驗證狀態](../spec/k3s-host.zh-TW.md#驗證到哪裡)）。原生 amd64 主機上目前只部署過共用池：2026-12-22 在 Ubuntu 26.04 上對既有的 k3s 叢集跑 `make deploy-runner`（見[共用池的驗證狀態](../spec/ci-runner.zh-TW.md#在原生-amd64-主機上驗證到的)）。還沒驗證的：在原生 amd64 主機上跑 `make deploy-site`。repo 也內建這類主機的範例環境 `server`，還沒部署過；替自己的主機加環境見[加一個環境](#加一個環境)。
 
 ## 開始之前
 

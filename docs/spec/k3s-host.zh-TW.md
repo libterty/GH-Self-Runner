@@ -294,11 +294,11 @@ Grafana 的兩個 sidecar 收 ConfigMap 時看的是另外兩個 label：`gh-sel
 ## 驗證到哪裡
 
 - **測試鎖住的**：每次 `make check` 都跑 syntax-check、ansible-lint（production profile）與 pytest。pytest 用 jinja2 實際 render 模板、求值條件式，不連主機；`tests/test_check_mode.py` 在沒有叢集的情況下用真的 ansible-core 跑 `--check`。CI 跑同一套。
-- **在 `local` 驗過的**（arm64 的 OrbStack 機器；正式主機還沒有）：2026-12-18 `make deploy-site ENV=local` 從乾淨的機器跑到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)）。在那之前手動確認過：arm64 的 k3s v1.37.3+k3s1 的系統 Pod 起得來；arm64 節點能匯入並執行 amd64 映像（Rosetta）；kubelet 的 `/stats/summary` 有節點的記憶體與 CPU 用量；核心沒有 AppArmor 與 PSI，有 cgroup v2。
+- **在 `local` 驗過的**（arm64 的 OrbStack 機器）：2026-12-18 `make deploy-site ENV=local` 從乾淨的機器跑到 `failed=0`，第二次只有兩個 PAT 的 Secret 是 changed（記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#驗證到哪裡)）。在那之前手動確認過：arm64 的 k3s v1.37.3+k3s1 的系統 Pod 起得來；arm64 節點能匯入並執行 amd64 映像（Rosetta）；kubelet 的 `/stats/summary` 有節點的記憶體與 CPU 用量；核心沒有 AppArmor 與 PSI，有 cgroup v2。
 - **已在 `local` 經 Ansible 驗證（2026-12-19）**：把 `monitoring` 的三個物件改回 client-side 狀態（不帶 `--server-side` 的 `kubectl apply`）後，下一次 `make deploy-observability ENV=local` 完成遷移（`changed=3`，每份 manifest 一次；annotation 移除，managedFields 只剩 `gh-self-runner/Apply`），再下一次回報 `changed=0`。從模板拿掉一個 label 後，下一次 run 也從線上物件刪掉了它，遷移後沒有欄位被共同持有。
 - **在 `local` 驗過的（2026-12-19）**：Memory QoS。主機上 kubelet 的 configz 是 `memoryThrottlingFactor: 0.9`，來自 `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf`（cgroup v2，cgroup driver 是 systemd）。重啟後新建的 Burstable Pod（v0.3 的探測 Pod，requests 與 limits 跟現在的對帳 Pod 相同：requests 64Mi、limits 256Mi），容器的 `memory.high` 是 248299520 bytes（236.8Mi = 64 + 0.9 x (256 - 64)），`memory.max` 是 256Mi；Pod 那一層的 cgroup 仍是 `memory.high=max`。runner Pod 只活幾秒，沒抓到它本身，但套的是同一條公式（requests 1Gi、limits 2Gi 約 1.9Gi）。
 - **相容性 workflow 在原生 amd64 主機上驗過（2026-12-20，[run](https://github.com/libterty/GH-Self-Runner/actions/runs/50621357231)）**：在 GitHub-hosted 的 `ubuntu-24.04` runner（核心 7.0.0-1020-azure、AppArmor 有開、cgroup v2、4 CPU、15983 MiB、刪掉預裝工具後可用 104 GB）上，從零跑 `make deploy-bundle`、`make deploy-k3s ENV=ci`、`make deploy-observability ENV=ci` 都是 `failed=0`，兩者第二次都是 `changed=0`，`monitoring` 的每個 Pod 都 `Ready`、`.status.qosClass` 是 `Guaranteed`，`make deploy-runner-check ENV=ci` 也是 `failed=0`。前幾次 run 抓到全新主機第二次部署 k3s 會回報 `changed=3`（比對設定用的暫存檔），已修正。
-- **還沒驗的**：在原生 amd64 主機上部署共用池（要 listener 的 PAT；#61），以及 AppArmor 下 runner 的隔離（#50）。
+- **還沒驗的**：在 CI 以外的原生 amd64 主機上跑 `make deploy-k3s` 與 `make deploy-site`（#61）。共用池本身已經在一台有 AppArmor 的原生 amd64 Ubuntu 26.04 主機上，部署到不是這個 repo 裝的 k3s 叢集，記錄在 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#在原生-amd64-主機上驗證到的)。
 
 ### 相容性 workflow
 

@@ -26,7 +26,7 @@ The last line is `All required tools are installed.`; the command exits with 1 w
 
 ## The host
 
-The only environment deployed so far is `local`: an arm64 OrbStack machine on the Mac running Ubuntu 24.04 (`ubuntu:noble`). It runs the amd64 runner, tools and observability images through Rosetta. The repository also ships `server`, an example environment for a native amd64 host with 8 vCPU, 16 GiB of memory and 100 GB of disk, which has not been deployed. No production host has been deployed yet; how to add an environment for a new host is in [`../operations/deploy.md`](../operations/deploy.md#add-an-environment).
+Of the environments this repository ships, only `local` has been deployed: an arm64 OrbStack machine on the Mac running Ubuntu 24.04 (`ubuntu:noble`). It runs the amd64 runner, tools and observability images through Rosetta. The repository also ships `server`, an example environment for a native amd64 host with 8 vCPU, 16 GiB of memory and 100 GB of disk, which has not been deployed. On a native amd64 Ubuntu 26.04 host, only the shared pool has been deployed, onto a k3s cluster another tool installed ([verification](../spec/ci-runner.md#verified-on-a-native-amd64-host)); how to add an environment for a new host is in [`../operations/deploy.md`](../operations/deploy.md#add-an-environment).
 
 | Item | Why | When it is missing |
 |---|---|---|
