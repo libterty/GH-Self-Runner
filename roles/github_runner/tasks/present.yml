@@ -1,7 +1,7 @@
 # Deploy the shared pool (docs/spec/ci-runner.md#deployment-and-registration). Order:
 # check the config and private repos → the listener PAT (stop if it is missing, nothing changed yet) → confirm Grafana has the dashboard and
 # alert sidecars
-# (read-only, stop if missing) → import the runner and tools images →
+# (read-only, stop if missing) → create the deploy directories (a host without deploy_k3s.yml has none) → import the runner and tools images →
 # namespace → quota and NetworkPolicy → delete the old probe objects → listener and reconcile NetworkPolicy →
 # admission rules → the listener PAT Secret → listener config and Deployment → reconcile CronJob →
 # the CI dashboard and alert rules (ConfigMaps that Grafana's sidecars load).
@@ -81,6 +81,22 @@
 # and there is no error at all. Stop before importing images or creating anything
 - name: Check that Grafana has the dashboard and alert sidecars
   ansible.builtin.include_tasks: grafana_check.yml
+
+# A host where deploy_k3s.yml never ran (an existing k3s cluster owned by another repo) has none of these directories, and the image import
+# and the manifests copy into them. Same owner and mode as the pre_task in deploy_k3s.yml; the parent comes first in the loop.
+# This is after every stop above, so a stopped run still leaves the host unchanged
+- name: Create the deploy directories the runner pool writes to
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ infra_deploy_dir }}"
+    - "{{ infra_deploy_dir }}/manifests"
+    - "{{ infra_deploy_dir }}/airgap"
+    - "{{ infra_deploy_dir }}/airgap/images"
 
 # Record file written by bundle.yml: the runner image name and tag. If it is missing, the bundle has not been built yet
 - name: Read the runner image that bundle.yml built

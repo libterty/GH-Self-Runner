@@ -97,7 +97,7 @@ Each target needs `ENV=` and has a matching `-check` target for a dry run:
 | --- | --- | --- |
 | `make deploy-k3s ENV=local` | Install or upgrade k3s and this repository's helm | A bundle |
 | `make deploy-observability ENV=local` | Install or upgrade Loki, Grafana and Alloy | `deploy-k3s` has run: it first checks read-only that k3s is Ready and helm and the deploy directories exist, and stops otherwise |
-| `make deploy-runner ENV=local` | Deploy or upgrade the shared pool and put the CI dashboard and alert rules into Grafana | `deploy-observability` has run (Grafana must have the dashboard and alert sidecars, or it stops before changing anything); PATs are read as in [Step 3 — Deploy](#step-3--deploy) |
+| `make deploy-runner ENV=local` | Deploy or upgrade the shared pool and put the CI dashboard and alert rules into Grafana | A reachable k3s and Grafana with the dashboard and alert sidecars (for example after `deploy-observability`; otherwise it stops before changing anything). It creates its own deploy directories, so `deploy-k3s` is not required; PATs are read as in [Step 3 — Deploy](#step-3--deploy) |
 
 ## Verify the deployment
 

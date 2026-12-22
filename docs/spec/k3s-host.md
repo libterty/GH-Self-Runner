@@ -21,7 +21,7 @@ Terms shared with other pages, and the Chinese name of each, are in [`../concept
 | cluster | The single-node k3s on the host. It runs the observability stack and the shared pool. |
 | bundle | What `bundle.yml` downloads or builds on the Mac: k3s, helm, charts and images, stored in `bundle/` at the repository root (not under version control). `deploy_*.yml` only copies from `bundle/` to the host. |
 | image list | `lgtm_images` in `group_vars/all/images.yml`: Loki, Grafana, Alloy, the Alloy chart's config reloader and the Grafana chart's k8s-sidecar, five images in total. Each entry is a `ref` (with tag) plus a `digest`. The shared pool's runner and tools images are built by this repository and are not on the list; see [Bundling](#bundling). |
-| deploy directory (`infra_deploy_dir`) | `/var/lib/gh-self-runner`, owned by root, mode 0700. Holds `k3s-install.sh`, `manifests/`, `airgap/`, `charts/`, `bin/helm` and backups of config files. |
+| deploy directory (`infra_deploy_dir`) | `/var/lib/gh-self-runner`, owned by root, mode 0700. Holds `k3s-install.sh`, `manifests/`, `airgap/`, `charts/`, `bin/helm` and backups of config files. `deploy_runner.yml` creates the subdirectories it needs (`manifests/`, `airgap/`, `airgap/images/`) itself, so it also works where `deploy_k3s.yml` never ran. |
 | this repository's helm (`infra_helm_path`) | `/var/lib/gh-self-runner/bin/helm`, used to install Loki, Grafana and Alloy. It is not on the PATH. |
 | cluster reachable (`kube_cluster_reachable`) | A fact computed once per run. It is always true in a real run. Under `--check` it is the result of probing `k3s kubectl get --raw /readyz`, and false when that fails. |
 | dry-run | `ansible-playbook --check --diff`, run by `make deploy-*-check`. |

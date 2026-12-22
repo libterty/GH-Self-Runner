@@ -21,7 +21,7 @@ Loki、Grafana、Alloy 見 [`observability.zh-TW.md`](observability.zh-TW.md)；
 | 叢集（cluster） | 主機上的單節點 k3s，跑觀測元件與共用池。 |
 | 打包（bundle） | `bundle.yml` 在 Mac 上下載或建好的東西：k3s、helm、chart 與映像，放在 repo 根目錄的 `bundle/`（不進版控）。`deploy_*.yml` 只從 `bundle/` 複製到主機。 |
 | 映像清單（image list） | `group_vars/all/images.yml` 的 `lgtm_images`：Loki、Grafana、Alloy、Alloy chart 的 config reloader 與 Grafana chart 的 k8s-sidecar，共 5 個。每筆是 `ref`（含 tag）加 `digest`。共用池的 runner 映像與工具映像由這個 repo 自己建，不在清單裡，見[打包](#打包)。 |
-| 部署目錄（`infra_deploy_dir`） | `/var/lib/gh-self-runner`，root 擁有、0700。放 `k3s-install.sh`、`manifests/`、`airgap/`、`charts/`、`bin/helm` 與設定檔的備份。 |
+| 部署目錄（`infra_deploy_dir`） | `/var/lib/gh-self-runner`，root 擁有、0700。放 `k3s-install.sh`、`manifests/`、`airgap/`、`charts/`、`bin/helm` 與設定檔的備份。`deploy_runner.yml` 會自己建立它需要的子目錄（`manifests/`、`airgap/`、`airgap/images/`），所以沒跑過 `deploy_k3s.yml` 的主機也能用。 |
 | 這個 repo 的 helm（`infra_helm_path`） | `/var/lib/gh-self-runner/bin/helm`，裝 Loki、Grafana、Alloy 用。不在 PATH 上。 |
 | 叢集讀得到（`kube_cluster_reachable`） | 一次執行只算一次的 fact。正式跑一律是 true；`--check` 時是探測 `k3s kubectl get --raw /readyz` 的結果，失敗就是 false。 |
 | dry-run | `make deploy-*-check` 跑的 `ansible-playbook --check --diff`。 |
