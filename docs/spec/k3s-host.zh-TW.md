@@ -117,6 +117,7 @@ PAT 加密檔存在時，`make deploy-site` 會加 `--ask-vault-pass`，vault �
 3. 要改寫 `/etc/rancher/k3s/config.yaml`、Traefik 的設定檔或 kubelet 的 Memory QoS drop-in 時，先把原檔備份成 `.bak-<時間>`，並印出差異；提到 token、secret、password、psk、key 的那幾行，值會被遮蔽。
 4. 用 `INSTALL_K3S_SKIP_DOWNLOAD=true` 跑 `install.sh`（`/etc/systemd/system/k3s.service` 已經存在就跳過）。
 5. 啟動 k3s、設成開機啟動，等 node Ready（最多 300 秒）。
+   時間到還沒 Ready，就印出 kubectl wait 最後一次的訊息、k3s 服務的狀態（`ActiveState`、`SubState`、`NRestarts`），以及 `journalctl -u k3s` 最後 200 行裡帶 `level=fatal`、`level=error` 或 klog `E` 開頭的最後 20 行，名稱提到 token、secret、password、psk、key 的 `key=value` 或 `key: value` 整段換成 `<masked>`，然後停下。`--check` 時不等，所以這些都不會跑。
 
 k3s 的設定：
 

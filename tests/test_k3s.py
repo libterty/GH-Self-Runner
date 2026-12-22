@@ -18,6 +18,7 @@ from helpers import (
     dump,
     group_vars,
     jinja_env,
+    load_yaml,
     module_of,
     playbook_tasks,
     render_string,
@@ -502,3 +503,125 @@ def test_waiting_for_the_node_retries_until_it_registers() -> None:
     assert wait["until"] == "k3s_node_ready.rc == 0"
     assert wait["register"] == "k3s_node_ready"
     assert int(wait["retries"]) * int(wait["delay"]) >= 300
+
+
+# ---------------------------------------------------------------------------
+# When the node never becomes Ready: show why k3s failed, then fail
+# ---------------------------------------------------------------------------
+
+
+def _ready_block() -> Task:
+    """The block around the wait, read without flattening so its rescue is visible."""
+    blocks = [
+        t
+        for t in load_yaml(MAIN)
+        if any(s.get("name") == "Wait until the node is Ready" for s in t.get("block", []))
+    ]
+    assert len(blocks) == 1, "the wait must sit in exactly one block"
+    return blocks[0]
+
+
+def _rescue(prefix: str) -> Task:
+    return named(_ready_block()["rescue"], prefix)
+
+
+def test_the_wait_is_skipped_in_check_mode_so_the_rescue_never_runs_there() -> None:
+    wait = named(_ready_block()["block"], "Wait until the node is Ready")
+    assert not when_holds(wait, ansible_check_mode=True)
+    assert when_holds(wait, ansible_check_mode=False)
+
+
+def test_a_node_that_never_becomes_ready_collects_the_k3s_state_and_errors() -> None:
+    rescue = _ready_block()["rescue"]
+    state = _rescue("Read the k3s service state")
+    journal = _rescue("Read the last k3s log lines")
+    assert argv_text(state).startswith("systemctl show k3s")
+    for prop in ("ActiveState", "SubState", "NRestarts"):
+        assert prop in argv_text(state)
+    journal_argv = journal["ansible.builtin.command"]["argv"]
+    assert journal_argv[:3] == ["journalctl", "--unit=k3s", "--lines=200"]
+    assert "--no-pager" in journal_argv
+    # Diagnostics only read, never fail (so they cannot hide the original failure), never count
+    # as a change, and also run under --check
+    for task in (state, journal):
+        assert task["changed_when"] is False, task["name"]
+        assert task["failed_when"] is False, task["name"]
+        assert task["check_mode"] is False, task["name"]
+    # The raw journal stays out of the log; only the filtered and masked lines are shown
+    assert journal["no_log"] is True
+    # The run still fails at the end, after the diagnostics were shown, and names the original error
+    assert module_of(rescue[-1]) == "ansible.builtin.fail"
+    assert names(rescue).index(_rescue("Show why")["name"]) < len(rescue) - 1
+    assert "ansible_failed_result" in str(rescue[-1]["ansible.builtin.fail"]["msg"])
+
+
+def _shown(journal: list[str], stderr: str = "error: no matching resources found") -> str:
+    show = _rescue("Show why")
+    expression = show["vars"]["k3s_journal_errors"].strip().removeprefix("{{").removesuffix("}}")
+    errors = jinja_env().compile_expression(expression)(k3s_journal={"stdout_lines": journal})
+    assert isinstance(errors, list)
+    return render_string(
+        json.dumps(show["ansible.builtin.debug"]["msg"]),
+        k3s_journal_errors=errors,
+        k3s_wait_message=render_string(
+            show["vars"]["k3s_wait_message"], ansible_failed_result={"stderr": stderr}
+        ),
+        k3s_service_state={
+            "stdout_lines": ["ActiveState=activating", "SubState=auto-restart", "NRestarts=8"]
+        },
+    )
+
+
+def test_the_diagnostics_show_the_error_lines_and_the_restart_count() -> None:
+    journal = [
+        'Dec 22 10:00:00 h k3s[1]: time="x" level=info msg="Starting k3s"',
+        'Dec 22 10:00:01 h k3s[1]: time="x" level=error msg="first error"',
+        'Dec 22 10:00:02 h k3s[1]: I1222 10:00:02.000001 1 server.go:1] "kubelet info"',
+        'Dec 22 10:00:03 h k3s[1]: E1222 10:00:03.000001 1 kubelet.go:1] "Failed to start'
+        ' ContainerManager"',
+        'Dec 22 10:00:04 h k3s[1]: time="x" level=fatal msg="kubelet exited"',
+        'Dec 22 10:00:05 h k3s[1]: time="x" level=warning msg="Error in a warning"',
+    ]
+    msg = _shown(journal)
+    for kept in ("first error", "Failed to start ContainerManager", "kubelet exited"):
+        assert kept in msg
+    for dropped in ("Starting k3s", "kubelet info", "Error in a warning"):
+        assert dropped not in msg
+    assert "NRestarts=8" in msg
+    assert "no matching resources found" in msg
+
+
+def test_the_diagnostics_keep_only_the_last_20_error_lines() -> None:
+    journal = [f'h k3s[1]: time="x" level=error msg="error number {i:03d}"' for i in range(50)]
+    msg = _shown(journal)
+    assert "error number 049" in msg
+    assert "error number 030" in msg
+    assert "error number 029" not in msg
+
+
+def test_the_diagnostics_mask_secret_values_in_log_lines() -> None:
+    journal = [
+        'h k3s[1]: time="x" level=error msg="bad join" token=K10abc::server:s3cr3t',
+        'h k3s[1]: time="x" level=error msg="bad login" password: hunter2',
+        'h k3s[1]: time="x" level=error msg="bad psk" --vpn-psk="two words"',
+        'h k3s[1]: time="x" level=error msg="cannot read key file /etc/k3s/server.key"',
+    ]
+    msg = _shown(journal)
+    for secret in ("s3cr3t", "hunter2", "two words"):
+        assert secret not in msg
+    assert "bad join" in msg
+    # A line that only mentions a key, with no value after it, is shown as it is
+    assert "cannot read key file /etc/k3s/server.key" in msg
+
+
+def test_the_diagnostics_filter_uses_no_backslash() -> None:
+    """Ansible passes a backslash in a Jinja string literal through as it is, while the plain
+    Jinja these tests use unescapes it, so a pattern with a backslash could pass here and match
+    differently on the host."""
+    assert "\\" not in _rescue("Show why")["vars"]["k3s_journal_errors"]
+
+
+def test_the_diagnostics_say_so_when_no_error_line_was_found() -> None:
+    msg = _shown(['h k3s[1]: time="x" level=info msg="all quiet"'], stderr="timed out")
+    assert "no level=fatal, level=error or klog E lines" in msg
+    assert "timed out" in msg

@@ -146,6 +146,10 @@ NO_LOG_EXEMPT = {
     # token, secret, password, key are replaced),
     # verified by test_k3s.py; no_log would hide the diff from people
     ("k3s/tasks/backup_config.yml", "Show what will change"),
+    # The k3s error lines shown when the node never becomes Ready: the raw journal is read with
+    # no_log, and every shown line first goes through the masking regex (verified by
+    # test_k3s.py); no_log would hide the cause from people
+    ("k3s/tasks/main.yml", "Show why the node did not become Ready"),
     # Only checks whether the Grafana admin Secret exists (--output name), without reading its
     # content
     ("observability_fs/tasks/grafana_secret.yml", "Look for the Grafana admin Secret"),
