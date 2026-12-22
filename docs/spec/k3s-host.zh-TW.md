@@ -249,6 +249,7 @@ repo 內建兩個進版控的環境：
 | sudo（Ansible 的 `become`） | 每支 `deploy_*.yml` | 要密碼時加 `ANSIBLE_ARGS=-K` |
 | cgroup v2 | Memory QoS | 不會寫 `memory.high` |
 | 能連外到 `api.github.com` | `deploy_runner.yml` 的 private repo 檢查，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#部署與註冊) | 停在那一步檢查 |
+| 固定的 IPv4 位址，或位址換了之後重跑 `make deploy-runner` | `deploy_runner.yml` 只讀一次節點的 IPv4 InternalIP，寫進 NetworkPolicy `ci-listener-egress`（`<節點 IP>/32`，port 6443 與 10250）與 listener 的 `kubeletUrl`，見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#runner-pod-的網路) | **換了位址不會有任何地方報錯：listener 照舊用舊位址跑，讀不到節點使用率，只開 `capacityMin` 個 runner（`usage_ok: false`）。** 它呼叫 kube API 大概也會被擋，可能完全建不出 runner Pod（未實測；怎麼確認見 [`troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md#ci-排隊或並行數不對)） |
 
 Mac 這一側：skopeo、docker 加 buildx、helm（打包用），以及 uv（`make deploy-*` 用 `uvx` 跑釘住的 ansible-core 2.22.1）。`make doctor` 會列出缺什麼。
 

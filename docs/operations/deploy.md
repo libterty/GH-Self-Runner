@@ -219,7 +219,63 @@ orb delete gh-self-runner-arm64
 
 Before that, do the GitHub steps of [removing the shared pool](runner-pool.md#remove-everything) (set `CI_SELF_HOSTED` to `false` in each served repository and delete the scale sets), or the scale sets stay on GitHub. `bundle/`, `inventories/local/hosts.yml`, `host_vars` and `ci-runner.vault` on the Mac are not affected and can be reused to rebuild the machine.
 
-On a host you cannot delete (such as a future production host), the k3s install left `/usr/local/bin/k3s-uninstall.sh`, which stops k3s and deletes `/var/lib/rancher/k3s` (not tested in this repository). Then delete `/var/lib/gh-self-runner` and `/var/lib/gh-self-runner-lgtm`.
+On a host you cannot delete (such as a future production host), use the `/usr/local/bin/k3s-uninstall.sh` that the k3s install left, with the steps below around it. Not verified: the steps come from reading the k3s `install.sh` pinned in `group_vars/all/versions.yml` (v1.37.3+k3s1) and have not been run in this repository.
+
+The script stops k3s and deletes the k3s binary, its systemd unit, `/etc/rancher/k3s`, `/var/lib/rancher/k3s`, `/var/lib/kubelet` and `/run/k3s`. It differs from what you might expect in two ways:
+
+- It deletes `/usr/local/bin/kubectl`, `crictl` and `ctr` whenever they are symlinks, wherever they point. The install created them only where the command did not exist yet, so on a machine where `kubectl` was already a symlink to another tool (for example Docker Desktop's), the uninstall breaks that tool. Setting `INSTALL_K3S_SYMLINK=skip` at install time does not help: it only stops the install from creating the links, and the uninstall still deletes any symlink at those paths.
+- It leaves `/etc/rancher/node` (the k3s node password) and the empty directories `/etc/rancher` and `/var/lib/rancher`.
+
+1. Remove the shared pool first as in [`runner-pool.md`](runner-pool.md#remove-everything), including `make remove-runner ENV=<env>` and the GitHub steps. Besides warning about the scale sets, `make remove-runner` deletes the AppArmor profile `/etc/apparmor.d/ci-runner` that an older version left on the host, which the k3s uninstall does not touch.
+2. On the host, check where the three commands point:
+
+   ```bash
+   for cmd in kubectl crictl ctr; do printf '%s -> %s\n' "/usr/local/bin/$cmd" "$(readlink "/usr/local/bin/$cmd")"; done
+   ```
+
+   A link the k3s install created prints `-> k3s`. Nothing after `->` means the path is not a symlink (a regular file, or missing), and the uninstall leaves it alone.
+3. Move aside every symlink that does not point to `k3s`. First make sure no `.keep` file is in the way:
+
+   ```bash
+   for f in /usr/local/bin/kubectl.keep /usr/local/bin/crictl.keep /usr/local/bin/ctr.keep; do
+     if [ -e "$f" ] || [ -L "$f" ]; then echo "stop: $f already exists"; fi
+   done
+   ```
+
+   If this prints any `stop:` line, a `.keep` file from an earlier attempt or another tool is there, and moving would overwrite it. Do not go on: look at it with `ls -la`, put it back under its original name or move it somewhere else, and run the check again until it prints nothing. Then move the links; the second block writes the paths it moved to `/var/tmp/k3s-moved-links`:
+
+   ```bash
+   : > /var/tmp/k3s-moved-links
+   for cmd in kubectl crictl ctr; do
+     f="/usr/local/bin/$cmd"
+     if [ -L "$f" ] && [ "$(readlink "$f")" != k3s ]; then sudo mv "$f" "$f.keep" && echo "$f" >> /var/tmp/k3s-moved-links && echo "moved $f"; fi
+   done
+   ```
+
+   It prints `moved <path>` for each link it moved, and nothing when all three belong to k3s (the list file is then empty).
+4. Run the uninstall:
+
+   ```bash
+   sudo /usr/local/bin/k3s-uninstall.sh
+   ```
+
+   It prints every command it runs and exits 0; afterwards `ls /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh` reports `No such file or directory` for both. If it prints `Additional k3s services installed, skipping uninstall of k3s`, the host runs another k3s service; stop and find out what it is before you go on.
+5. Put back only the links step 3 moved, from the list it wrote:
+
+   ```bash
+   while read -r f; do sudo mv "$f.keep" "$f" && echo "restored $f"; done < /var/tmp/k3s-moved-links
+   rm /var/tmp/k3s-moved-links
+   ```
+
+   It prints `restored <path>` for each link in the list (nothing when the list was empty), and `ls -la /usr/local/bin/kubectl` shows the original target again.
+6. Delete what the uninstall leaves and the deployment's own directories:
+
+   ```bash
+   sudo rm -rf /etc/rancher/node /var/lib/gh-self-runner /var/lib/gh-self-runner-lgtm
+   sudo rmdir /etc/rancher /var/lib/rancher
+   ```
+
+   `rmdir` prints nothing when both were empty. If it says `Directory not empty`, something other than k3s uses that directory; leave it.
 
 ## Add an environment
 
@@ -256,7 +312,7 @@ The listing shows `hosts.example.yml`, `group_vars/<env>.yml` and `host_vars/gh-
    cp "inventories/$NEW_ENV/host_vars/gh-self-runner-server.example.yml" "inventories/$NEW_ENV/host_vars/gh-self-runner-server.yml"
    ```
 
-3. In `hosts.yml`, set `ansible_host` to the host name or IP and `ansible_user` to an admin user with sudo.
+3. In `hosts.yml`, set `ansible_host` to the host name or IP and `ansible_user` to an admin user with sudo. Give the host a stable IPv4 address (a static address or a DHCP reservation): the deploy writes the node's IPv4 address into the listener's NetworkPolicy and `kubeletUrl`, so after the address changes you have to rerun `make deploy-runner ENV="$NEW_ENV"`. See [Host prerequisites](../spec/k3s-host.md#host-prerequisites).
 4. In `host_vars/<host>.yml`, list the repositories the pool serves in `github_runner_repos` (see [the repository list](../configuration/inventory.md#the-repository-list)).
 
 ### Step 3 — Size the pool for the machine

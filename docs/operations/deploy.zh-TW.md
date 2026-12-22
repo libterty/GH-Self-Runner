@@ -219,7 +219,63 @@ orb delete gh-self-runner-arm64
 
 刪之前先做[拿掉共用池](runner-pool.zh-TW.md#全部移除)的 GitHub 那幾步（把每個被服務 repo 的 `CI_SELF_HOSTED` 改成 `false`、刪 scale set），否則 GitHub 上的 scale set 會留著。Mac 上的 `bundle/`、`inventories/local/hosts.yml`、`host_vars` 與 `ci-runner.vault` 不受影響，重建機器時可以直接用。
 
-不能刪機器的主機（例如之後的正式主機），k3s 安裝時留了 `/usr/local/bin/k3s-uninstall.sh`，跑它會停掉 k3s 並刪掉 `/var/lib/rancher/k3s`（未在這個 repo 實測）；之後再刪 `/var/lib/gh-self-runner` 與 `/var/lib/gh-self-runner-lgtm`。
+不能刪機器的主機（例如之後的正式主機），用 k3s 安裝時留下的 `/usr/local/bin/k3s-uninstall.sh`，前後照下面的步驟做。未實測：這些步驟是讀 `group_vars/all/versions.yml` 釘住的 k3s `install.sh`（v1.37.3+k3s1）整理出來的，沒有在這個 repo 實際跑過。
+
+這支腳本會停掉 k3s，刪掉 k3s 執行檔、它的 systemd unit、`/etc/rancher/k3s`、`/var/lib/rancher/k3s`、`/var/lib/kubelet` 與 `/run/k3s`。有兩點跟你預期的可能不一樣：
+
+- `/usr/local/bin/kubectl`、`crictl`、`ctr` 只要是 symlink 就會被刪，不管指向哪裡。安裝時只在指令原本不存在時才建這些連結，所以如果機器上的 `kubectl` 原本就是指向別的工具（例如 Docker Desktop）的 symlink，解除安裝會把那個工具弄壞。安裝時設 `INSTALL_K3S_SYMLINK=skip` 也沒用：它只讓安裝不建連結，解除安裝照樣刪掉這些路徑上的 symlink。
+- 會留下 `/etc/rancher/node`（k3s 的節點密碼）與兩個空目錄 `/etc/rancher`、`/var/lib/rancher`。
+
+1. 先照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#全部移除) 拿掉共用池，包括 `make remove-runner ENV=<環境>` 與 GitHub 那幾步。`make remove-runner` 除了提醒 scale set 還在，也會刪掉舊版留在主機上的 AppArmor profile `/etc/apparmor.d/ci-runner`，k3s 的解除安裝不會動到它。
+2. 在主機上看這三個指令指向哪裡：
+
+   ```bash
+   for cmd in kubectl crictl ctr; do printf '%s -> %s\n' "/usr/local/bin/$cmd" "$(readlink "/usr/local/bin/$cmd")"; done
+   ```
+
+   k3s 安裝建的連結會印 `-> k3s`。`->` 後面是空的，代表那個路徑不是 symlink（是一般檔案或不存在），解除安裝不會動它。
+3. 把沒有指向 `k3s` 的 symlink 先移開。先確認沒有 `.keep` 檔擋路：
+
+   ```bash
+   for f in /usr/local/bin/kubectl.keep /usr/local/bin/crictl.keep /usr/local/bin/ctr.keep; do
+     if [ -e "$f" ] || [ -L "$f" ]; then echo "stop: $f already exists"; fi
+   done
+   ```
+
+   只要印出任何一行 `stop:`，代表那裡已經有先前留下或別的工具放的 `.keep` 檔，直接移開會蓋掉它。不要繼續：先用 `ls -la` 看它是什麼，放回原本的名稱或搬到別處，再跑一次檢查，直到什麼都不印。接著移開連結；第二段會把移開的路徑寫進 `/var/tmp/k3s-moved-links`：
+
+   ```bash
+   : > /var/tmp/k3s-moved-links
+   for cmd in kubectl crictl ctr; do
+     f="/usr/local/bin/$cmd"
+     if [ -L "$f" ] && [ "$(readlink "$f")" != k3s ]; then sudo mv "$f" "$f.keep" && echo "$f" >> /var/tmp/k3s-moved-links && echo "moved $f"; fi
+   done
+   ```
+
+   每移開一個連結就印一行 `moved <路徑>`；三個都是 k3s 的就什麼都不印（清單檔是空的）。
+4. 跑解除安裝：
+
+   ```bash
+   sudo /usr/local/bin/k3s-uninstall.sh
+   ```
+
+   它會印出每一個執行的指令，結束碼是 0；之後 `ls /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh` 兩個都回 `No such file or directory`。如果印出 `Additional k3s services installed, skipping uninstall of k3s`，代表主機上還有另一個 k3s 服務，先停下來查清楚是什麼再繼續。
+5. 照第 3 步寫的清單，只放回那一步移開的連結：
+
+   ```bash
+   while read -r f; do sudo mv "$f.keep" "$f" && echo "restored $f"; done < /var/tmp/k3s-moved-links
+   rm /var/tmp/k3s-moved-links
+   ```
+
+   清單裡每放回一個就印一行 `restored <路徑>`（清單是空的就什麼都不印），`ls -la /usr/local/bin/kubectl` 又會指向原本的位置。
+6. 刪掉解除安裝留下的東西，以及部署自己的目錄：
+
+   ```bash
+   sudo rm -rf /etc/rancher/node /var/lib/gh-self-runner /var/lib/gh-self-runner-lgtm
+   sudo rmdir /etc/rancher /var/lib/rancher
+   ```
+
+   兩個目錄都是空的，`rmdir` 就什麼都不印。如果回 `Directory not empty`，代表 k3s 以外還有別的東西在用那個目錄，留著不要刪。
 
 ## 加一個環境
 
@@ -256,7 +312,7 @@ ls -R "inventories/$NEW_ENV"
    cp "inventories/$NEW_ENV/host_vars/gh-self-runner-server.example.yml" "inventories/$NEW_ENV/host_vars/gh-self-runner-server.yml"
    ```
 
-3. 在 `hosts.yml` 把 `ansible_host` 換成主機名稱或 IP，`ansible_user` 換成有 sudo 的管理帳號。
+3. 在 `hosts.yml` 把 `ansible_host` 換成主機名稱或 IP，`ansible_user` 換成有 sudo 的管理帳號。主機要有固定的 IPv4 位址（設靜態位址或在 DHCP 保留）：部署會把節點的 IPv4 位址寫進 listener 的 NetworkPolicy 與 `kubeletUrl`，位址一換就得重跑 `make deploy-runner ENV="$NEW_ENV"`。見[主機要先有的東西](../spec/k3s-host.zh-TW.md#主機要先有的東西)。
 4. 在 `host_vars/<主機>.yml` 的 `github_runner_repos` 列出共用池要服務的 repo（見 [repo 清單](../configuration/inventory.zh-TW.md#repo-清單)）。
 
 ### Step 3 — 依機器大小設定共用池

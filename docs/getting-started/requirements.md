@@ -35,8 +35,11 @@ The only environment deployed so far is `local`: an arm64 OrbStack machine on th
 | `python3` | Ansible modules and the disk check before the observability stack is installed | Stops at the first task that needs Python |
 | cgroup v2 | kubelet Memory QoS | `memory.high` is not written |
 | Outbound access to `api.github.com` | The private-repository check in `deploy_runner.yml`; the listener and the reconcile only open outbound connections to GitHub | Stops at that check |
+| A stable IPv4 address (a static address or a DHCP reservation), or rerun `make deploy-runner` after it changes | The deploy writes the node's IPv4 address into the listener's NetworkPolicy and `kubeletUrl` | Nothing reports the change. The listener cannot read node usage and starts only `capacityMin` runners; runner Pods may not be created at all (Not verified). See [`troubleshooting.md`](../operations/troubleshooting.md#queueing-or-wrong-concurrency) |
 | Architecture matching `host_arch` | Preflight compares the real architecture with `host_arch` (default `amd64`; `local` sets `arm64`) | Preflight stops and prints both values |
 | Free disk for the observability data | The filesystem holding the local-path directory needs at least `lgtm_min_free_gb` GB free (default 25; `local` sets 10) | Stops before Loki and Grafana are installed |
+
+The `local` machine gets its address from OrbStack by DHCP (`ip -4 addr show eth0` on it marks the address `dynamic`), so the stable-address row applies there too.
 
 The `local` numbers in `inventories/local/group_vars/local.yml` assume the machine measured in Phase 0: 8 cores, about 8 GiB of memory and about 17 GiB of free disk, which fits 2 runners. A smaller machine needs those numbers recalculated. The full host contract is in [`../spec/k3s-host.md`](../spec/k3s-host.md#host-prerequisites).
 
