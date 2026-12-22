@@ -65,7 +65,7 @@
 
 **listener 重建時，新的 job 會在 GitHub 排隊一段時間。** Deployment 用 `Recreate`：舊的 listener 先收到 SIGTERM、關掉 session，新的再起來。到新的 listener 對每個 scale set 印出一筆 `reconciled` 之前，新的 job 都留在 GitHub 排隊（要多久沒量過）。已經在跑的 runner Pod 不受影響。
 
-**第一次在有 AppArmor 的主機上部署。** 挑一個沒有 job 在跑的時段。這次部署會先套用新的 admission 規則，再重建 listener，所以舊 listener 建的 Pod（它們沒設 AppArmor 設定檔）會被擋下並重試，直到新的 listener 跑起來。即使第 2 步通常會跳過，這次也要先跑 `make deploy-bundle`：listener 設定多了鍵 `appArmorProfile`，用舊的工具映像建的 listener 不認得它，會以 `parse config: unknown field "appArmorProfile"` 失敗並 crash-loop。部署在主機上做什麼，見 [runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)。
+**第一次在有 AppArmor 的主機上部署。** 挑一個沒有 job 在跑的時段。這次部署會先套用新的 admission 規則，再重建 listener，所以舊 listener 建的 Pod（它們沒設 AppArmor 設定檔）會被擋下並重試，直到新的 listener 跑起來。即使第 2 步通常會跳過，這次也要先跑 `make deploy-bundle`：listener 設定多了鍵 `appArmorProfile`，用舊的工具映像建的 listener 不認得它，會以 `parse config <path>: json: unknown field "appArmorProfile"` 失敗並 crash-loop。部署在主機上做什麼，見 [runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)。
 
 要連 k3s 與觀測元件一起部署時，改跑 `make deploy-site ENV=local`，見 [`deploy.zh-TW.md`](deploy.zh-TW.md#合併後重新部署)。
 

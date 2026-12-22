@@ -88,7 +88,7 @@ server-side apply 這次改動之後，第一次 `deploy-site` 或 `deploy-obser
 | `CrashLoopBackOff`，`--previous` 的最後一行是 `listener: get scale set ...` 或 `listener: create scale set ...` | 啟動時找或建 scale set 失敗，最常見是 PAT 在某個 repo 沒有 Administration 寫入（例如剛加的 repo）。這種失敗不會印 `session_open_giving_up` | 看錯誤裡的 scale set 名稱與狀態碼，照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#兩把-pat-的權限) 補權限或 repo，再換 PAT |
 | `CrashLoopBackOff`，`--previous` 的最後一行是 `listener: token file /run/ci-listener-pat/token is empty`、`listener: read token: ...` 或 `listener: parse config ...` | Secret `ci-listener-pat` 是空的或掛不進來，或 ConfigMap 有程式不認得的鍵 | PAT：照 [`runner-pool.zh-TW.md`](runner-pool.zh-TW.md#部署怎麼拿到-pat) 重跑 `make deploy-runner ENV=local`。ConfigMap：確認 `github_runner_listener_settings` 只有 spec 列的那幾個鍵 |
 | log 一直有 `poll_failed`，最後一筆 `fatal: true`，listener 重啟 | 同一個 session 的 long-poll 連續失敗 6 次（GitHub 或網路出問題、session 被 GitHub 丟掉） | 重啟本身就是修法。一直重複時，在主機上跑 `curl -sS -o /dev/null -w '%{http_code}\n' https://api.github.com` 確認連得到 GitHub，再看 [GitHub Status](https://www.githubstatus.com/) |
-| `CrashLoopBackOff`，而且 `--previous` 的 log 結尾是 `listener: parse config: unknown field "appArmorProfile"` | listener 比設定舊：`make deploy-runner` 已把新的鍵 `appArmorProfile` 寫進 ConfigMap，但 listener 是用舊的工具映像建的，不認得這個鍵。這個鍵是隨 AppArmor 設定檔加入的 | 跑 `make deploy-bundle`，再跑 `make deploy-runner ENV=<環境>`。bundle 會建出新的工具映像，部署再把它連同新設定推上去 |
+| `CrashLoopBackOff`，而且 `--previous` 的 log 結尾是 `listener: parse config <path>: json: unknown field "appArmorProfile"` | listener 比設定舊：`make deploy-runner` 已把新的鍵 `appArmorProfile` 寫進 ConfigMap，但 listener 是用舊的工具映像建的，不認得這個鍵。這個鍵是隨 AppArmor 設定檔加入的 | 跑 `make deploy-bundle`，再跑 `make deploy-runner ENV=<環境>`。bundle 會建出新的工具映像，部署再把它連同新設定推上去 |
 
 ## CI 排隊或並行數不對
 
