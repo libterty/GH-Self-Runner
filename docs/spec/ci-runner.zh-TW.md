@@ -159,7 +159,7 @@ REST 查詢失敗時，那個 repo 沿用上一次讀到的排隊清單，但最
 |---|---|
 | 已佔用（held） | 這個 scale set 的 runner Pod 數，與 GitHub 回報的 `TotalAssignedJobs`，取大的那個 |
 | 已分出（grants） | listener 分給這個 scale set、GitHub 還沒指派的名額。`TotalAssignedJobs` 每增加一個就減一個；那個 scale set 的排隊數變少時跟著收回 |
-| capacity | held 加 grants，每次 long-poll 時交給 GitHub。capacity 變了，進行中的 long-poll 會取消重來，不用等滿約 50 秒，listener 也會記一筆 `capacity_sent`（`scale_set`、`from`、`to`） |
+| capacity | held 加 grants，每次 long-poll 時交給 GitHub。capacity 變了，進行中的 long-poll 會取消重來，不用等滿約 50 秒。long-poll 要帶出去的 capacity 跟上一次 long-poll 不同時，listener 在送出前記一筆 `capacity_sent`（`scale_set`、`from`、`to`）；兩次 long-poll 之間 capacity 變了好幾次，只記真正送出去的那個值 |
 | 全域佔用 | 每個 scale set 的 held 加 grants 的總和，再加上不屬於任何已知 scale set 的 runner Pod |
 
 空名額是名額上限減全域佔用。每有一個空名額，listener 就照[誰決定先跑哪個 job](#誰決定先跑哪個-job)的規則挑一次，並記 `slot_granted`。一個 job 從 listener 這邊看到的狀態：
@@ -546,7 +546,7 @@ listener 與對帳每一行印一個 JSON 物件，都有 `event` 與 `ts`（RFC
 | `poll_failed` | listener | `scale_set`、`error`、`fatal` | long-poll 失敗；`fatal: true` 代表連續 6 次、程序結束 |
 | `demand_read_failed`、`demand_rate_limited`、`demand_snapshot_expired` | listener | `repo`、`error`（expired 是 `age_seconds`） | 用 REST 讀排隊失敗、被 rate limit 暫停、上一次的排隊清單超過 5 分鐘而作廢 |
 | `capacity_limit` | listener | `from`、`to`、`usage_ok` | 名額上限改變 |
-| `capacity_sent` | listener | `scale_set`、`from`、`to` | listener 交給 GitHub 的這個 scale set 的 capacity 改變（[job 的狀態與名額](#job-的狀態與名額)） |
+| `capacity_sent` | listener | `scale_set`、`from`、`to` | 這個 scale set 的 long-poll 帶的 capacity 跟上一次不同；`to` 是送給 GitHub 的值（[job 的狀態與名額](#job-的狀態與名額)） |
 | `jobs_available` | listener | `scale_set`、`available` | GitHub 回報這個 scale set 有可用的 job，實測時 repo 層級的 scale set 不會這樣回報 |
 | `slot_granted` | listener | `repo`、`scale_set`、`job_id`、`priority`、`queue_seconds` | 分出一個名額 |
 | `slot_repo_capped`、`repo_slots` | listener | `repo`、`held`、`cap`（`repo_slots` 另有 `limit`） | repo 用滿上限而沒分到名額；每個 repo 的佔用、上限與名額上限（[每個 repo 的上限](#每個-repo-的上限)） |

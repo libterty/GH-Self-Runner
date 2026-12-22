@@ -159,7 +159,7 @@ Slots are counted per scale set, not per job:
 |---|---|
 | Held | The larger of this scale set's runner Pod count and the `TotalAssignedJobs` GitHub reports |
 | Grants | Slots the listener has granted to this scale set that GitHub has not assigned yet. Each increase of `TotalAssignedJobs` takes one off; they are taken back when the scale set's queue gets shorter |
-| Capacity | Held plus grants, sent to GitHub with every long-poll. When capacity changes, the running long-poll is cancelled and restarted instead of waiting out its roughly 50 seconds, and the listener logs `capacity_sent` (`scale_set`, `from`, `to`) |
+| Capacity | Held plus grants, sent to GitHub with every long-poll. When capacity changes, the running long-poll is cancelled and restarted instead of waiting out its roughly 50 seconds. Right before a long-poll carries a capacity different from the previous long-poll's, the listener logs `capacity_sent` (`scale_set`, `from`, `to`); when the capacity changes several times between two long-polls, only the value actually sent is logged |
 | Global usage | The sum of held plus grants over all scale sets, plus runner Pods that belong to no known scale set |
 
 Free slots are the slot limit minus global usage. For each free slot the listener picks a job with the rules in [Who decides which job runs first](#who-decides-which-job-runs-first) and logs `slot_granted`. The states of a job as the listener sees it:
@@ -546,7 +546,7 @@ The listener and the reconcile print one JSON object per line, each with `event`
 | `poll_failed` | Listener | `scale_set`, `error`, `fatal` | A long-poll failed; `fatal: true` means 6 in a row and the process exits |
 | `demand_read_failed`, `demand_rate_limited`, `demand_snapshot_expired` | Listener | `repo`, `error` (`age_seconds` for expired) | Reading the queue through REST failed, was paused by a rate limit, or the last queue was dropped after 5 minutes |
 | `capacity_limit` | Listener | `from`, `to`, `usage_ok` | The slot limit changed |
-| `capacity_sent` | Listener | `scale_set`, `from`, `to` | The capacity the listener sends to GitHub for the scale set changed ([Job states and slots](#job-states-and-slots)) |
+| `capacity_sent` | Listener | `scale_set`, `from`, `to` | A long-poll for the scale set carries a different capacity than the previous one; `to` is the value sent to GitHub ([Job states and slots](#job-states-and-slots)) |
 | `jobs_available` | Listener | `scale_set`, `available` | GitHub reported available jobs for the scale set, which repository-level scale sets did not do when measured |
 | `slot_granted` | Listener | `repo`, `scale_set`, `job_id`, `priority`, `queue_seconds` | A slot was granted |
 | `slot_repo_capped`, `repo_slots` | Listener | `repo`, `held`, `cap` (plus `limit` for `repo_slots`) | A repository at its cap got no slot; each repository's usage, cap and slot limit ([Per-repository cap](#per-repository-cap)) |

@@ -282,22 +282,34 @@ func TestJobsAvailableIsLoggedWhenGitHubStartsReportingAvailableJobs(t *testing.
 	}
 }
 
-func TestCapacitySentIsLoggedOnlyWhenItChanges(t *testing.T) {
+// capacity_sent must name only values a GetMessage really carried: the main
+// loop can change the capacity several times while the poller waits, and
+// only the last value reaches GitHub.
+func TestCapacitySentLogsOnlyTheValuePassedToGetMessage(t *testing.T) {
 	e := newEnv(t, []string{"o/a"}, 2, 2)
 	e.setup()
-	p := &poller{set: e.set("a-push")}
-	e.c.pushCapacity(p) // 0, as the poller started
+	p := &poller{set: e.set("a-push"), log: e.c.log}
+	poll := func() int {
+		_, cancel, n := p.begin(context.Background())
+		cancel()
+		return n
+	}
+	if n := poll(); n != 0 {
+		t.Fatalf("first poll capacity = %d, want 0", n)
+	}
 	if n := e.count("capacity_sent"); n != 0 {
 		t.Fatalf("capacity_sent = %d for an unchanged capacity, want 0\n%s", n, e.logs)
 	}
-	e.src.SetQueued("o/a", []source.QueuedJob{queued("o/a", 1, "a-push", t0)})
-	e.settle()
-	e.c.pushCapacity(p)
-	e.c.pushCapacity(p)
-	if n := e.count("capacity_sent"); n != 1 {
-		t.Fatalf("capacity_sent = %d, want 1\n%s", n, e.logs)
+	p.setCapacity(1)
+	p.setCapacity(2) // both changes happen between two polls
+	if n := poll(); n != 2 {
+		t.Fatalf("poll capacity = %d, want 2", n)
 	}
-	if !strings.Contains(e.logs.String(), `"event":"capacity_sent","scale_set":"a-push","from":0,"to":1`) {
-		t.Fatalf("capacity_sent must carry scale_set, from and to\n%s", e.logs)
+	poll() // unchanged
+	if n := e.count("capacity_sent"); n != 1 {
+		t.Fatalf("capacity_sent = %d, want 1 for the value GitHub received\n%s", n, e.logs)
+	}
+	if !strings.Contains(e.logs.String(), `"event":"capacity_sent","scale_set":"a-push","from":0,"to":2`) {
+		t.Fatalf("capacity_sent must carry scale_set, from and the value sent\n%s", e.logs)
 	}
 }
