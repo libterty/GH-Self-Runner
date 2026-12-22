@@ -249,17 +249,24 @@ func (c *Controller) occupied() int {
 	return total + len(c.pods) - known
 }
 
-// Capacity is the maxCapacity the scale set's poller must use.
+// Capacity is the maxCapacity the scale set's poller must use: held plus
+// grants, clamped so it never goes past what the repo cap and the hard max
+// leave after every other scale set's usage. The clamp can fall below the
+// jobs GitHub already assigned; that stops further assignments, so a job
+// GitHub assigned beyond the capacity it was sent is not refilled when it
+// ends.
 func (c *Controller) Capacity(name string) int {
 	if !c.reconciled {
 		return 0
 	}
-	for _, s := range c.sets {
-		if s.ss.Name == name {
-			return c.held(s) + s.grants
-		}
+	s := c.setByName(name)
+	if s == nil {
+		return 0
 	}
-	return 0
+	own := c.held(s) + s.grants
+	repoLeft := c.repoCap(s.ss.Repo) - (c.repoHeld(s.ss.Repo) - own)
+	poolLeft := c.cfg.Capacity.Max - (c.occupied() - own)
+	return max(0, min(own, repoLeft, poolLeft))
 }
 
 // Setup ensures the scale sets exist, opens a session for each and reconciles.
