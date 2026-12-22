@@ -263,7 +263,7 @@ Mac 這一側：skopeo、docker 加 buildx、helm（打包用），以及 uv（`
 | `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf` | root，0600 | kubelet 的 Memory QoS drop-in |
 | `/etc/rancher/k3s/k3s.yaml` | root，0600 | k3s 的管理者 kubeconfig，Ansible 與這個 repo 的 helm 用它 |
 
-觀測元件在主機上的路徑見 [`observability.zh-TW.md`](observability.zh-TW.md)。共用池不在主機上放任何檔案；舊版留下的 `/etc/apparmor.d/ci-runner` 在移除共用池時刪掉（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#移除共用池)）。目標行為：有 AppArmor 的主機上，共用池會裝上 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）並載入；移除共用池時卸載並刪掉（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)）。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+觀測元件在主機上的路徑見 [`observability.zh-TW.md`](observability.zh-TW.md)。共用池不在主機上放任何檔案，只有在有 AppArmor 的主機上會裝上 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）並載入（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)）。移除共用池時卸載並刪掉這個檔案，舊版留下的 `/etc/apparmor.d/ci-runner` 也一起刪掉（見 [`ci-runner.zh-TW.md`](ci-runner.zh-TW.md#移除共用池)）。
 
 ### label
 

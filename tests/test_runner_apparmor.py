@@ -1,5 +1,5 @@
 """The runner Pod AppArmor profile on the host
-(docs/prd/2026-12-22-apparmor-profile-for-runner-pods.md).
+(docs/prd/__ARCHIVED__/2026-12-22-apparmor-profile-for-runner-pods.md).
 
 Static checks only: the profile file, the detection expressions of apparmor_check.yml, the install
 and load tasks of apparmor_apply.yml, the order in present.yml, and the removal in absent.yml.
@@ -70,7 +70,7 @@ def _profile_lines() -> list[str]:
     return [line.strip() for line in PROFILE_FILE.read_text(encoding="utf-8").splitlines()]
 
 
-def test_the_profile_file_is_containerds_default_with_the_two_changes() -> None:
+def test_the_profile_file_is_containerds_default_with_the_signal_change() -> None:
     lines = _profile_lines()
     assert "abi <abi/3.0>," in lines
     code = [x for x in lines if x and not x.startswith("# ")]
@@ -90,7 +90,7 @@ def test_the_profile_file_has_no_trace_of_the_old_pool_profile() -> None:
     text = PROFILE_FILE.read_text(encoding="utf-8")
     assert "peer=ci-runner" not in text
     assert "profile ci-runner " not in text
-    assert text.lstrip().startswith("#"), "a header comment explains the two changes"
+    assert text.lstrip().startswith("#"), "a header comment explains the one change"
     assert "docs/operations/runner-pool.md" in text
     assert "containerd v2.3.7 contrib/apparmor/template.go" in text
 

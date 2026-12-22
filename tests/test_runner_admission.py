@@ -630,7 +630,7 @@ def test_the_runner_network_policy_selects_the_pod_the_listener_builds() -> None
 
 
 # ---------------------------------------------------------------------------
-# AppArmor (docs/prd/2026-12-22-apparmor-profile-for-runner-pods.md)
+# AppArmor (docs/prd/__ARCHIVED__/2026-12-22-apparmor-profile-for-runner-pods.md)
 # ---------------------------------------------------------------------------
 
 

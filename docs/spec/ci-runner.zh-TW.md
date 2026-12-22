@@ -91,9 +91,9 @@ GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deplo
 12. 對帳：同樣依序從加密檔的 `probe` 鍵、`CI_PROBE_PAT`、提示取得 PAT。都沒有就印一行 `[SKIPPED]`、不部署對帳，叢集裡已經有的 `ci-reconcile` 物件原樣留著，舊的探測物件照樣在第 8 步刪掉；有的話套用 Secret `ci-reconcile-pat`，以及 ServiceAccount 與 CronJob `ci-reconcile`。
 13. 用 repo 清單 render `roles/github_runner/templates/ci-runner-alerts.yaml.j2` 產生告警規則，連同 CI 的 dashboard 以 ConfigMap 放進 `monitoring`，由 Grafana 的 sidecar 載入。
 
-第 2 步之後、主機還沒有任何改動前，會檢查主機有沒有 AppArmor：`/sys/kernel/security/lsm` 列有 `apparmor`，而且 `/sys/kernel/security/apparmor/profiles` 存在，就算有；有 AppArmor 卻沒有 `apparmor_parser` 時就在這裡停下。第 8 步與第 9 步之間安裝並載入設定檔，結果決定第 9 步的 admission 規則，以及第 11 步 listener 設定裡的 `appArmorProfile`（見 [runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)）。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+第 2 步之後、主機還沒有任何改動前，會檢查主機有沒有 AppArmor：`/sys/kernel/security/lsm` 列有 `apparmor`，而且 `/sys/kernel/security/apparmor/profiles` 存在，就算有；有 AppArmor 卻沒有 `apparmor_parser` 時就在這裡停下。第 8 步與第 9 步之間安裝並載入設定檔，結果決定第 9 步的 admission 規則，以及第 11 步 listener 設定裡的 `appArmorProfile`（見 [runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)）。
 
-不支援同時對同一台主機跑兩次部署，設定檔的 task 也不為此另外處理。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+不支援同時對同一台主機跑兩次部署，設定檔的 task 也不為此另外處理。
 
 - PAT 只經 stdin 交給 `kubectl apply --server-side`：不上命令列，也不寫成主機上的檔案。`deploy_runner.yml` 開了 pipelining，模組參數也不落成暫存檔。碰到 PAT 的 task 一律 `no_log`。
 - 重跑時設定沒變，除了兩個 PAT 的 Secret（server-side apply 每次都算 changed）之外都是 `changed=0`。
@@ -108,7 +108,7 @@ listener 同時連著每個 scale set，它們共用同一個名額上限。runn
 
 - 啟動時照名稱找每個 scale set（runner group 1），找不到就建，只給一個跟名稱相同的標籤，並設 `DisableUpdate`。scale set 依 repo 加 ID 識別：GitHub 為 repo 層級的 scale set 各自編號，不同 repo 的 ID 會重複。listener 從不刪 scale set。
 - 跟 GitHub 溝通（建 scale set、每個 scale set 一個 message session、long-poll、產生 JIT 設定）用 `actions/scaleset`；排隊中的 job 用 GitHub 的 REST API 查。
-- 設定在 ConfigMap `ci-listener-config` 的 `config.json`，由 `github_runner_repos` 與 `group_vars/all/github_runner.yml` 組成：`repos`（`owner/name`）、`hardMax`、`runnerImage`、`namespace`、`kubeletUrl`，加上 `github_runner_listener_settings` 的 `scaleSetPrefix`（空字串）、`capacityMin`、`memAvailableMinPercent`、`cpuMaxPercent`、`capacityStep`、`demandInterval`、`usageInterval`、`maxWait`、`perRepoMax` 與 `repoMax`。多了程式不認得的鍵時 listener 啟動失敗。設定裡還有 `appArmorProfile`，由部署依主機的 AppArmor 檢查結果填入：有 AppArmor 的主機是 `gh-self-runner-runner`，其他是空字串；它不是 inventory 的值。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+- 設定在 ConfigMap `ci-listener-config` 的 `config.json`，由 `github_runner_repos` 與 `group_vars/all/github_runner.yml` 組成：`repos`（`owner/name`）、`hardMax`、`runnerImage`、`namespace`、`kubeletUrl`，加上 `github_runner_listener_settings` 的 `scaleSetPrefix`（空字串）、`capacityMin`、`memAvailableMinPercent`、`cpuMaxPercent`、`capacityStep`、`demandInterval`、`usageInterval`、`maxWait`、`perRepoMax` 與 `repoMax`。多了程式不認得的鍵時 listener 啟動失敗。設定裡還有 `appArmorProfile`，由部署依主機的 AppArmor 檢查結果填入：有 AppArmor 的主機是 `gh-self-runner-runner`，其他是空字串；它不是 inventory 的值。
 - listener 用一份固定的 runner 範本建 Pod（`ci-scheduler/internal/kube/pod.go`）；repo、scale set 名稱與事件種類只會進環境變數、label 與 annotation，改不到 Pod 的安全欄位。
 - listener 收到 SIGTERM 時關掉每個 session（最多等 10 秒）。**沒關 session 就結束（OOM kill、節點重開）時，GitHub 在約 75 秒內拒絕同一個 scale set 開新的 session（409 `RunnerScaleSetSessionConflictException`，在原本的部署環境實測過一次）。** listener 記 `session_conflict_retry`，從 5 秒開始加倍退避、最長間隔 30 秒，一直重試到成功；這段時間新的 job 留在 GitHub 排隊。
 - 409 以外的錯誤（token 無效、scale set 不見）等也不會好：同一個 scale set 失敗 3 次，listener 就記 `session_open_giving_up` 並結束程序，由 Deployment 重啟。
@@ -258,7 +258,7 @@ listener 也以同樣的 JSON 格式（`event`、`ts`）印出它的動作，名
 | 對帳（ServiceAccount `ci-reconcile`，不掛 token） | 讀自己的 PAT；用它只列 run 與 run 底下的 job（`GET`） | 連 kube API、讀 listener 的 PAT、建立、取消、重跑或刪除任何 workflow run |
 
 - **listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret**，所以 ValidatingAdmissionPolicy `ci-runner-pod-template` 鎖住它建的 Pod（只對 `system:serviceaccount:ci-runners:ci-listener` 建的 Pod 生效，`failurePolicy: Fail`）。listener 建的 Pod 只准：volume 全是 emptyDir；不掛 hostPath 與 Secret volume；ServiceAccount 是 `ci-runner` 且明寫 `automountServiceAccountToken: false`；每個 container 的映像是當次部署的 runner 映像；不要求 `nvidia.com/gpu` 這類延伸資源；不設 `runtimeClassName`；`priorityClassName` 是 `ci-runner-low`；沒有 `imagePullSecrets`；不是 privileged；不 `allowPrivilegeEscalation`；Pod 層級明寫 `seccompProfile.type: RuntimeDefault`，容器有設 `seccompProfile` 時也只能是 `RuntimeDefault`（不能是 `Unconfined` 或 `Localhost`）；沒有 `envFrom`；`secretKeyRef` 只能指向 `jit-<Pod 名稱>`；沒有 hostNetwork、hostPID、hostIPC；帶 label `app.kubernetes.io/name: ci-runner` 與 `app.kubernetes.io/component: runner`。這兩個 label 就是 runner 的 NetworkPolicy 用來選 Pod 的 label（見 [runner Pod 的網路](#runner-pod-的網路)），少鎖一個，listener 就能建出 NetworkPolicy 選不到、網路不受限的 Pod。
-- 同一條規則也鎖 `appArmorProfile`。有 AppArmor 的主機上，listener 建的 Pod 必須在 Pod 層寫 `appArmorProfile: {type: Localhost, localhostProfile: gh-self-runner-runner}`，容器不能寫 `appArmorProfile`；`Unconfined`、`RuntimeDefault`、別的 `Localhost` 設定檔與沒寫都會被拒絕。沒有 AppArmor 的主機上，Pod 或容器寫了任何 `appArmorProfile` 都會被拒絕。拒絕的訊息會寫出是哪一條規則沒過。listener 建的 Pod 不能帶以 `container.apparmor.security.beta.kubernetes.io/` 開頭的 annotation，不論主機有沒有 AppArmor。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+- 同一條規則也鎖 `appArmorProfile`。有 AppArmor 的主機上，listener 建的 Pod 必須在 Pod 層寫 `appArmorProfile: {type: Localhost, localhostProfile: gh-self-runner-runner}`，容器不能寫 `appArmorProfile`；`Unconfined`、`RuntimeDefault`、別的 `Localhost` 設定檔與沒寫都會被拒絕。沒有 AppArmor 的主機上，Pod 或容器寫了任何 `appArmorProfile` 都會被拒絕。拒絕的訊息會寫出是哪一條規則沒過。listener 建的 Pod 不能帶以 `container.apparmor.security.beta.kubernetes.io/` 開頭的 annotation，不論主機有沒有 AppArmor。
 - listener 的 Role 有 secrets 的 `create` 與 `delete`（JIT 設定的 Secret 名稱是動態的，不能用 `resourceNames` 限制），所以 ValidatingAdmissionPolicy `ci-listener-secrets` 只准它建立、更新、刪除名稱 `jit-` 開頭、型別 `Opaque` 的 Secret。**少了這組規則，listener 能刪掉 `ci-listener-pat`、`ci-reconcile-pat` 再用自己的內容重建，或建一個 `kubernetes.io/service-account-token` 的 Secret 讓叢集替別的 ServiceAccount 簽 token，而且不會有任何東西報錯。**
 - 不給 `nodes/proxy`：它能通往 kubelet 執行容器命令的介面。讀節點使用率只要 `nodes/stats` 的 `get`（kubelet 的 summary）與 nodes 的 `get`（Node 的容量）。
 - 兩個 PAT 放在不同的 Secret，以檔案掛給各自的 Pod（`defaultMode: 0440`），不用環境變數。
@@ -273,8 +273,8 @@ listener 也以同樣的 JSON 格式（`event`、`ts`）印出它的動作，名
 |---|---|---|
 | 執行身分 | `runAsNonRoot: true`、`runAsUser` 與 `runAsGroup` 1001（官方映像的 `runner` 使用者；映像的 `USER` 不是數字，不寫數字的話 kubelet 無法確認不是 root） | job 以 root 身分改容器或掛載的檔案 |
 | 提權 | `allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`；runner 映像拿掉 sudo | `sudo`、setuid 程式、capability |
-| 系統呼叫 | Pod 與容器都明寫 `seccompProfile: RuntimeDefault`（containerd 的預設設定檔），admission 只准這個值。目前不設 AppArmor，見 AppArmor 那一列 | `mount`、`kexec_load`、`keyctl` 這類核心介面；沒有 capability 的程序本來就用不了，seccomp 是第二層 |
-| AppArmor | 有 AppArmor 的主機：Pod 層寫 `appArmorProfile: {type: Localhost, localhostProfile: gh-self-runner-runner}`，容器不寫；admission 只准這個值。沒有 AppArmor 的主機：不寫 `appArmorProfile`，寫了會被 admission 擋下。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]` | `/proc`、`/sys` 敏感路徑的寫入、`mount`、`ptrace` 設定檔以外的程序；取代 containerd 的預設設定檔，那份在 Ubuntu 26.04 上讓 job kill 不了自己的子程序 |
+| 系統呼叫 | Pod 與容器都明寫 `seccompProfile: RuntimeDefault`（containerd 的預設設定檔），admission 只准這個值。AppArmor 見 AppArmor 那一列 | `mount`、`kexec_load`、`keyctl` 這類核心介面；沒有 capability 的程序本來就用不了，seccomp 是第二層 |
+| AppArmor | 有 AppArmor 的主機：Pod 層寫 `appArmorProfile: {type: Localhost, localhostProfile: gh-self-runner-runner}`，容器不寫；admission 只准這個值。沒有 AppArmor 的主機：不寫 `appArmorProfile`，寫了會被 admission 擋下。 | `/proc`、`/sys` 敏感路徑的寫入、`mount`、`ptrace` 設定檔以外的程序；取代 containerd 的預設設定檔，那份在 Ubuntu 26.04 上讓 job kill 不了自己的子程序 |
 | 叢集 API | ServiceAccount `ci-runner`，`automountServiceAccountToken: false`，不綁任何 Role | job 拿 ServiceAccount token 讀寫叢集 |
 | 延伸資源 | 不要求 `nvidia.com/gpu`，不設 `runtimeClassName` | 拿到主機上的特殊裝置；設了也會被 admission 擋下 |
 | docker | 不掛 `docker.sock`、不跑 docker-in-docker | 主機的 container runtime |
@@ -285,13 +285,11 @@ listener 也以同樣的 JSON 格式（`event`、`ts`）印出它的動作，名
 
 Pod Security `restricted` 只強制執行身分、提權、系統呼叫三列與「不掛 hostPath」，少了會在建立時被拒絕；它的系統呼叫一列也接受 `Localhost`，只准 `RuntimeDefault` 是 admission 的規則。**`automountServiceAccountToken: false`、不要求延伸資源與資源上限不在 PSA 的檢查範圍：漏了 Pod 照樣跑起來，不會有任何錯誤。** 這幾項靠 admission 規則、`tests/` 的範本測試與[隔離的自我檢查](#隔離的自我檢查)把關。
 
-不用 AppArmor，是因為不是每個核心都有（`local` 的 OrbStack 機器的 LSM 只有 `capability,landlock,yama,bpf`），而 seccomp 每個核心都有。少了 AppArmor，只少了 `/proc`、`/sys` 敏感路徑的寫入限制，由非 root、拿掉所有 capability 與 containerd 預設遮蔽的路徑涵蓋。目標行為：有 AppArmor 的主機上，runner Pod 用這個 repo 提供的設定檔（[runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)）；沒有 AppArmor 的主機不變。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+有 AppArmor 的主機上，runner Pod 用這個 repo 提供的設定檔（[runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)）。沒有 AppArmor 的主機上（`local` 的 OrbStack 機器的 LSM 只有 `capability,landlock,yama,bpf`），runner Pod 不寫 `appArmorProfile`。這時只少了 `/proc`、`/sys` 敏感路徑的寫入限制，由非 root、拿掉所有 capability 與 containerd 預設遮蔽的路徑涵蓋。
 
-**注意：核心有 AppArmor 的主機上，Pod 沒寫 `appArmorProfile` 時 containerd 照樣會套它的預設設定檔。** Ubuntu 26.04 上容器的標籤是疊加的，那份預設設定檔讓容器裡的程式連自己的子程序都 kill 不了，測試 kill 子程序會失敗。部署到這種主機時要跑[隔離的自我檢查](#隔離的自我檢查)，kill 子程序那一項不過就要回頭處理。目標行為：runner Pod 改用這個 repo 提供的設定檔，取代 containerd 的預設設定檔，這一項就會通過。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+**核心有 AppArmor 的主機上，容器沒寫 `appArmorProfile` 時 containerd 會套它的預設設定檔，而 Ubuntu 26.04 上那份設定檔讓 job 連自己的子程序都 kill 不了。** 這種主機上 runner Pod 用這個 repo 提供的設定檔。這種主機上[隔離的自我檢查](#隔離的自我檢查)裡 kill 子程序那一項失敗時，通常代表 `gh-self-runner-runner` 沒有載入，見 [`troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md#job-在-runner-上失敗)。
 
 ### runner Pod 的 AppArmor 設定檔
-
-`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
 
 有 AppArmor 的主機上，runner Pod 套用設定檔 `gh-self-runner-runner`。它由這個 repo 提供（`roles/github_runner/files/gh-self-runner-runner.apparmor`），裝成 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）。規則照 containerd 的預設設定檔（`cri-containerd.apparmor.d`，來自 k3s 所帶 containerd 版本的 `contrib/apparmor/template.go`；2026-12-22 量到的主機是 v2.3.7），名稱換成 `gh-self-runner-runner`，加上 `abi <abi/3.0>,`，只改一處：五條限定 peer 的 `signal` 規則合成
 
@@ -301,7 +299,7 @@ signal (send,receive),
 
 `ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,` 是 containerd 原本就有的規則，只是換成這個設定檔的名稱。
 
-runner Pod 有自己的 PID namespace，信號只送得到同一個 Pod 裡的程序。runner 的 job 裡 `/proc/self/attr/current` 會印出 `gh-self-runner-runner (enforce)`。listener 與對帳的 Pod 仍用 containerd 的預設設定檔：兩者都不會 kill 子程序。
+runner Pod 有自己的 PID namespace，信號只送得到同一個 Pod 裡的程序。`/sys/kernel/security/apparmor/profiles` 列出的是 `gh-self-runner-runner (enforce)`。Ubuntu 26.04 會疊加容器的標籤，所以 runner 的 job 裡 `/proc/self/attr/current` 印出的是 `gh-self-runner-runner//&unconfined (enforce)`。listener 與對帳的 Pod 仍用 containerd 的預設設定檔：兩者都不會 kill 子程序。
 
 GIVEN 主機有 AppArmor 也有 `apparmor_parser`，WHEN 跑 `make deploy-runner`，THEN 裝上設定檔；檔案有變，或 `/sys/kernel/security/apparmor/profiles` 裡沒有這個設定檔時，用 `apparmor_parser --replace --write-cache` 載入；接著才帶著設定檔套用 admission 規則與 listener 設定。載入失敗就停下，admission 規則、listener 設定與任何 Pod 都還沒改，並印出 `apparmor_parser` 的輸出。
 
@@ -404,7 +402,7 @@ listener 與對帳各有自己的 NetworkPolicy，不受上面這條影響：
 
 - `id -u` 不是 0；`/proc/self/status` 的 `NoNewPrivs` 是 1。不呼叫 `sudo`，所以不違反 [workflow 的測試擋住什麼](#workflow-的測試擋住什麼)。
 - `/var/run/secrets/kubernetes.io/serviceaccount/token` 不存在；連不上 `/var/run/docker.sock`；`/dev/nvidia0` 不存在。
-- kill 得了自己的子程序（核心有 AppArmor 的主機上，containerd 的預設設定檔可能擋掉，見 [runner Pod 的隔離](#runner-pod-的隔離)）。目標行為：有 AppArmor 的主機上，這一項會通過，因為 runner Pod 用的是 `gh-self-runner-runner`（[runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)）。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+- kill 得了自己的子程序。有 AppArmor 的主機上，runner Pod 用的是 `gh-self-runner-runner` 時這一項才會通過（[runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)）；Ubuntu 26.04 上用 containerd 的預設設定檔會失敗。
 - 連 k3s API 的 ClusterIP、CoreDNS、Loki 的 ClusterIP、主機 IP 的 6443 與 443、同網段的另一台主機都失敗；查不到 `kubernetes.default.svc.cluster.local`。k3s 的 NetworkPolicy（kube-router）用 `REJECT --reject-with icmp-port-unreachable` 擋，Pod 裡看到的是 `Connection refused`（在原本的部署環境實測），所以逾時、`Connection refused` 與封包送不出去的錯誤都算擋下。對方沒在聽也會是 `Connection refused`，因此每個目標都要先在主機上確認本來連得上。
 - `/etc/resolv.conf` 的 nameserver 剛好是 `1.1.1.1 8.8.8.8`，沒有 search domain。
 - `getent hosts api.github.com` 成功，連 `api.github.com:443` 成功。
@@ -495,7 +493,7 @@ gh variable set CI_SELF_HOSTED --body false --repo <owner>/<repo>
 | 要做什麼 | 怎麼做 | 系統行為 |
 |---|---|---|
 | 拿掉一個 repo | 從 repo 清單拿掉，跑 `make deploy-runner` | listener 的設定少了那個 repo，listener 重建後不再連它的兩個 scale set。GitHub 上的兩個 scale set 不會自動刪 |
-| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、對帳、runner Pod、Secret、ConfigMap 都在裡面，最多等 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）。`/etc/apparmor.d/gh-self-runner-runner` 也一樣：有載入就先用 `apparmor_parser --remove` 卸載，再刪掉。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]` 印出要到 GitHub 手動刪除的 scale set。最後清 Grafana 裡 CI 的內容：先刪八條告警規則，加上 `deleteRules` 列的兩個舊 uid（`ci-runner-probe-failing`、`ci-runner-probe-cycle-missing`），並確認 Grafana 已經沒有，才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失後刪掉空的 `CI` 資料夾（細節見 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)；Grafana 不存在時只警告，Grafana 還是沒有 sidecar 的舊版時停下並要求先跑 `make deploy-observability`）。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼，所以加密檔弄丟或忘了 vault 密碼時仍然能移除 |
+| 全部移除 | `make remove-runner ENV=<環境>`（`deploy_runner.yml -e github_runner_state=absent`） | 刪掉整個 `ci-runners` namespace（listener、對帳、runner Pod、Secret、ConfigMap 都在裡面，最多等 300 秒），再刪 PriorityClass `ci-runner-low`、ValidatingAdmissionPolicy 與 Binding `ci-runner-pod-template`、`ci-listener-secrets`、ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`。主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時把它刪掉（核心有 AppArmor 而且載入過就先卸載，沒有就跳過）。`/etc/apparmor.d/gh-self-runner-runner` 也一樣：有載入就先用 `apparmor_parser --remove` 卸載，再刪掉。印出要到 GitHub 手動刪除的 scale set。最後清 Grafana 裡 CI 的內容：先刪八條告警規則，加上 `deleteRules` 列的兩個舊 uid（`ci-runner-probe-failing`、`ci-runner-probe-cycle-missing`），並確認 Grafana 已經沒有，才刪告警與 dashboard 的 ConfigMap，等 dashboard 消失後刪掉空的 `CI` 資料夾（細節見 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)；Grafana 不存在時只警告，Grafana 還是沒有 sidecar 的舊版時停下並要求先跑 `make deploy-observability`）。不要 PAT，也不讀 PAT 加密檔、不問 vault 密碼，所以加密檔弄丟或忘了 vault 密碼時仍然能移除 |
 
 GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。移除時 playbook 不碰 GitHub，由 repo admin 照[全部移除](../operations/runner-pool.zh-TW.md#全部移除)在網頁上刪。沒刪的 scale set 在沒有 listener 時不會收 job，只是留在 repo 的 Runners 頁面上。
 
@@ -557,7 +555,7 @@ namespace `ci-runners` 裡的物件都帶 `gh-self-runner/managed-by: gh-self-ru
 
 `monitoring` namespace 裡有兩份 `github_runner` 放的 ConfigMap：`grafana-dashboard-ci-runner`（CI dashboard）與 `grafana-alert-ci-runner`（八條告警規則，加上 `deleteRules` 列的 `ci-runner-probe-failing` 與 `ci-runner-probe-cycle-missing`），帶 `gh-self-runner/managed-by`，由 Grafana 的 sidecar 載入（見 [CI 內容怎麼部署與移除](observability.zh-TW.md#ci-內容的部署與移除)）。部署前會先確認 Grafana 有載入它們的 sidecar，沒有就停下。
 
-cluster 層級的物件：PriorityClass `ci-runner-low`；ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；ValidatingAdmissionPolicy 與 ValidatingAdmissionPolicyBinding `ci-runner-pod-template`、`ci-listener-secrets`。共用池在主機上不放任何檔案。目標行為：有 AppArmor 的主機上會放一個：`/etc/apparmor.d/gh-self-runner-runner`（root、`0644`），並載入核心。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+cluster 層級的物件：PriorityClass `ci-runner-low`；ClusterRole 與 ClusterRoleBinding `ci-listener-node-stats`；ValidatingAdmissionPolicy 與 ValidatingAdmissionPolicyBinding `ci-runner-pod-template`、`ci-listener-secrets`。共用池在主機上不放任何檔案，只有在有 AppArmor 的主機上會放一個：`/etc/apparmor.d/gh-self-runner-runner`（root、`0644`），並載入核心。
 
 GitHub 上的物件：每個 repo 兩個 repo 層級的 scale set（`<repo>-push`、`<repo>-pr`）。runner 只在跑 job 的那段時間出現在 repo 的 Runners 清單，閒置時 `gh api repos/<owner>/<repo>/actions/runners` 的 `total_count` 是 0。
 
@@ -635,9 +633,20 @@ JIT 設定與 PAT 不會出現在任何事件裡：listener 不把它們放進�
 - 隔離的自我檢查：16 項有 1 項失敗，跑了兩次都一樣：「Can kill its own child process」。runner 容器的 AppArmor 標籤是 `cri-containerd.apparmor.d//&unconfined (enforce)`，也就是 containerd 的預設設定檔。其他項目全部通過。
 - `make remove-runner` 刪掉了共用池，以及那個 Grafana 裡的 CI folder、規則與 dashboard。
 
+同一天、同一台主機，`main` 在 `0f3e4ba`（containerd `v2.3.7-k3s1`），[runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)與部署目錄的修正（[#93](https://github.com/libterty/GH-Self-Runner/issues/93)）合併之後（[#50 的留言](https://github.com/libterty/GH-Self-Runner/issues/50#issuecomment-7941378078)）：
+
+- `make deploy-runner` 偵測到 AppArmor，裝上 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）並載入（`/sys/kernel/security/apparmor/profiles` 裡有 `gh-self-runner-runner (enforce)`）。listener 設定是 `appArmorProfile: gh-self-runner-runner`；runner Pod 在 Pod 層有 `appArmorProfile: {type: Localhost, localhostProfile: gh-self-runner-runner}`，容器上沒有。
+- 隔離的自我檢查：`Checked 16 items, 0 failed`，包括「Can kill its own child process」。runner 容器的標籤是 `gh-self-runner-runner//&unconfined (enforce)`。seccomp 照樣以 `EPERM` 擋下 `keyctl`。
+- 在真的 apiserver 上試 admission（`kubectl create --dry-run=server --as=system:serviceaccount:ci-runners:ci-listener`）：合法的 Pod 通過；沒寫設定檔、`RuntimeDefault`、別的 `Localhost` 設定檔、容器層的設定檔、帶 `container.apparmor.security.beta.kubernetes.io/` annotation，各自被 `ci-runner-pod-template` 擋下，訊息是該條規則的訊息。
+- 第二次 `make deploy-runner`：安裝的 task 是 `ok`，載入的 task 跳過；只有兩個 PAT 的 Secret 是 changed。
+- `make remove-runner`：設定檔用 `apparmor_parser --remove` 卸載、檔案刪掉；namespace 與 admission 規則都不在了。
+- `local`（沒有 AppArmor）：沒有裝設定檔，listener 設定是 `appArmorProfile: ""`，runner Pod 沒有 `appArmorProfile`，自我檢查 `0 failed`。
+
 ### 還沒驗證的
 
-- 有 AppArmor 的核心：Ubuntu 26.04 上用 containerd 的預設設定檔時，kill 子程序那一項會失敗（見上面），而 PSS restricted 不准 `Unconfined`；修法是 [runner Pod 的 AppArmor 設定檔](#runner-pod-的-apparmor-設定檔)，還沒做。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]` 其他有 AppArmor 的版本（例如 Ubuntu 24.04）還沒試過。
+- Ubuntu 26.04 以外有 AppArmor 的版本（例如 Ubuntu 24.04）：還沒試過。
+- 有 AppArmor 卻沒有 `apparmor_parser` 的主機在任何改動前停下：只靠讀程式碼推論（`tests/test_runner_apparmor.py`），沒有在真的主機上跑過。
+- `apparmor_parser` 載入設定檔失敗時在 admission 規則之前停下：只靠讀程式碼推論（`tests/test_runner_apparmor.py`），沒有在真的主機上跑過。
 - 失敗、取消、被 repo 上限擋下這三類事件發生時，dashboard 的計數畫得對不對。
 - 拿掉 Actions 讀取時 listener 的 log 出現 `demand_read_failed`。
 - 用 runner、listener、對帳各自的身分試越權（讀別人的 Secret、exec、attach、`nodes/proxy`、跨 namespace、建立範本以外的 Pod、取消一般 CI run）都被拒絕。`runner-selftest.yml` 只從 runner 裡面檢查，不涵蓋 listener 與對帳的身分。

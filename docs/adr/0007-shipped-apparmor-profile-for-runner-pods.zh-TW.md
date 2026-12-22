@@ -52,7 +52,7 @@ notes: "這個設定檔是 containerd 預設設定檔的複本，只改了 signa
 
 ### Confirmation
 
-有 AppArmor 的主機上，`make deploy-runner` 之後跑的隔離自我檢查必須是 `0 failed`。Go 與樣板測試，以及 admission 測試，會檢查渲染出來的 Pod、admission 規則與設定檔的規則，項目見 [PRD](../prd/2026-12-22-apparmor-profile-for-runner-pods.md)。
+有 AppArmor 的主機上，`make deploy-runner` 之後跑的隔離自我檢查必須是 `0 failed`。Go 與樣板測試，以及 admission 測試，會檢查渲染出來的 Pod、admission 規則與設定檔的規則，項目見 [PRD](../prd/__ARCHIVED__/2026-12-22-apparmor-profile-for-runner-pods.md)。
 
 ## Pros and Cons of the Options
 
@@ -80,6 +80,6 @@ notes: "這個設定檔是 containerd 預設設定檔的複本，只改了 signa
 
 ## More Information
 
-* [PRD：有 AppArmor 的主機上為 runner Pod 提供 AppArmor 設定檔](../prd/2026-12-22-apparmor-profile-for-runner-pods.md)（PRD 只有英文）
+* [PRD：有 AppArmor 的主機上為 runner Pod 提供 AppArmor 設定檔](../prd/__ARCHIVED__/2026-12-22-apparmor-profile-for-runner-pods.md)（PRD 只有英文）
 * 規格中的 [runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)，描述系統現在怎麼運作
 * [#50](https://github.com/libterty/GH-Self-Runner/issues/50)，量測結果與還沒做的 Ubuntu 24.04 檢查都在那裡
