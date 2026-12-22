@@ -347,20 +347,156 @@ def test_every_action_is_pinned_to_a_commit_sha() -> None:
     assert unpinned == []
 
 
+RELEASE_YML = WORKFLOWS / "release.yml"
+RELEASE_ENVIRONMENT = "release"
+SKIP_ON_DRY_RUN = "${{ !inputs.dry_run }}"
+# Commands that create a tag or a Release; a job running one must go through the environment
+CREATING_COMMANDS = ("gh release create", "git tag", "git push")
+
+
+def release_environment_violations(workflow: dict) -> list[str]:
+    """A job that writes or creates a tag/Release must use the release environment and be skipped
+    on a dry run; a job that runs on a dry run must not reference any environment (otherwise the
+    dry run waits for approval)."""
+    problems = []
+    for name, job in (workflow.get("jobs") or {}).items():
+        environment = job.get("environment")
+        env_name = environment.get("name") if isinstance(environment, dict) else environment
+        permissions = job.get("permissions") or {}
+        levels = (
+            [str(permissions)]
+            if isinstance(permissions, str)
+            else [str(level) for level in permissions.values()]
+        )
+        runs = "\n".join(str(step.get("run", "")) for step in job.get("steps") or [])
+        publishes = any("write" in level for level in levels) or any(
+            cmd in runs for cmd in CREATING_COMMANDS
+        )
+        skipped_on_dry_run = job.get("if") == SKIP_ON_DRY_RUN
+        if publishes and env_name != RELEASE_ENVIRONMENT:
+            problems.append(f"{name}: publishes without the {RELEASE_ENVIRONMENT} environment")
+        if publishes and not skipped_on_dry_run:
+            problems.append(f"{name}: publishes on a dry run")
+        if environment is not None and not skipped_on_dry_run:
+            problems.append(f"{name}: references an environment on the dry-run path")
+    return problems
+
+
 def test_release_tags_main_on_github_hosted() -> None:
     workflow = load_workflows()["release.yml"]
     assert triggers(workflow) == {"workflow_dispatch"}
     assert workflow["permissions"] == {"contents": "read"}
-    (job,) = workflow["jobs"].values()
-    assert job["runs-on"] == GITHUB_HOSTED
-    assert job["permissions"] == {"contents": "write"}
-    (checkout,) = [
-        s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
-    ]
-    assert checkout["with"] == {"ref": "main", "fetch-depth": 0}
-    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    assert workflow["concurrency"] == {"group": "release", "cancel-in-progress": False}
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"check", "publish"}
+    for job in jobs.values():
+        assert job["runs-on"] == GITHUB_HOSTED
+        (checkout,) = [
+            s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+        ]
+        assert checkout["with"] == {"ref": "main", "fetch-depth": 0}
+    assert jobs["check"]["permissions"] == {"contents": "read"}
+    assert jobs["publish"]["permissions"] == {"contents": "write"}
+    text = RELEASE_YML.read_text(encoding="utf-8")
     # Only the main branch is used: no mention of a dev branch (/dev/null does not count)
     assert not re.search(r"(?<!/)\bdev\b", text), "only the main branch is used"
+
+
+def test_only_the_publish_job_goes_through_the_release_environment() -> None:
+    workflow = load_workflows()["release.yml"]
+    jobs = workflow["jobs"]
+    assert jobs["publish"]["environment"] == RELEASE_ENVIRONMENT
+    assert jobs["publish"]["if"] == SKIP_ON_DRY_RUN
+    assert jobs["publish"]["needs"] == "check"
+    assert "environment" not in jobs["check"]
+    assert "if" not in jobs["check"]
+    assert release_environment_violations(workflow) == []
+
+
+def test_release_keeps_its_guards() -> None:
+    jobs = load_workflows()["release.yml"]["jobs"]
+    check = "\n".join(str(s.get("run", "")) for s in jobs["check"]["steps"])
+    publish = "\n".join(str(s.get("run", "")) for s in jobs["publish"]["steps"])
+    # expected_sha is compared, and an existing tag stops the run in both jobs
+    assert "$EXPECTED" in check
+    tag_check = 'git rev-parse -q --verify "refs/tags/$VERSION"'
+    assert tag_check in check
+    assert tag_check in publish
+    # publish tags the SHA check resolved, never a branch name
+    assert '--target "$SHA"' in publish
+    (create,) = [s for s in jobs["publish"]["steps"] if "gh release create" in str(s.get("run"))]
+    assert create["env"]["SHA"] == "${{ needs.check.outputs.sha }}"
+    assert "gh release create" not in check
+    assert jobs["check"]["outputs"] == {"sha": "${{ steps.target.outputs.sha }}"}
+
+
+def test_release_rules_catch_write_all_on_the_dry_run_path() -> None:
+    text = RELEASE_YML.read_text(encoding="utf-8")
+    bad = text.replace(
+        "    permissions:\n      contents: read\n    outputs:",
+        "    permissions: write-all\n    outputs:",
+        1,
+    )
+    assert bad != text
+    problems = release_environment_violations(yaml.safe_load(bad))
+    assert "check: publishes without the release environment" in problems
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("    environment: release\n", "publish: publishes without the release environment"),
+        (f"    if: {SKIP_ON_DRY_RUN}\n", "publish: publishes on a dry run"),
+    ],
+    ids=["environment-removed", "dry-run-not-skipped"],
+)
+def test_release_rules_catch_a_missing_gate(change: str, reason: str) -> None:
+    text = RELEASE_YML.read_text(encoding="utf-8")
+    bad = text.replace(change, "", 1)
+    assert bad != text
+    assert reason in release_environment_violations(yaml.safe_load(bad))
+
+
+@pytest.mark.parametrize(
+    ("replacement", "reason"),
+    [
+        (
+            "    environment: ${{ inputs.dry_run && '' || 'release' }}\n",
+            "publish: publishes without the release environment",
+        ),
+        ("    environment:\n      name: release\n", None),
+    ],
+    ids=["conditional-name", "mapping-form"],
+)
+def test_release_rules_read_the_environment_name(replacement: str, reason: str | None) -> None:
+    text = RELEASE_YML.read_text(encoding="utf-8")
+    bad = text.replace("    environment: release\n", replacement, 1)
+    assert bad != text
+    problems = release_environment_violations(yaml.safe_load(bad))
+    assert (reason in problems) if reason else problems == []
+
+
+def test_release_rules_catch_an_environment_or_a_tag_on_the_dry_run_path() -> None:
+    text = RELEASE_YML.read_text(encoding="utf-8")
+    with_env = text.replace(
+        "  check:\n    runs-on: ubuntu-latest\n",
+        "  check:\n    runs-on: ubuntu-latest\n    environment: release\n",
+        1,
+    )
+    assert with_env != text
+    assert "check: references an environment on the dry-run path" in (
+        release_environment_violations(yaml.safe_load(with_env))
+    )
+    with_tag = text.replace(
+        "      - name: Write the job summary\n",
+        '      - run: git tag "$VERSION" && git push origin "$VERSION"\n'
+        "      - name: Write the job summary\n",
+        1,
+    )
+    assert with_tag != text
+    problems = release_environment_violations(yaml.safe_load(with_tag))
+    assert "check: publishes without the release environment" in problems
+    assert "check: publishes on a dry run" in problems
 
 
 # ---------------------------------------------------------------------------

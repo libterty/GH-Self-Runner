@@ -389,7 +389,7 @@ Every job gets a new Pod, so `_work`, the cache and the container file system ar
   - has `sudo` in `run`, in a step's `shell` or in job or workflow `defaults`; or has `deploy-`, or `ansible-playbook` without `--syntax-check`, in `run`.
 - Any workflow or template is triggered by `pull_request_target` or `workflow_run`.
 - In `ci.yml`, `pull_request.types` is not `opened`, `synchronize`, `reopened`, `ready_for_review`, or `push` is not `main` only; any job's `if` does not start with the draft check (for `ci-ok`, `always() &&` followed by the draft check); a `make check` target is not run by any job; or a job is missing from the `needs` of `ci-ok`.
-- A job in `release.yml` is not on `ubuntu-latest`, does not check out `main`, or mentions the `dev` branch.
+- A job in `release.yml` is not on `ubuntu-latest`, does not check out `main`, or mentions the `dev` branch; a job that creates the tag or Release (or has a write permission) does not use the `release` environment or is not skipped on a dry run; a job that runs on a dry run references an environment.
 - A third-party action is not pinned to a 40-character commit SHA.
 
 `ci-ok` is the only required check, decided in `scripts/ci_ok.py`: `changes` must succeed, and every job must be success, or skipped on a pull request because its path filter saw no change (only `ansible`, `docs`, `agent-config`, `shell` and `go` have path filters; `test` and `hygiene` always run). **GitHub treats a skipped required check as passed, so `ci-ok` itself uses `always()` and must never be skipped outside a draft; if it were skipped, upstream failures would get through.**

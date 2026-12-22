@@ -2,8 +2,14 @@ name: Release
 
 # Only the main branch is used: run it manually when releasing; it creates a tag and a GitHub
 # Release at the HEAD of main. Steps are in docs/contributing/release.md.
-# Always runs on GitHub-hosted ubuntu-latest: it has contents: write, so it must not run on
+# Always runs on GitHub-hosted ubuntu-latest: publish has contents: write, so it must not run on
 # the shared pool (enforced by tests/test_ci_workflow.py).
+#
+# Two jobs: check (read-only, no environment) runs on every dispatch, including a dry run;
+# publish creates the tag and Release and goes through the release environment, so it waits for
+# a reviewer's approval. A dry run skips publish and never asks for approval. Two jobs instead of
+# a conditional environment name: GitHub does not document what an environment name that
+# evaluates to an empty string does.
 #
 # A person decides the version: this workflow does not derive it from commits, maintain a CHANGELOG, or change the version in pyproject.toml.
 # GitHub generates the release notes automatically from the commits between the previous release and this one.
@@ -38,11 +44,13 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
     steps:
       # Always check out main, whatever ref was selected at trigger time. fetch-depth: 0 is needed to get the existing tags and the full history.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,7 +114,7 @@ jobs:
             if [ "$DRY_RUN" = "true" ]; then
               echo "| mode | dry run, nothing will be created |"
             else
-              echo "| mode | create the tag and Release |"
+              echo "| mode | create the tag and Release after approval in the release environment |"
             fi
             if [ -n "$PREV" ]; then
               echo
@@ -124,12 +132,49 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  publish:
+    needs: check
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The release environment requires a reviewer's approval before this job starts. The approval
+    # can come long after check ran; the tag still goes on the SHA check resolved and showed in
+    # its summary, even if main moved on in the meantime.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # Check again after the approval: a tag created while waiting would otherwise get this
+      # Release attached to it (gh release create reuses an existing tag), and the SHA must still
+      # be in the history of main.
+      - name: Check again before creating
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "::error::Tag $VERSION was created while this run waited for approval. Existing tags are never overwritten."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SHA" HEAD; then
+            echo "::error::$SHA is no longer in the history of main."
+            exit 1
+          fi
+          if [ "$SHA" != "$(git rev-parse HEAD)" ]; then
+            echo "::warning::main moved on while this run waited for approval; the tag still goes on $SHA, the commit in the check summary."
+          fi
+
       - name: Create the tag and Release
-        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-          SHA: ${{ steps.target.outputs.sha }}
+          SHA: ${{ needs.check.outputs.sha }}
         run: |
           set -euo pipefail
           # A version containing - is a prerelease and does not replace the Latest stable release.
