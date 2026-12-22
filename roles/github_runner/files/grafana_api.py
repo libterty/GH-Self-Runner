@@ -25,13 +25,14 @@ never pass through Ansible and no output prints them. Standard library only.
 
 Exit codes: 0 done; 1 not yet (a rule or the dashboard still exists, or the title search does
 not find the folder yet; the caller retries); 2 error (unreachable, unexpected status code, bad
-arguments, no uid given, the fixed uid under another title); 3 a folder still has contents and
-was kept, or other top folders have the title so none was created.
+arguments, no uid or a malformed uid given, the fixed uid under another title); 3 a folder
+still has contents and was kept, or other top folders have the title so none was created.
 """
 
 import base64
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -39,6 +40,8 @@ import urllib.request
 
 OK, WAITING, ERROR, NOT_EMPTY = 0, 1, 2, 3
 TIMEOUT_SECONDS = 15
+# What Grafana accepts as a uid; anything else can only 404, which must not read as "gone"
+UID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 
 
 class ApiError(Exception):
@@ -164,6 +167,12 @@ def alert_rules_gone(args):
     if not uids:
         # With no uid nothing was checked, which must not count as "everything confirmed"
         print("No uid given")
+        return ERROR
+    malformed = [uid for uid in uids if not UID.fullmatch(uid)]
+    if malformed:
+        # Such a uid always returns 404, so querying it would report a rule gone that was never
+        # checked (#89)
+        print("Not a rule uid: " + ", ".join(repr(uid) for uid in malformed))
         return ERROR
     remaining = []
     for uid in uids:

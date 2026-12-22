@@ -23,6 +23,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -239,12 +240,17 @@ def test_the_removal_configmap_follows_the_uids_it_is_given() -> None:
 
 def test_the_uids_to_delete_are_read_from_the_alert_file_not_typed_twice() -> None:
     task = _named(TASKS / "grafana_remove.yml", "Read the alert rule uids from the rule file")
-    expression = task["ansible.builtin.set_fact"]["github_runner_alert_uids"]
-    assert ALERTS_TEMPLATE in expression
+    assert ALERTS_TEMPLATE in task["vars"]["github_runner_alert_file"]
     variables = _vars()
-    found = render_string(expression, **variables, lookup=_lookup(variables))
+    alert_file = yaml.safe_load(render_template("github_runner", ALERTS_TEMPLATE, **variables))
+    # One {{ }} expression and nothing around it, or Ansible keeps it as a string (#89); the type
+    # Ansible really produces is checked by the real run at the end of this file
+    expression = task["ansible.builtin.set_fact"]["github_runner_alert_uids"].strip()
+    assert expression.startswith("{{") and expression.endswith("}}")
+    assert "{{" not in expression[2:] and "{%" not in expression
+    found = jinja_env().compile_expression(expression[2:-2])(github_runner_alert_file=alert_file)
     # Rules in the file first, then the uids under deleteRules (the retired probe rules)
-    assert yaml.safe_load(found) == UIDS
+    assert found == UIDS
 
 
 def test_the_alert_file_and_the_dashboard_folder_follow_the_same_variable() -> None:
@@ -931,6 +937,18 @@ def test_alert_rules_gone_with_no_uid_is_an_error_not_a_pass(
     assert result.returncode == 2
 
 
+@pytest.mark.parametrize("uids", ["[,',c,i", " ['a'", "a b", "x" * 41])
+def test_alert_rules_gone_rejects_what_cannot_be_a_rule_uid(
+    grafana: tuple[FakeGrafana, str], uids: str
+) -> None:
+    """Malformed uids always 404, which would read as "every rule is gone" (#89): an error, and
+    nothing is queried."""
+    state, url = grafana
+    result = _run(url, "alert-rules-gone", uids)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert state.requests == []
+
+
 def test_an_http_error_that_is_not_404_is_an_error_and_not_gone(
     grafana: tuple[FakeGrafana, str],
 ) -> None:
@@ -1197,3 +1215,115 @@ def test_delete_empty_folders_keeps_a_folder_with_content_and_still_deletes_the_
     assert result.returncode == 3, result.stdout + result.stderr
     assert state.deleted == ["def"]
     assert "r1" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# The removal run for real by the pinned ansible-core against the fake Grafana (#89)
+# ---------------------------------------------------------------------------
+
+CORE_VERSION = re.search(
+    r"^ANSIBLE_CORE_VERSION := (\S+)$",
+    (ROLES.parent / "Makefile").read_text(encoding="utf-8"),
+    re.MULTILINE,
+)
+EXAMPLE_HOST_VARS = (
+    ROLES.parent / "inventories" / "local" / "host_vars" / "gh-self-runner-local.example.yml"
+)
+# Stands in for k3s: kubectl exec runs the script that came on stdin with this Python, the way the
+# sidecar's python3 would; reading the Deployment reports both sidecars; deleting a ConfigMap finds
+# none. Anything else is unexpected and fails the run.
+FAKE_K3S = """#!{python}
+import subprocess, sys
+args = sys.argv[1:]
+if args[:3] == ["kubectl", "get", "deployment"]:
+    print({both!r})
+elif args[:2] == ["kubectl", "exec"]:
+    command = args[args.index("--") + 1 :]
+    assert command[:2] == ["python3", "-"], command
+    sys.exit(subprocess.run([sys.executable, "-I", "-", *command[2:]]).returncode)
+elif args[:3] == ["kubectl", "delete", "configmap"]:
+    pass
+else:
+    sys.exit("unexpected k3s " + " ".join(args))
+"""
+
+
+@pytest.fixture(scope="module")
+def uvx() -> str:
+    found = shutil.which("uvx")
+    if found is None:
+        if os.environ.get("CI"):
+            pytest.fail(
+                "uvx is not available on CI, "
+                "so the test that really runs ansible cannot count as passed.",
+                pytrace=False,
+            )
+        pytest.skip("uvx is not available, skipping the test that really runs ansible.")
+    assert CORE_VERSION, "ANSIBLE_CORE_VERSION not found in the Makefile"
+    return found
+
+
+def test_the_real_removal_queries_each_rule_uid_and_keeps_the_uids_a_list(
+    uvx: str, tmp_path: Path, grafana: tuple[FakeGrafana, str]
+) -> None:
+    """ansible-core 2.22 turned the uid template into the string "['a', ...]", so join(',') split
+    it into characters, every lookup 404d and the removal skipped deleteRules (#89). Parsing the
+    rendered value with yaml.safe_load hides that, so the removal runs here in Ansible itself."""
+    state, url = grafana
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    k3s = fake_bin / "k3s"
+    k3s.write_text(FAKE_K3S.format(python=sys.executable, both=BOTH), encoding="utf-8")
+    k3s.chmod(0o755)
+    play = [
+        {
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "tasks": [
+                {
+                    "ansible.builtin.include_role": {
+                        "name": "github_runner",
+                        "tasks_from": "grafana_remove.yml",
+                    }
+                },
+                {
+                    "ansible.builtin.debug": {
+                        "msg": "uids type={{ github_runner_alert_uids | type_debug }}"
+                    }
+                },
+            ],
+        }
+    ]
+    playbook = tmp_path / "play.yml"
+    playbook.write_text(yaml.safe_dump(play), encoding="utf-8")
+    command = [
+        uvx,
+        "--from",
+        f"ansible-core=={CORE_VERSION.group(1) if CORE_VERSION else ''}",
+        "ansible-playbook",
+        str(playbook),
+    ]
+    for group_vars_file in sorted((ROLES.parent / "group_vars" / "all").glob("*.yml")):
+        command += ["-e", f"@{group_vars_file}"]
+    command += ["-e", f"@{EXAMPLE_HOST_VARS}"]
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        "ANSIBLE_ROLES_PATH": str(ROLES),
+        "ANSIBLE_CONFIG": str(tmp_path / "none.cfg"),
+        "ANSIBLE_LOCALHOST_WARNING": "False",
+        "ANSIBLE_NOCOLOR": "1",
+        "GRAFANA_URL": url,
+        "REQ_USERNAME": "admin",
+        "REQ_PASSWORD": PASSWORD,
+    }
+    result = subprocess.run(
+        command, capture_output=True, text=True, check=False, timeout=300, env=env, cwd=tmp_path
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output[-4000:]
+    assert "uids type=list" in output, output[-4000:]
+    queried = [r for r in state.requests if "/alert-rules/" in r]
+    print(f"rule lookups: {len(queried)}, expected: {len(UIDS)}")
+    assert queried == [f"GET /api/v1/provisioning/alert-rules/{uid}" for uid in UIDS]
