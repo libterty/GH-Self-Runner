@@ -298,7 +298,7 @@ v0.4.0 拿掉了探測：原本對每個被服務的 repo 觸發 `ci-probe.yml` 
 
 ## 主機的 k3s 變更之後
 
-有 AppArmor 的主機上，runner Pod 用設定檔 `gh-self-runner-runner`，它是 containerd 預設設定檔的複本，加上兩處改動（[runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)）。k3s 換版本時，這份複本不會自己跟著 containerd 變。在每台有 AppArmor 的主機上，k3s 裝好或升級之後都要做這幾步，共用叢集由別人升級也一樣。沒有 AppArmor 的主機不用做。
+有 AppArmor 的主機上，runner Pod 用設定檔 `gh-self-runner-runner`，它是 containerd 預設設定檔的複本，只改了 signal 規則一處（[runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)）。k3s 換版本時，這份複本不會自己跟著 containerd 變。在每台有 AppArmor 的主機上，k3s 裝好或升級之後都要做這幾步，共用叢集由別人升級也一樣。沒有 AppArmor 的主機不用做。
 
 containerd 是在記憶體裡產生預設設定檔的，主機上沒有任何指令會印出它的規則。這個比對是拿 containerd 在那個版本的原始碼，跟設定檔比。
 
@@ -322,7 +322,7 @@ containerd 是在記憶體裡產生預設設定檔的，主機上沒有任何指
    `https://github.com/containerd/containerd/blob/<tag>/contrib/apparmor/template.go`
 
    規則就是樣板裡的設定檔文字；規則外面的 Go 程式碼不算規則。
-4. 拿這個 repo 的 `roles/github_runner/files/gh-self-runner-runner.apparmor` 跟它比。拿掉兩行本 repo 自己的改動：`signal (send,receive),` 與 `ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,`。其他每一條規則都要一樣。
+4. 拿這個 repo 的 `roles/github_runner/files/gh-self-runner-runner.apparmor` 跟它比。樣板的佔位符換成這個設定檔的名稱（`{{.Name}}`）與 `abi <abi/3.0>,`。本 repo 只改 signal 規則：樣板裡五條 `signal ... peer=...` 換成一條 `signal (send,receive),`。其他每一條規則，包括 `ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,`，都要一樣。
    - 一樣就到第 5 步。
    - 有規則被加、被刪或被改，就開一個 PR 更新檔案，兩行改動要留著。PR 合併後，在 Mac 上跑 `make deploy-runner ENV=<環境>` 載入新設定檔，再到第 5 步。
 5. 重跑[隔離的自我檢查](#跑隔離的自我檢查)，結果必須是 `0 failed`。如果第 4 步改了設定檔，要在部署之後才跑，這樣跑的才是新的設定檔。

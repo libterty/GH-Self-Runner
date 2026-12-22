@@ -2,7 +2,7 @@
 status: "accepted"
 date: 2026-12-22
 outcome: "有 AppArmor 的主機上，runner Pod 用本 repo 提供、部署時載入的 Localhost AppArmor 設定檔 gh-self-runner-runner；部署依主機自動偵測 AppArmor，不設 inventory 開關，其他工作負載的 Pod 都不受影響。"
-notes: "這個設定檔是 containerd 預設設定檔的複本，加上兩處改動，所以有 AppArmor 的主機每次 k3s 換版本都要跟 containerd 的規則比對，共用叢集由別人升級也一樣；這類主機第一次部署時會先套用 admission，再重建 listener，舊 listener 建的 Pod 會被擋下，直到它被換掉；主機上多一個 /etc/apparmor.d/ 底下的檔案與一份載入核心的設定檔。"
+notes: "這個設定檔是 containerd 預設設定檔的複本，只改了 signal 規則一處，所以有 AppArmor 的主機每次 k3s 換版本都要跟 containerd 的規則比對，共用叢集由別人升級也一樣；這類主機第一次部署時會先套用 admission，再重建 listener，舊 listener 建的 Pod 會被擋下，直到它被換掉；主機上多一個 /etc/apparmor.d/ 底下的檔案與一份載入核心的設定檔。"
 ---
 [English](./0007-shipped-apparmor-profile-for-runner-pods.md) | **繁體中文**
 
@@ -35,7 +35,7 @@ notes: "這個設定檔是 containerd 預設設定檔的複本，加上兩處改
 
 選擇的方案：「提供 Localhost 設定檔，有 AppArmor 的主機上才設在 runner Pod 上，部署時自動偵測」，因為它是唯一能修好 kill 子程序這一項、而且只動 runner Pod 的方案，同時在共用池會跑的每種核心上都能用。
 
-* 設定檔 `gh-self-runner-runner` 放在 `roles/github_runner/files/gh-self-runner-runner.apparmor`，安裝成 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）。它的規則是 containerd 的預設設定檔，加上 `signal (send,receive),` 與 `ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,`。
+* 設定檔 `gh-self-runner-runner` 放在 `roles/github_runner/files/gh-self-runner-runner.apparmor`，安裝成 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）。它的規則是 containerd 的預設設定檔（v2.3.7 的 `contrib/apparmor/template.go`，加上 `abi <abi/3.0>,`），只改一處：五條限定 peer 的 `signal` 規則合成一條不限 peer 的 `signal (send,receive),`。
 * 部署依主機判斷：`/sys/kernel/security/lsm` 列有 `apparmor`，而且 `/sys/kernel/security/apparmor/profiles` 存在，就算有 AppArmor。不設 inventory 開關，也不用環境變數；結果寫進 listener 設定的 `appArmorProfile`。
 * admission 依主機決定。有 AppArmor 的主機上，listener 建的 Pod 必須在 Pod 層設定這個設定檔，容器不能設；沒有 AppArmor 的主機上，Pod 與容器都不能設 `appArmorProfile`。兩種情況下，listener 建的 Pod 都不能帶以 `container.apparmor.security.beta.kubernetes.io/` 開頭的 annotation，當作縱深防禦。
 * 有 AppArmor 卻沒有 `apparmor_parser` 的主機，部署在改動任何東西之前就停下來。

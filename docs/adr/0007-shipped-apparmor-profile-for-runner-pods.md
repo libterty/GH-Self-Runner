@@ -2,7 +2,7 @@
 status: "accepted"
 date: 2026-12-22
 outcome: "On a host with AppArmor, runner Pods run under a Localhost AppArmor profile, gh-self-runner-runner, that this repository ships and the deploy loads; the deploy detects AppArmor from the host, so there is no inventory switch and no Pod on any other workload changes."
-notes: "The profile is a copy of containerd's default with two changes, so every k3s version change on an AppArmor host needs a comparison with containerd's rules, including a shared cluster upgraded by someone else; the first deploy on such a host applies admission before the listener is recreated, so Pods of the old listener are rejected until it is replaced; the host keeps one file under /etc/apparmor.d/ and one loaded profile."
+notes: "The profile is a copy of containerd's default with one change (the signal rules), so every k3s version change on an AppArmor host needs a comparison with containerd's rules, including a shared cluster upgraded by someone else; the first deploy on such a host applies admission before the listener is recreated, so Pods of the old listener are rejected until it is replaced; the host keeps one file under /etc/apparmor.d/ and one loaded profile."
 ---
 **English** | [繁體中文](./0007-shipped-apparmor-profile-for-runner-pods.zh-TW.md)
 
@@ -35,7 +35,7 @@ What has to be decided: how runner Pods get an AppArmor profile on hosts that ha
 
 Chosen option: "Ship a Localhost profile, set on runner Pods when the host has AppArmor, detected at deploy time", because it is the only option that fixes the child-kill check while touching runner Pods alone and still works on every kernel the pool runs on.
 
-* The profile `gh-self-runner-runner` is kept in `roles/github_runner/files/gh-self-runner-runner.apparmor` and installed as `/etc/apparmor.d/gh-self-runner-runner` (root, `0644`). Its rules are containerd's default profile plus `signal (send,receive),` and `ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,`.
+* The profile `gh-self-runner-runner` is kept in `roles/github_runner/files/gh-self-runner-runner.apparmor` and installed as `/etc/apparmor.d/gh-self-runner-runner` (root, `0644`). Its rules are containerd's default profile (v2.3.7 `contrib/apparmor/template.go`, with `abi <abi/3.0>,`) with one change: the five peer-restricted `signal` rules become one `signal (send,receive),` without a peer.
 * The deploy decides from the host: the host has AppArmor when `/sys/kernel/security/lsm` lists `apparmor` and `/sys/kernel/security/apparmor/profiles` exists. There is no inventory switch and no environment variable. The result goes to the listener's config key `appArmorProfile`.
 * Admission follows the host. On a host with AppArmor, a Pod created by the listener must set the profile at Pod level and no container may set one. On a host without AppArmor, no Pod or container may set `appArmorProfile`. In both cases, a Pod created by the listener may not carry an annotation that starts with `container.apparmor.security.beta.kubernetes.io/`, as defense in depth.
 * A host with AppArmor but without `apparmor_parser` stops the deploy before it changes anything.

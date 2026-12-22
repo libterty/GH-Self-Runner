@@ -293,12 +293,13 @@ AppArmor is not used because not every kernel has it (the LSMs of the `local` Or
 
 `[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
 
-On a host with AppArmor, runner Pods run under the profile `gh-self-runner-runner`, which this repository ships as `roles/github_runner/files/gh-self-runner-runner.apparmor` and installs as `/etc/apparmor.d/gh-self-runner-runner` (root, `0644`). Its rules are containerd's default profile (`cri-containerd.apparmor.d`) with two changes:
+On a host with AppArmor, runner Pods run under the profile `gh-self-runner-runner`, which this repository ships as `roles/github_runner/files/gh-self-runner-runner.apparmor` and installs as `/etc/apparmor.d/gh-self-runner-runner` (root, `0644`). Its rules are containerd's default profile (`cri-containerd.apparmor.d`, from `contrib/apparmor/template.go` of the containerd version k3s ships; v2.3.7 on the host measured on 2026-12-22) rendered with the name `gh-self-runner-runner` and `abi <abi/3.0>,`, with one change: the five peer-restricted `signal` rules become
 
 ```text
 signal (send,receive),
-ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,
 ```
+
+The `ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,` rule is containerd's own, with this profile's name.
 
 A runner Pod has its own PID namespace, so a signal reaches only processes in that Pod. In a runner job, `/proc/self/attr/current` prints `gh-self-runner-runner (enforce)`. The listener and the reconcile Pod keep containerd's default profile: neither kills child processes.
 

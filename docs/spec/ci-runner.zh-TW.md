@@ -293,12 +293,13 @@ Pod Security `restricted` 只強制執行身分、提權、系統呼叫三列與
 
 `[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
 
-有 AppArmor 的主機上，runner Pod 套用設定檔 `gh-self-runner-runner`。它由這個 repo 提供（`roles/github_runner/files/gh-self-runner-runner.apparmor`），裝成 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）。規則照 containerd 的預設設定檔（`cri-containerd.apparmor.d`），只改兩處：
+有 AppArmor 的主機上，runner Pod 套用設定檔 `gh-self-runner-runner`。它由這個 repo 提供（`roles/github_runner/files/gh-self-runner-runner.apparmor`），裝成 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）。規則照 containerd 的預設設定檔（`cri-containerd.apparmor.d`，來自 k3s 所帶 containerd 版本的 `contrib/apparmor/template.go`；2026-12-22 量到的主機是 v2.3.7），名稱換成 `gh-self-runner-runner`，加上 `abi <abi/3.0>,`，只改一處：五條限定 peer 的 `signal` 規則合成
 
 ```text
 signal (send,receive),
-ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,
 ```
+
+`ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,` 是 containerd 原本就有的規則，只是換成這個設定檔的名稱。
 
 runner Pod 有自己的 PID namespace，信號只送得到同一個 Pod 裡的程序。runner 的 job 裡 `/proc/self/attr/current` 會印出 `gh-self-runner-runner (enforce)`。listener 與對帳的 Pod 仍用 containerd 的預設設定檔：兩者都不會 kill 子程序。
 

@@ -298,7 +298,7 @@ Without a probe PAT the listener still deploys, the reconcile part prints `[SKIP
 
 ## After the host's k3s changes
 
-On a host with AppArmor, runner Pods run under the profile `gh-self-runner-runner`, which is a copy of containerd's default profile with two changes ([Runner Pod AppArmor profile](../spec/ci-runner.md#runner-pod-apparmor-profile)). The copy does not follow containerd by itself when k3s changes version. Do these steps after k3s is installed or upgraded on every host with AppArmor, including when someone else upgrades a shared cluster. A host without AppArmor needs none of them.
+On a host with AppArmor, runner Pods run under the profile `gh-self-runner-runner`, which is a copy of containerd's default profile with one change, the signal rules ([Runner Pod AppArmor profile](../spec/ci-runner.md#runner-pod-apparmor-profile)). The copy does not follow containerd by itself when k3s changes version. Do these steps after k3s is installed or upgraded on every host with AppArmor, including when someone else upgrades a shared cluster. A host without AppArmor needs none of them.
 
 containerd generates the default profile in memory, so no command on the host prints its rules. The check compares the rules in containerd's source at the version k3s runs with the profile file.
 
@@ -322,7 +322,7 @@ containerd generates the default profile in memory, so no command on the host pr
    `https://github.com/containerd/containerd/blob/<tag>/contrib/apparmor/template.go`
 
    The rules are the profile text inside the template. The Go code around them is not part of the rules.
-4. Compare the rules with `roles/github_runner/files/gh-self-runner-runner.apparmor` in this repository. Leave out the two lines that are the pool's own changes, `signal (send,receive),` and `ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,`. Every other rule must match.
+4. Compare the rules with `roles/github_runner/files/gh-self-runner-runner.apparmor` in this repository. Template placeholders become this profile's name (`{{.Name}}`) and `abi <abi/3.0>,`. The pool's only change is the signal rules: the template's five `signal ... peer=...` rules are replaced by one `signal (send,receive),`. Every other rule, including `ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,`, must match.
    - If they match, go to step 5.
    - If a rule was added, removed or changed, open a pull request that updates the file and keeps the two lines. After it is merged, run `make deploy-runner ENV=<env>` on the Mac to load the new profile, then go to step 5.
 5. Rerun the [isolation self-test](#run-the-isolation-self-test). It must end with `0 failed`. If step 4 changed the profile, run it after the deploy, so that the new profile is the one in use.
