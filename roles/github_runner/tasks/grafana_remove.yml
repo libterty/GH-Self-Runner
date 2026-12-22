@@ -9,8 +9,9 @@
 # fail, so reruns are safe).
 #   2. Enter the sidecar container and call the Grafana API to confirm every rule returns 404, with a timeout.
 #   3. Only after confirming, delete the alert ConfigMap, then the dashboard ConfigMap.
-#   4. Wait for the provider to delete the dashboard (disableDelete: false), then delete the now-empty CI folder by title:
-#      if anything is still in it, do not delete it and only warn (not an error).
+#   4. Wait for the provider to delete the dashboard (disableDelete: false), then delete every now-empty CI folder: the one with the
+#      fixed uid and any top folder with the title (earlier versions could leave two, #82). A folder that still holds anything is kept
+#      with a warning (not an error).
 # The API is called inside the alerts sidecar container (files/grafana_api.py is sent over stdin): the monitoring NetworkPolicy only accepts
 # the same namespace,
 # and the Grafana image is distroless. The credentials are the container's own environment variables, never pass through Ansible, and never
@@ -66,7 +67,7 @@
     msg: >-
       [WARNING] --check: the cluster does not exist yet (k3s is not installed or the API does not respond), so it was not checked whether
       Grafana has the CI dashboard and alerts;
-      a real run first deletes the rules, confirms, then deletes the ConfigMaps and the empty {{ github_runner_grafana_folder }} folder.
+      a real run first deletes the rules, confirms, then deletes the ConfigMaps and the empty {{ github_runner_grafana_folder }} folders.
   when: not (kube_cluster_reachable | bool)
 
 # The namespace or the Deployment is missing: nothing is in Grafana, so there is nothing to clean up.
@@ -253,9 +254,9 @@
     - not ansible_check_mode
     - github_runner_grafana_read.stdout.split() | length > 0
 
-# Find the folder by title and delete it only if it is empty; not found counts as done. rc 3 means someone else put something in it: not an
-# error, warn and keep it
-- name: Delete the CI folder when it is empty
+# Every top folder with the fixed uid or the title, each deleted only if it is empty; none found counts as done. rc 3 means a folder still
+# holds something: not an error, warn and keep it
+- name: Delete the empty CI folders
   ansible.builtin.command:
     argv:
       - k3s
@@ -270,25 +271,25 @@
       - --
       - python3
       - "-"
-      - delete-empty-folder
+      - delete-empty-folders
+      - "{{ github_runner_grafana_folder_uid }}"
       - "{{ github_runner_grafana_folder }}"
     stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
   register: github_runner_grafana_folder_deleted
-  # rc 0 prints either "... is already gone" or "... deleted"; rc 3 lists the kept items, whose names may end with anything
-  changed_when: >-
-    github_runner_grafana_folder_deleted.rc == 0
-    and github_runner_grafana_folder_deleted.stdout | trim is match('.* deleted$')
+  # Each deleted folder is one line starting with "Deleted folder "; a kept one starts with "Kept folder " and lists items whose names may
+  # end with anything
+  changed_when: github_runner_grafana_folder_deleted.stdout is search('^Deleted folder ', multiline=True)
   failed_when: github_runner_grafana_folder_deleted.rc not in [0, 3]
   when:
     - kube_cluster_reachable | bool
     - github_runner_grafana_read.stdout.split() | length > 0
 
-- name: Warn that the CI folder was kept
+- name: Warn that a CI folder was kept
   ansible.builtin.debug:
     msg: >-
-      [WARNING] The Grafana folder {{ github_runner_grafana_folder }} still contains other items and was not deleted:
-      {{ github_runner_grafana_folder_deleted.stdout }}. The CI dashboard and alerts have been removed;
-      those items were not put there by this repo, so decide in Grafana whether to keep or delete them.
+      [WARNING] A Grafana folder titled {{ github_runner_grafana_folder }} (or with uid {{ github_runner_grafana_folder_uid }}) still
+      contains other items and was not deleted: {{ github_runner_grafana_folder_deleted.stdout }}
+      The CI dashboard and alerts of the current rule file have been removed; decide in Grafana whether to keep or delete the rest.
   when:
     - kube_cluster_reachable | bool
     - github_runner_grafana_read.stdout.split() | length > 0

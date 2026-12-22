@@ -4,11 +4,89 @@
 # and the sidecar adopts the dashboard ConfigMap with the same name and label, so no second copy appears. Rules created by the old values are
 # still in Grafana's database;
 # the rules applied here use the same uids and are updated in place, with no duplicates.
+# Before the ConfigMaps, the CI folder is created with its fixed uid (github_runner_grafana_folder_uid) and the run waits until Grafana's
+# title search finds it: the dashboard provider and the alert provisioning both look the folder up by title, and without a folder they can
+# find, each could create its own (#82). The API calls run in the alerts sidecar like the removal's (see grafana_remove.yml).
 # Render into a variable first and then hand it to kube's apply.yml (include_role vars are evaluated lazily, and lookup would go looking for
 # the template in kube).
 - name: Render the Grafana dashboard and alert ConfigMaps
   ansible.builtin.set_fact:
     github_runner_grafana_manifest: "{{ lookup('ansible.builtin.template', 'ci-grafana.yaml.j2') }}"
+
+# Under --check on a clean host the cluster cannot be read: the folder tasks below are skipped
+- name: Find out whether the cluster can be read
+  ansible.builtin.include_role:
+    name: kube
+    tasks_from: detect.yml
+
+- name: Create the CI folder with its fixed uid
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - exec
+      - --stdin
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - "deployment/{{ github_runner_grafana_deployment }}"
+      - --container
+      - "{{ github_runner_grafana_alerts_sidecar }}"
+      - --
+      - python3
+      - "-"
+      - ensure-folder
+      - "{{ github_runner_grafana_folder_uid }}"
+      - "{{ github_runner_grafana_folder }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
+  register: github_runner_grafana_folder_ensured
+  # The script prints "Created folder ..." only when it created one; 3 means older folders with the title (next task)
+  changed_when: github_runner_grafana_folder_ensured.stdout is search('^Created folder ', multiline=True)
+  failed_when: github_runner_grafana_folder_ensured.rc not in [0, 3]
+  when:
+    - kube_cluster_reachable | bool
+    - not ansible_check_mode
+
+- name: Stop when Grafana has CI folders from an earlier version
+  ansible.builtin.fail:
+    msg: >-
+      {{ github_runner_grafana_folder_ensured.stdout }}
+      Earlier versions let Grafana create the {{ github_runner_grafana_folder }} folder by title, at times twice (#82); this version
+      uses one folder with the fixed uid {{ github_runner_grafana_folder_uid }}, and a second folder with the same title would leave
+      the dashboard and the alert rules split again. The shared pool is deployed; the CI dashboard and alert rules were not changed.
+      Clear those folders first (docs/operations/troubleshooting.md#observability), then rerun make deploy-runner ENV=<env>.
+  when:
+    - kube_cluster_reachable | bool
+    - not ansible_check_mode
+    - github_runner_grafana_folder_ensured.rc == 3
+
+- name: Wait until Grafana finds the CI folder by its title
+  ansible.builtin.command:
+    argv:
+      - k3s
+      - kubectl
+      - exec
+      - --stdin
+      - --namespace
+      - "{{ lgtm_namespace }}"
+      - "deployment/{{ github_runner_grafana_deployment }}"
+      - --container
+      - "{{ github_runner_grafana_alerts_sidecar }}"
+      - --
+      - python3
+      - "-"
+      - folder-findable
+      - "{{ github_runner_grafana_folder_uid }}"
+      - "{{ github_runner_grafana_folder }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/grafana_api.py') }}"
+  register: github_runner_grafana_folder_found
+  until: github_runner_grafana_folder_found.rc != 1
+  retries: "{{ github_runner_grafana_folder_wait_retries }}"
+  delay: "{{ github_runner_grafana_wait_delay_seconds }}"
+  changed_when: false
+  failed_when: github_runner_grafana_folder_found.rc != 0
+  when:
+    - kube_cluster_reachable | bool
+    - not ansible_check_mode
 
 - name: Apply the Grafana dashboard and alert ConfigMaps
   ansible.builtin.include_role:

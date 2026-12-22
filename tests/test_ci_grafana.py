@@ -5,8 +5,10 @@ What is verified here:
 - the templates of the two ConfigMaps (with labels, content equal to the files in the repo), and on
 removal the one that holds only deleteRules;
 - present: before applying, read-only check that Grafana has both sidecars, and stop if not;
+then create the CI folder with its fixed uid and wait until Grafana finds it by title, so the
+dashboard provider and the alert provisioning (both look the folder up by title) share one folder;
 - absent: delete the rules first, confirm Grafana really has none, only then delete the ConfigMaps,
-then wait for the dashboard to disappear and delete the empty CI folder;
+then wait for the dashboard to disappear and delete every empty CI folder;
 - the API script that runs inside the Grafana container (files/grafana_api.py), run for real against
 a local fake Grafana.
 Deliberately not tested, only verifiable in a deployed environment: kubectl exec into the native
@@ -20,6 +22,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -244,10 +247,27 @@ def test_the_uids_to_delete_are_read_from_the_alert_file_not_typed_twice() -> No
     assert yaml.safe_load(found) == UIDS
 
 
-def test_the_alert_file_and_the_dashboard_folder_are_the_same_folder() -> None:
-    folder = group_vars("github_runner.yml")["github_runner_grafana_folder"]
-    document = yaml.safe_load(render_template("github_runner", ALERTS_TEMPLATE, **_vars()))
-    assert {g["folder"] for g in document["groups"]} == {folder}
+def test_the_alert_file_and_the_dashboard_folder_follow_the_same_variable() -> None:
+    """Both take the folder title from github_runner_grafana_folder: a title typed into the alert
+    file would split the rules from the dashboard as soon as the variable changes (#82)."""
+    runner = group_vars("github_runner.yml")
+    variables = _vars(github_runner_grafana_folder="Pool health")
+    document = yaml.safe_load(render_template("github_runner", ALERTS_TEMPLATE, **variables))
+    assert {g["folder"] for g in document["groups"]} == {"Pool health"}
+    dashboard = _configmaps(github_runner_grafana_folder="Pool health")[
+        runner["github_runner_grafana_dashboard_configmap"]
+    ]
+    assert dashboard["metadata"]["annotations"] == {
+        group_vars("lgtm.yml")["lgtm_grafana_folder_annotation"]: "Pool health",
+    }
+
+
+def test_the_ci_folder_has_a_fixed_uid_that_no_dashboard_uses() -> None:
+    uid = group_vars("github_runner.yml")["github_runner_grafana_folder_uid"]
+    # Grafana accepts at most 40 letters, digits, "-" and "_" in a uid
+    assert re.fullmatch(r"[A-Za-z0-9_-]{1,40}", uid), uid
+    # Grafana's legacy storage keeps folders and dashboards in one table with one uid space
+    assert uid != json.loads(DASHBOARD_FILE.read_text(encoding="utf-8"))["uid"]
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +378,89 @@ def test_the_apply_renders_both_configmaps_first_and_uses_kube() -> None:
     assert names.index(render["name"]) < names.index(apply["name"])
 
 
+APPLY = TASKS / "grafana_apply.yml"
+CREATE_FOLDER = "Create the CI folder with its fixed uid"
+STOP_OLD_FOLDERS = "Stop when Grafana has CI folders from an earlier version"
+WAIT_FOLDER = "Wait until Grafana finds the CI folder by its title"
+FOLDER_ARGS = ["{{ github_runner_grafana_folder_uid }}", "{{ github_runner_grafana_folder }}"]
+
+
+def _script_args(task: Task) -> list[str]:
+    argv = _exec_argv(task)
+    return argv[argv.index("-") + 1 :]
+
+
+def test_the_folder_exists_and_is_found_by_title_before_the_configmaps_are_applied() -> None:
+    """Grafana 13.3.2 looks the folder up by title on both sides: the dashboard provider
+    (foldersFromFilesStructure) and the alert provisioning, whose file format has no folder uid.
+    The lookup goes through the search index, which lags behind a folder just created, so two
+    lookups close together could each create their own CI folder (#82). Creating the folder first
+    with a fixed uid, and waiting until the title search finds it, leaves both one folder to find.
+    """
+    names = _names(APPLY)
+    create = _named(APPLY, CREATE_FOLDER)
+    wait = _named(APPLY, WAIT_FOLDER)
+    assert _script_args(create) == ["ensure-folder", *FOLDER_ARGS]
+    assert _script_args(wait) == ["folder-findable", *FOLDER_ARGS]
+    positions = [
+        names.index(n)
+        for n in (
+            CREATE_FOLDER,
+            STOP_OLD_FOLDERS,
+            WAIT_FOLDER,
+            "Apply the Grafana dashboard and alert ConfigMaps",
+        )
+    ]
+    assert positions == sorted(positions)
+
+
+def test_creating_the_folder_reports_changed_only_when_it_created_one() -> None:
+    create = _named(APPLY, CREATE_FOLDER)
+    changed = jinja_env().compile_expression(create["changed_when"])
+    created = {"rc": 0, "stdout": "Created folder CI (gh-self-runner-ci)"}
+    present = {"rc": 0, "stdout": "Folder CI (gh-self-runner-ci) already exists"}
+    assert changed(**{create["register"]: created})
+    assert not changed(**{create["register"]: present})
+    # 3 means older folders with the same title: the stop task below reports it
+    assert create["failed_when"] == f"{create['register']}.rc not in [0, 3]"
+
+
+def test_the_run_stops_before_the_configmaps_when_older_ci_folders_exist() -> None:
+    """A folder titled CI from an earlier version keeps the title lookups ambiguous: creating ours
+    next to it would add one more, so stop and say which folders to clear."""
+    create = _named(APPLY, CREATE_FOLDER)
+    stop = _named(APPLY, STOP_OLD_FOLDERS)
+    message = stop["ansible.builtin.fail"]["msg"]
+    assert f"{create['register']}.stdout" in message
+    base = {**_vars(), "kube_cluster_reachable": True, "ansible_check_mode": False}
+    assert when_holds(stop, **base, **{create["register"]: {"rc": 3}})
+    assert not when_holds(stop, **base, **{create["register"]: {"rc": 0}})
+    # Under --check the command did not run, so do not look at its result
+    assert not when_holds(stop, **{**base, "ansible_check_mode": True})
+
+
+def test_the_folder_tasks_write_nothing_in_check_mode_or_without_a_cluster() -> None:
+    for name in (CREATE_FOLDER, WAIT_FOLDER):
+        task = _named(APPLY, name)
+        assert "check_mode" not in task, name
+        base = {**_vars(), "kube_cluster_reachable": True, "ansible_check_mode": False}
+        assert when_holds(task, **base), name
+        assert not when_holds(task, **{**base, "ansible_check_mode": True}), name
+        assert not when_holds(task, **{**base, "kube_cluster_reachable": False}), name
+
+
+def test_the_folder_wait_retries_until_found_and_fails_on_errors() -> None:
+    wait = _named(APPLY, WAIT_FOLDER)
+    register = wait["register"]
+    assert wait["until"] == f"{register}.rc != 1"
+    assert wait["failed_when"] == f"{register}.rc != 0"
+    assert wait["changed_when"] is False
+    assert wait["retries"] == "{{ github_runner_grafana_folder_wait_retries }}"
+    assert wait["delay"] == "{{ github_runner_grafana_wait_delay_seconds }}"
+    retries = group_vars("github_runner.yml")["github_runner_grafana_folder_wait_retries"]
+    assert isinstance(retries, int) and retries > 0
+
+
 # ---------------------------------------------------------------------------
 # absent: delete rules, confirm, only then delete the ConfigMaps, then wait for the dashboard and
 # delete the empty folder
@@ -449,7 +552,7 @@ def test_the_removal_runs_in_the_order_delete_confirm_then_remove() -> None:
         "Delete the alert ConfigMap",
         "Delete the dashboard ConfigMap",
         "Wait until Grafana has deleted the dashboard",
-        "Delete the CI folder when it is empty",
+        "Delete the empty CI folders",
     ]
     positions = [names.index(n) for n in order]
     assert positions == sorted(positions)
@@ -481,9 +584,12 @@ def test_every_api_call_goes_through_the_alerts_sidecar_with_the_script_on_stdin
     calls = [t for t in _flow() if "exec" in argv_text(t).split()[:3]]
     print(f"tasks that run in the Grafana container: {[t['name'] for t in calls]}")
     # First query the rules, wait for them to disappear, wait for the dashboard to disappear, delete
-    # the folder
+    # the folders
     assert len(calls) == 4
-    for task in calls:
+    # Deploying: create the folder, then wait until its title finds it
+    applied = [t for t in tasks_in(APPLY) if "exec" in argv_text(t).split()[:3]]
+    assert [t["name"] for t in applied] == [CREATE_FOLDER, WAIT_FOLDER]
+    for task in calls + applied:
         argv = _exec_argv(task)
         assert "--stdin" in argv
         assert argv[argv.index("--namespace") + 1] == "{{ lgtm_namespace }}"
@@ -560,14 +666,14 @@ def test_the_dashboard_uid_is_read_from_the_dashboard_file() -> None:
     assert found.strip() == "ci-runner"
 
 
-def test_the_ci_folder_is_deleted_by_title_only_when_empty_and_a_leftover_only_warns() -> None:
-    delete = _named(REMOVE, "Delete the CI folder when it is empty")
-    argv = _exec_argv(delete)
-    assert argv[argv.index("-") + 1] == "delete-empty-folder"
-    assert argv[argv.index("-") + 2] == "{{ github_runner_grafana_folder }}"
-    # 3 means the folder still has content: not an error, warn and keep it
+def test_every_empty_ci_folder_is_deleted_and_a_leftover_only_warns() -> None:
+    """By the fixed uid and by the title: older versions left folders titled CI with random uids,
+    at times two of them (#82)."""
+    delete = _named(REMOVE, "Delete the empty CI folders")
+    assert _script_args(delete) == ["delete-empty-folders", *FOLDER_ARGS]
+    # 3 means a folder still has content: not an error, warn and keep it
     assert delete["failed_when"] == f"{delete['register']}.rc not in [0, 3]"
-    warn = _named(REMOVE, "Warn that the CI folder was kept")
+    warn = _named(REMOVE, "Warn that a CI folder was kept")
     assert "[WARNING]" in warn["ansible.builtin.debug"]["msg"]
     base = {
         **_vars(),
@@ -670,6 +776,8 @@ def test_no_removal_task_leaks_the_admin_credentials() -> None:
 # ---------------------------------------------------------------------------
 
 PASSWORD = "s3cr3t-not-in-output"
+# The script takes the folder uid as an argument; these tests use their own value
+FOLDER_UID = "fixed-ci"
 
 
 class FakeGrafana:
@@ -684,6 +792,7 @@ class FakeGrafana:
         self.library: list[dict[str, str]] = []
         self.dashboards: set[str] = set()
         self.deleted: list[str] = []
+        self.created: list[dict[str, Any]] = []
         self.requests: list[str] = []
         self.auth_seen: set[str] = set()
         self.fail_auth = False
@@ -743,6 +852,18 @@ def grafana() -> Iterator[tuple[FakeGrafana, str]]:
             if path.startswith("/api/folders/") and method == "DELETE":
                 state.deleted.append(path.rsplit("/", 1)[1])
                 return self._send(200, {"message": "Folder deleted"})
+            if path.startswith("/api/folders/") and method == "GET":
+                uid = path.rsplit("/", 1)[1]
+                for item in state.folders:
+                    if item["uid"] == uid:
+                        return self._send(200, item)
+                return self._send(404, {"message": "folder not found"})
+            if path == "/api/folders" and method == "POST":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length))
+                state.created.append(body)
+                state.folders.append({"uid": body["uid"], "title": body["title"]})
+                return self._send(200, {"uid": body["uid"], "title": body["title"]})
             return self._send(500, {"message": f"unexpected {method} {self.path}"})
 
         def do_GET(self) -> None:
@@ -750,6 +871,9 @@ def grafana() -> Iterator[tuple[FakeGrafana, str]]:
 
         def do_DELETE(self) -> None:
             self._route("DELETE")
+
+        def do_POST(self) -> None:
+            self._route("POST")
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -829,7 +953,7 @@ def test_the_credentials_are_sent_as_basic_auth_and_never_printed(
     results = [
         _run(url, "alert-rules-gone", "x"),
         _run(url, "dashboard-gone", "ci-runner"),
-        _run(url, "delete-empty-folder", "CI"),
+        _run(url, "delete-empty-folders", FOLDER_UID, "CI"),
     ]
     state.fail_auth = True
     results.append(_run(url, "alert-rules-gone", "x"))
@@ -853,7 +977,7 @@ def test_dashboard_gone(grafana: tuple[FakeGrafana, str]) -> None:
 def test_a_missing_folder_is_already_done(grafana: tuple[FakeGrafana, str]) -> None:
     state, url = grafana
     state.folders = [{"uid": "other", "title": "Other"}]
-    result = _run(url, "delete-empty-folder", "CI")
+    result = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
     assert result.returncode == 0
     assert state.deleted == []
 
@@ -863,7 +987,7 @@ def test_an_empty_folder_is_deleted_by_the_uid_found_from_its_exact_title(
 ) -> None:
     state, url = grafana
     state.folders = [{"uid": "ci-ish", "title": "CI-old"}, {"uid": "abc", "title": "CI"}]
-    result = _run(url, "delete-empty-folder", "CI")
+    result = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
     assert result.returncode == 0, result.stdout + result.stderr
     assert state.deleted == ["abc"]
 
@@ -884,7 +1008,7 @@ def test_a_folder_that_still_holds_anything_is_kept(
         "library": [{"uid": "l1", "name": "panel"}],
     }[field]
     setattr(state, field, items)
-    result = _run(url, "delete-empty-folder", "CI")
+    result = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
     assert result.returncode == 3, result.stdout + result.stderr
     assert state.deleted == []
     assert result.stdout.strip(), "it must print what is inside, or the warning is useless"
@@ -895,7 +1019,7 @@ def test_only_an_actual_folder_deletion_reports_changed(grafana: tuple[FakeGrafa
 
     A kept item's name can end with "deleted", so the kept message must not count either.
     """
-    delete = _named(REMOVE, "Delete the CI folder when it is empty")
+    delete = _named(REMOVE, "Delete the empty CI folders")
     changed = jinja_env().compile_expression(delete["changed_when"])
     state, url = grafana
 
@@ -904,17 +1028,17 @@ def test_only_an_actual_folder_deletion_reports_changed(grafana: tuple[FakeGrafa
         return bool(changed(**{delete["register"]: register}))
 
     state.folders = [{"uid": "other", "title": "Other"}]
-    gone = _run(url, "delete-empty-folder", "CI")
+    gone = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
     assert gone.returncode == 0 and not reported(gone), gone.stdout
 
     state.folders = [{"uid": "abc", "title": "CI"}]
     state.search = [{"uid": "d1", "title": "old board deleted", "type": "dash-db"}]
-    kept = _run(url, "delete-empty-folder", "CI")
+    kept = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
     assert kept.returncode == 3 and kept.stdout.strip().endswith("deleted"), kept.stdout
     assert not reported(kept)
 
     state.search = []
-    done = _run(url, "delete-empty-folder", "CI")
+    done = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
     assert done.returncode == 0 and state.deleted == ["abc"]
     assert reported(done), done.stdout
 
@@ -925,7 +1049,7 @@ def test_alert_rules_of_other_folders_do_not_keep_the_folder(
     state, url = grafana
     state.folders = [{"uid": "abc", "title": "CI"}]
     state.rule_objects = [{"uid": "r1", "folderUID": "someone-else"}]
-    assert _run(url, "delete-empty-folder", "CI").returncode == 0
+    assert _run(url, "delete-empty-folders", FOLDER_UID, "CI").returncode == 0
     assert state.deleted == ["abc"]
 
 
@@ -948,7 +1072,7 @@ def test_a_failed_listing_stops_the_folder_deletion(
     state, url = grafana
     state.folders = [{"uid": "abc", "title": "CI"}]
     getattr(state, broken).add(path)
-    result = _run(url, "delete-empty-folder", "CI")
+    result = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
     assert result.returncode == 2, result.stdout + result.stderr
     assert state.deleted == []
 
@@ -957,3 +1081,119 @@ def test_an_unknown_command_is_an_error(grafana: tuple[FakeGrafana, str]) -> Non
     _, url = grafana
     assert _run(url, "frobnicate").returncode == 2
     assert _run(url).returncode == 2
+
+
+# --- the fixed CI folder (#82) ---
+
+
+def test_ensure_folder_creates_the_folder_with_the_fixed_uid(
+    grafana: tuple[FakeGrafana, str],
+) -> None:
+    state, url = grafana
+    state.folders = [{"uid": "other", "title": "Other"}]
+    result = _run(url, "ensure-folder", FOLDER_UID, "CI")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert state.created == [{"uid": FOLDER_UID, "title": "CI"}]
+    assert result.stdout.startswith("Created folder CI")
+
+
+def test_ensure_folder_leaves_an_existing_folder_alone(grafana: tuple[FakeGrafana, str]) -> None:
+    state, url = grafana
+    state.folders = [{"uid": FOLDER_UID, "title": "CI"}]
+    result = _run(url, "ensure-folder", FOLDER_UID, "CI")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert state.created == []
+    assert "Created" not in result.stdout
+
+
+def test_ensure_folder_refuses_the_fixed_uid_under_another_title(
+    grafana: tuple[FakeGrafana, str],
+) -> None:
+    """The alert provisioning finds the folder by title only: under another title it would create
+    a folder of its own."""
+    state, url = grafana
+    state.folders = [{"uid": FOLDER_UID, "title": "Renamed"}]
+    result = _run(url, "ensure-folder", FOLDER_UID, "CI")
+    assert result.returncode == 2
+    assert "Renamed" in result.stdout
+    assert state.created == []
+
+
+@pytest.mark.parametrize("ours_exists", [False, True])
+def test_ensure_folder_stops_when_older_folders_have_the_title(
+    grafana: tuple[FakeGrafana, str], ours_exists: bool
+) -> None:
+    state, url = grafana
+    state.folders = [{"uid": "abc", "title": "CI"}, {"uid": "def", "title": "CI"}]
+    if ours_exists:
+        state.folders.append({"uid": FOLDER_UID, "title": "CI"})
+    result = _run(url, "ensure-folder", FOLDER_UID, "CI")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert state.created == []
+    assert "abc" in result.stdout and "def" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("hits", "found"),
+    [
+        ([{"uid": FOLDER_UID, "title": "CI", "type": "dash-folder"}], True),
+        # The search index does not have the new folder yet
+        ([], False),
+        # A partial match is not the folder
+        ([{"uid": "x", "title": "CI old", "type": "dash-folder"}], False),
+        # A nested folder with the same title takes no part in the lookup of a top folder
+        (
+            [
+                {"uid": FOLDER_UID, "title": "CI", "type": "dash-folder"},
+                {"uid": "n", "title": "CI", "type": "dash-folder", "folderUid": "team"},
+            ],
+            True,
+        ),
+        # Another top folder with the title: the lookup may return either one
+        (
+            [
+                {"uid": FOLDER_UID, "title": "CI", "type": "dash-folder"},
+                {"uid": "abc", "title": "CI", "type": "dash-folder"},
+            ],
+            False,
+        ),
+    ],
+)
+def test_folder_findable_waits_until_the_title_search_returns_only_ours(
+    grafana: tuple[FakeGrafana, str], hits: list[dict[str, Any]], found: bool
+) -> None:
+    state, url = grafana
+    state.search = hits
+    result = _run(url, "folder-findable", FOLDER_UID, "CI")
+    assert result.returncode == (0 if found else 1), result.stdout + result.stderr
+    (search,) = [r for r in state.requests if r.startswith("GET /api/search")]
+    assert "type=dash-folder" in search and "query=CI" in search
+
+
+def test_delete_empty_folders_deletes_every_folder_with_the_title_and_the_fixed_uid(
+    grafana: tuple[FakeGrafana, str],
+) -> None:
+    """Older versions could leave two top folders titled CI (#82): every empty one goes."""
+    state, url = grafana
+    state.folders = [
+        {"uid": "abc", "title": "CI"},
+        {"uid": "other", "title": "Other"},
+        {"uid": "def", "title": "CI"},
+        {"uid": FOLDER_UID, "title": "CI renamed by hand"},
+    ]
+    result = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert state.deleted == ["abc", "def", FOLDER_UID]
+    assert result.stdout.count("Deleted folder ") == 3
+
+
+def test_delete_empty_folders_keeps_a_folder_with_content_and_still_deletes_the_rest(
+    grafana: tuple[FakeGrafana, str],
+) -> None:
+    state, url = grafana
+    state.folders = [{"uid": "abc", "title": "CI"}, {"uid": "def", "title": "CI"}]
+    state.rule_objects = [{"uid": "r1", "folderUID": "abc"}]
+    result = _run(url, "delete-empty-folders", FOLDER_UID, "CI")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert state.deleted == ["def"]
+    assert "r1" in result.stdout
