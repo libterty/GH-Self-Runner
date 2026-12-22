@@ -97,7 +97,7 @@ k3s 裝了但 API 沒回應時，dry-run 當成沒有叢集，只印警告，所
 | --- | --- | --- |
 | `make deploy-k3s ENV=local` | 裝或升 k3s 與這個 repo 的 helm | 打包過 |
 | `make deploy-observability ENV=local` | 裝或升 Loki、Grafana、Alloy | `deploy-k3s` 跑過：它先唯讀確認 k3s Ready、helm 與部署目錄都在，不在就停 |
-| `make deploy-runner ENV=local` | 部署或升級共用池，並把 CI 的 dashboard 與告警規則放進 Grafana | `deploy-observability` 跑過（Grafana 要帶 dashboard 與告警的 sidecar，沒有就在改任何東西之前停下）；PAT 的讀法同[第 3 步：部署](#第-3-步部署) |
+| `make deploy-runner ENV=local` | 部署或升級共用池，並把 CI 的 dashboard 與告警規則放進 Grafana | k3s 連得上，且 Grafana 帶有 dashboard 與告警的 sidecar（例如跑過 `deploy-observability`；沒有就在改任何東西之前停下）。部署目錄由它自己建立，不一定要先跑 `deploy-k3s`；PAT 的讀法同[第 3 步：部署](#第-3-步部署) |
 
 ## 確認已生效
 

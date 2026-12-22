@@ -663,3 +663,85 @@ def test_queue_read_interval_rejects_what_the_alert_cannot_parse(value: str) -> 
     """The "Listener cannot read the queue" threshold is derived from demandInterval in the alert
     template, which only understands <n>s or <n>m."""
     assert not _demand_interval_ok(value)
+
+
+# ---------------------------------------------------------------------------
+# The deploy directories (present.yml writes into them on a host where deploy_k3s.yml never ran)
+# ---------------------------------------------------------------------------
+
+DIRECTORIES_TASK = "Create the deploy directories the runner pool writes to"
+DEPLOY_K3S = ROOT / "deploy_k3s.yml"
+
+
+def _k3s_directories_task() -> Task:
+    matches = [
+        t
+        for play in playbook_plays(DEPLOY_K3S)
+        for t in play.get("pre_tasks", [])
+        if module_of(t) == "ansible.builtin.file"
+    ]
+    assert len(matches) == 1
+    return matches[0]
+
+
+def _is_subsequence(part: list[str], whole: list[str]) -> bool:
+    remaining = iter(whole)
+    return all(entry in remaining for entry in part)
+
+
+def test_present_creates_the_deploy_directories_it_writes_to() -> None:
+    task = _named(TASKS / "present.yml", DIRECTORIES_TASK)
+    reference = _k3s_directories_task()
+    assert module_of(task) == "ansible.builtin.file"
+    file_args = task["ansible.builtin.file"]
+    reference_args = reference["ansible.builtin.file"]
+    assert file_args["state"] == "directory"
+    for key in ("owner", "group", "mode"):
+        assert file_args[key] == reference_args[key], key
+    assert file_args["path"] == "{{ item }}"
+    assert _is_subsequence(task["loop"], reference["loop"])
+    assert task["loop"] == [
+        "{{ infra_deploy_dir }}",
+        "{{ infra_deploy_dir }}/manifests",
+        "{{ infra_deploy_dir }}/airgap",
+        "{{ infra_deploy_dir }}/airgap/images",
+    ]
+
+
+def test_the_deploy_directories_come_after_every_stop_and_before_the_first_write() -> None:
+    names = [t["name"] for t in tasks_in(TASKS / "present.yml")]
+    position = names.index(DIRECTORIES_TASK)
+    for before in (
+        "Stop when there is no listener PAT",
+        "Check that Grafana has the dashboard and alert sidecars",
+    ):
+        assert names.index(before) < position, before
+    for after in (
+        "Import the runner image from the bundle",
+        "Apply the namespace on its own first",
+    ):
+        assert position < names.index(after), after
+
+
+def _written_directories() -> set[str]:
+    """Directories under infra_deploy_dir that the airgap_images and kube roles copy into."""
+    prefix = "{{ infra_deploy_dir }}"
+    dirs: set[str] = set()
+    for path in (
+        ROLES / "airgap_images" / "tasks" / "import.yml",
+        ROLES / "kube" / "tasks" / "apply.yml",
+    ):
+        for task in tasks_in(path):
+            args = task.get("ansible.builtin.copy") or task.get("ansible.builtin.template")
+            if not args or not str(args.get("dest", "")).startswith(prefix):
+                continue
+            dest = str(args["dest"])
+            dirs.add(dest.rsplit("/", 1)[0])
+    return dirs
+
+
+def test_every_directory_the_pool_writes_into_is_created() -> None:
+    written = _written_directories()
+    assert len(written) >= 2, written
+    created = set(_named(TASKS / "present.yml", DIRECTORIES_TASK)["loop"])
+    assert written <= created, written - created

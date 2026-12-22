@@ -82,7 +82,7 @@ GIVEN `bundle/` 有 runner 映像與工具映像，WHEN 管理者跑 `make deplo
 3. 不帶憑證讀 `https://api.github.com/repos/<owner>/<repo>`，回 404 才當成 private。回 200 代表 public；其他狀態碼（含 403 的 rate limit）或連不上也停下，什麼都不部署。
 4. 依序從加密檔、環境變數 `CI_LISTENER_PAT`、不回顯的提示取得 listener 的 PAT。都沒有就停下，叢集與主機都沒有改。
 5. 確認 Grafana 有 dashboard 與告警的 sidecar（唯讀）。沒有就停下，要求先跑 `make deploy-observability`。
-6. 照 `bundle/ci-runner-image` 與 `bundle/ci-tools-image` 的紀錄匯入兩個映像（`roles/airgap_images`，見 [airgap 匯入映像](k3s-host.zh-TW.md#airgap-匯入映像)）。紀錄的內容不符 `<名稱>:<tag>` 的格式就停下，提示重跑 `make deploy-bundle`。
+6. 照 `bundle/ci-runner-image` 與 `bundle/ci-tools-image` 的紀錄匯入兩個映像（`roles/airgap_images`，見 [airgap 匯入映像](k3s-host.zh-TW.md#airgap-匯入映像)）。紀錄的內容不符 `<名稱>:<tag>` 的格式就停下，提示重跑 `make deploy-bundle`。匯入之前，role 會先建立它要寫入的部署目錄（`infra_deploy_dir`、`manifests`、`airgap` 與 `airgap/images`，root 擁有、0700），所以沒跑過 `deploy_k3s.yml` 的主機也能部署；這一步在前面所有停下的檢查之後，因此中途停下時仍不會改動任何東西。
 7. 套用 namespace `ci-runners`（Pod Security enforce、warn、audit 都是 `restricted`），再套用 ResourceQuota、ServiceAccount `ci-runner`、runner 的 NetworkPolicy 與 PriorityClass。
 8. 讀節點的 IPv4 InternalIP，刪掉舊版留在 `ci-runners` 的探測物件（見下方），再套用 listener 與對帳的 NetworkPolicy（`ci-listener-egress`、`ci-reconcile-egress`）。
 9. 套用兩組 admission 規則（ValidatingAdmissionPolicy `ci-runner-pod-template` 與 `ci-listener-secrets`，各帶同名的 Binding）。它們要在 listener 啟動前就生效。
@@ -528,7 +528,7 @@ GitHub 上的 scale set 只能用有 Administration 寫入權限的 token 刪。
 | repo 與 environment 層級都沒有分給這些 repo 的 Actions secret | 每個被服務的 repo 都要成立，部署不檢查 |
 | 改 repo variable、刪 scale set | repo admin |
 | 在 Mac 上跑 `deploy_runner.yml` | 能經 SSH 登入主機、有 sudo 的管理者，加密檔與 vault 密碼在這台 Mac 上 |
-| k3s 已裝好、`bundle/` 有 runner 與工具映像 | `deploy_k3s.yml` 與 `make deploy-bundle` 跑過 |
+| k3s 已裝好、`bundle/` 有 runner 與工具映像 | `deploy_k3s.yml` 與 `make deploy-bundle` 跑過。共用池也可以只跑 `deploy_runner.yml`，部署到已經裝好 k3s（並有 Grafana 與兩個 sidecar）的既有叢集；部署目錄由它自己建立 |
 | 叢集裡可以放能管理 repo runner 的憑證 | 已接受，理由見 [`../adr/`](../adr/README.zh-TW.md) 的 ADR-0003 |
 | listener 的 fine-grained PAT 被 `actions/scaleset` 接受 | 已在 `local` 驗證（見[在 `local` 實際驗證過的](#在-local-實際驗證過的)） |
 

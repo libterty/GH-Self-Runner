@@ -82,7 +82,7 @@ GIVEN `bundle/` holds the runner image and the tools image, WHEN the administrat
 3. `https://api.github.com/repos/<owner>/<repo>` is requested without credentials. A repository counts as private only if it answers 404. A 200 means public; any other status (including a 403 rate limit) or no connection also stops the run, and nothing is deployed.
 4. The listener PAT is taken from the vault file, the environment variable `CI_LISTENER_PAT`, or a prompt without echo, in that order. If there is none, the run stops; neither the cluster nor the host has been changed.
 5. Grafana is checked for the dashboard and alert sidecars (read-only). If they are missing, the run stops and asks for `make deploy-observability`.
-6. The two images are imported from the records in `bundle/ci-runner-image` and `bundle/ci-tools-image` (`roles/airgap_images`; see [the airgap image import](k3s-host.md#airgap-image-import)). If a record does not match the `<name>:<tag>` format, the run stops and tells you to rerun `make deploy-bundle`.
+6. The two images are imported from the records in `bundle/ci-runner-image` and `bundle/ci-tools-image` (`roles/airgap_images`; see [the airgap image import](k3s-host.md#airgap-image-import)). If a record does not match the `<name>:<tag>` format, the run stops and tells you to rerun `make deploy-bundle`. Just before the import, the role creates the deploy directories it writes to (`infra_deploy_dir`, `manifests`, `airgap` and `airgap/images`, root, mode 0700), so a host where `deploy_k3s.yml` never ran works too; this is after every stop above, so a stopped run still changes nothing.
 7. The namespace `ci-runners` is applied (Pod Security enforce, warn and audit all `restricted`), then the ResourceQuota, the ServiceAccount `ci-runner`, the runner NetworkPolicy and the PriorityClass.
 8. The node's IPv4 InternalIP is read, the probe objects of earlier versions are deleted from `ci-runners` (see below), and the listener and reconcile NetworkPolicies (`ci-listener-egress`, `ci-reconcile-egress`) are applied.
 9. The two admission rules are applied (ValidatingAdmissionPolicy `ci-runner-pod-template` and `ci-listener-secrets`, each with a Binding of the same name). They must be in force before the listener starts.
@@ -528,7 +528,7 @@ The values that shape the pool live in `group_vars/all/github_runner.yml` (defau
 | No Actions secret at repository or environment level is available to these repositories | Must hold for every served repository; deployment does not check it |
 | Changing repository variables, deleting scale sets | Repository admin |
 | Running `deploy_runner.yml` on the Mac | An administrator who can SSH into the host and has sudo, with the vault file and the vault password on that Mac |
-| k3s is installed and `bundle/` has the runner and tools images | `deploy_k3s.yml` and `make deploy-bundle` have run |
+| k3s is installed and `bundle/` has the runner and tools images | `deploy_k3s.yml` and `make deploy-bundle` have run. The pool can also go onto an existing cluster where k3s is installed (with Grafana and its two sidecars) by running only `deploy_runner.yml`; it creates its own deploy directories |
 | Credentials that can manage repository runners may be stored in the cluster | Accepted; the reasons are in ADR-0003 under [`../adr/`](../adr/) |
 | `actions/scaleset` accepts fine-grained PATs for the listener | Verified on `local` (see [Verified on `local`](#verified-on-local)) |
 
