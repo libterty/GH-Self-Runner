@@ -14,7 +14,7 @@
 |---|---|---|
 | 1 | 確認 `main` 的 CI 是綠的，本機的 `main` 跑過 `make check` | [發版前檢查](#發版前檢查)第 1、2 步 |
 | 2 | 列出這次要發的變更，寫成 release 說明 | [發版前檢查](#發版前檢查)第 3、4 步 |
-| 3 | 試算版號，再帶著試算時的 SHA 正式打 tag | [打 tag](#打-tag) |
+| 3 | 試算版號，再帶著試算時的 SHA 正式打 tag，並在 `release` environment 核准 | [打 tag](#打-tag) |
 
 發錯版號見[發錯版號](#發錯版號)；查某個改動從哪一版開始見[查某個改動從哪一版開始](#查某個改動從哪一版開始)。
 
@@ -29,7 +29,7 @@
 | 功能分支（`feat/…`、`fix/…`、`docs/…`） | 一個變更一支 | PR 回 `main`，**squash merge** |
 | `main` | 下一版與每個已發的版本 | 只接受功能分支的 PR，不直接 push |
 
-發版就是在 `main` 的某個 commit 上打 tag。`release.yml` 一律 checkout `main`，把 tag 打在當下 `main` 的 HEAD。
+發版就是在 `main` 的某個 commit 上打 tag。`release.yml` 一律 checkout `main`，把 tag 打在 `check` job 執行當下 `main` 的 HEAD。
 
 ---
 
@@ -90,6 +90,12 @@
 
    試算之後有人合併進 `main` 的話，`main` 的 HEAD 對不上，workflow 會直接失敗，tag 不會打在沒人看過的 commit 上。
 
+3. 核准這次 run。`check` job 先跑，寫出跟試算一樣的 summary。負責建立 tag 與 Release 的 `publish` job 用的是 `release` environment（required reviewer 是 `libterty`），所以會停在 **Waiting for review**。到 Actions 頁面打開這次 run（`gh run view <run id> --web`），看過 `check` 的 summary 後，按 **Review deployments**，勾 `release`，再按 **Approve and deploy**。要中止就按 **Reject**，什麼都不會建立。
+
+   試算（`dry_run=true`）會跳過 `publish`，不需要核准。tag 打在 `check` 解析出來的 SHA；等待核准期間就算有人合併進 `main`，`publish` 也只會發出警告。等待核准時這次 run 佔著 `release` 這個 concurrency group：之後的 dispatch（試算也一樣）都會排在它後面，而且排隊中的只會留最新的一筆。
+
+   注意：核准是靠 repo 的設定，不是 workflow 本身。`release` environment 不存在的話，GitHub 會在第一次使用時自動建立一個沒有任何保護規則的 environment，`publish` 就會不經核准直接執行。這個 environment 要把 `libterty` 設成 required reviewer、關閉「Prevent self-review」（發起 run 和核准的都是同一位 maintainer），並且只允許從 `main` 分支部署。用 `gh api repos/libterty/GH-Self-Runner/environments/release` 檢查。
+
 完成後 `gh release view vX.Y.Z` 會顯示 tag、指向的 commit 與自動產生的 release notes。把[發版前檢查](#發版前檢查)第 4 步寫好的清單用 `gh release edit vX.Y.Z --notes-file <檔案>` 換上去，或在網頁上編輯。
 
 版號格式是 `v<major>.<minor>.<patch>`，可以加 `-rc.1` 這類 prerelease 後綴；帶後綴的會標成 prerelease，不會蓋掉 Latest。版號由人決定，workflow 不會從 commit 推算。
@@ -142,4 +148,4 @@ done
 | 不要 | 直接 push 到 `main` |
 | 不要 | 用分支名當 tag 的目標；workflow 會先解析成 commit SHA，試算到打 tag 之間有人合併也移不動它 |
 | 不要 | 在 `main` 最新一次 push 的 CI 還沒跑完或是紅的時候發版 |
-| 要 | 每次打 tag 前都先取得同意：所有人都看得到 |
+| 要 | 每次打 tag 前都先取得同意：所有人都看得到。`release` environment 會強制這件事：沒有人核准，`publish` 就不會開始 |

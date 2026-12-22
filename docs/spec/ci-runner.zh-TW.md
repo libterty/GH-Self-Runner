@@ -389,7 +389,7 @@ listener 與對帳各有自己的 NetworkPolicy，不受上面這條影響：
   - `run`、step 的 `shell` 或 job 與 workflow 的 `defaults` 裡出現 `sudo`；或 `run` 裡出現 `deploy-`，或不帶 `--syntax-check` 的 `ansible-playbook`。
 - 任何 workflow 或範本的觸發條件有 `pull_request_target` 或 `workflow_run`。
 - `ci.yml` 的 `pull_request.types` 不是 `opened`、`synchronize`、`reopened`、`ready_for_review`，或 `push` 不是只有 `main`；任一 job 的 `if` 不是以 draft 判斷開頭（`ci-ok` 是 `always() &&` 後面接 draft 判斷）；`make check` 有某個 target 沒有 job 在跑；`ci-ok` 的 `needs` 少了某個 job。
-- `release.yml` 的 job 不在 `ubuntu-latest`、沒有 checkout `main`，或提到 `dev` 分支。
+- `release.yml` 的 job 不在 `ubuntu-latest`、沒有 checkout `main`，或提到 `dev` 分支；建立 tag 或 Release（或有 write 權限）的 job 沒有用 `release` environment，或試算時沒有被跳過；試算時會跑的 job 引用了 environment。
 - 第三方 action 沒有釘 40 碼的 commit SHA。
 
 `ci-ok` 是唯一的 required check，判定在 `scripts/ci_ok.py`：`changes` 必須成功；每個 job 是 success，或在 PR 上因 path filter 判定沒變而 skipped（只有 `ansible`、`docs`、`agent-config`、`shell`、`go` 有 path filter；`test` 與 `hygiene` 每次都要跑）。**GitHub 把 skipped 的 required check 當成通過，所以 `ci-ok` 本身用 `always()`，非 draft 時絕不能被跳過；它若被跳過，上游的失敗就攔不住。**

@@ -14,7 +14,7 @@ The whole flow:
 |---|---|---|
 | 1 | Confirm the CI on `main` is green and `make check` passes on your local `main` | [Check before releasing](#check-before-releasing), steps 1 and 2 |
 | 2 | List the changes in this release and write the release notes | [Check before releasing](#check-before-releasing), steps 3 and 4 |
-| 3 | Dry-run the version, then create the tag with the SHA from the dry run | [Create the tag](#create-the-tag) |
+| 3 | Dry-run the version, then create the tag with the SHA from the dry run and approve it in the `release` environment | [Create the tag](#create-the-tag) |
 
 A wrong version is in [Fix a wrong version](#fix-a-wrong-version); finding where a change first shipped is in [Find the first release that contains a change](#find-the-first-release-that-contains-a-change).
 
@@ -29,7 +29,7 @@ A wrong version is in [Fix a wrong version](#fix-a-wrong-version); finding where
 | Feature branches (`feat/…`, `fix/…`, `docs/…`) | One change each | Pull request into `main`, **squash merge** |
 | `main` | The next release and every released version | Takes only pull requests from feature branches, never a direct push |
 
-A release is a tag on one commit of `main`. `release.yml` always checks out `main` and tags the HEAD of `main` at that moment.
+A release is a tag on one commit of `main`. `release.yml` always checks out `main` and tags the HEAD of `main` at the moment its `check` job runs.
 
 ---
 
@@ -90,6 +90,12 @@ A release is a tag on one commit of `main`. `release.yml` always checks out `mai
 
    If someone merged into `main` after the dry run, the HEAD of `main` no longer matches and the workflow fails, so the tag never lands on a commit nobody has looked at.
 
+3. Approve the run. The `check` job runs first and writes the same summary as the dry run. The `publish` job, which creates the tag and the Release, then stops at **Waiting for review** because it uses the `release` environment, whose required reviewer is `libterty`. Open the run on the Actions page (`gh run view <run id> --web`), check the summary of `check`, then choose **Review deployments**, tick `release` and choose **Approve and deploy**. Choose **Reject** instead to stop: nothing is created.
+
+   The dry run (`dry_run=true`) skips `publish`, so it never waits for approval. The tag goes on the SHA that `check` resolved, even if someone merges into `main` while the run waits; `publish` only warns about it. While a run waits for approval it holds the `release` concurrency group: a later dispatch, a dry run included, waits behind it, and GitHub keeps only the newest of those waiting dispatches.
+
+   Note: the approval comes from the repository setting, not from the workflow. If the `release` environment is missing, GitHub creates it on first use with no protection rules and `publish` runs without approval. The environment needs `libterty` as required reviewer, "Prevent self-review" off (the maintainer both starts and approves the run), and deployments allowed only from the `main` branch. Check it with `gh api repos/libterty/GH-Self-Runner/environments/release`.
+
 When it finishes, `gh release view vX.Y.Z` shows the tag, the commit it points at, and the generated release notes. Replace the notes with the list from step 4 of [Check before releasing](#check-before-releasing), using `gh release edit vX.Y.Z --notes-file <file>` or the web page.
 
 The version format is `v<major>.<minor>.<patch>`, optionally with a prerelease suffix such as `-rc.1`. A version with a suffix is marked as a prerelease and does not replace Latest. A person decides the version; the workflow does not derive it from the commits.
@@ -142,4 +148,4 @@ The tag where the number goes from 0 to non-zero is the first release with that 
 | Do not | Push to `main` directly |
 | Do not | Use a branch name as the tag target; the workflow resolves it to a commit SHA first, so a merge between the dry run and the tag cannot move it |
 | Do not | Release while the CI of the latest push to `main` is still running or red |
-| Do | Get approval every time before you create a tag: it is visible to everyone |
+| Do | Get approval every time before you create a tag: it is visible to everyone. The `release` environment enforces it: `publish` does not start until a reviewer approves |
