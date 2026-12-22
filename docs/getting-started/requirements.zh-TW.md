@@ -35,8 +35,11 @@ make doctor
 | `python3` | Ansible 的模組，以及裝觀測元件前的磁碟檢查 | 停在第一個需要 Python 的 task |
 | cgroup v2 | kubelet 的 Memory QoS | 不會寫入 `memory.high` |
 | 能往外連 `api.github.com` | `deploy_runner.yml` 的 private 檢查；listener 與對帳也只往外連 GitHub | 停在那個檢查 |
+| 固定的 IPv4 位址（靜態位址或 DHCP 保留），或位址換了之後重跑 `make deploy-runner` | 部署會把節點的 IPv4 位址寫進 listener 的 NetworkPolicy 與 `kubeletUrl` | 換了位址不會有地方報錯。listener 讀不到節點使用率，只開 `capacityMin` 個 runner；可能完全建不出 runner Pod（未實測）。見 [`troubleshooting.zh-TW.md`](../operations/troubleshooting.zh-TW.md#ci-排隊或並行數不對) |
 | 架構跟 `host_arch` 一致 | preflight 比對主機實際的架構與 `host_arch`（預設 `amd64`，`local` 設成 `arm64`） | preflight 停下並印出兩個值 |
 | 放觀測資料的磁碟空間 | local-path 目錄所在的檔案系統至少要剩 `lgtm_min_free_gb` GB（預設 25，`local` 設成 10） | 裝 Loki 與 Grafana 之前就停 |
+
+`local` 的機器是由 OrbStack 用 DHCP 配位址（在機器上跑 `ip -4 addr show eth0`，位址會標 `dynamic`），所以固定位址那一列對它也適用。
 
 `inventories/local/group_vars/local.yml` 的數字是照 Phase 0 量到的機器算的：8 核、約 8 GiB 記憶體、約 17 GiB 可用磁碟，放得下 2 個 runner。機器比這小就要重算。主機完整的前提見 [`../spec/k3s-host.zh-TW.md`](../spec/k3s-host.zh-TW.md#主機要先有的東西)。
 

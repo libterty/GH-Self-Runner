@@ -248,6 +248,7 @@ The real `hosts.yml` and `host_vars/<host>.yml` are not under version control (`
 | sudo (Ansible `become`) | Every `deploy_*.yml` | Add `ANSIBLE_ARGS=-K` when it asks for a password |
 | cgroup v2 | Memory QoS | `memory.high` is not written |
 | Outbound access to `api.github.com` | The private-repository check in `deploy_runner.yml`; see [`ci-runner.md`](ci-runner.md#deployment-and-registration) | Stops at that check |
+| A stable IPv4 address, or rerun `make deploy-runner` after it changes | `deploy_runner.yml` reads the node's IPv4 InternalIP once and writes it into the NetworkPolicy `ci-listener-egress` (`<node IP>/32`, ports 6443 and 10250) and the listener's `kubeletUrl`; see [`ci-runner.md`](ci-runner.md#runner-pod-network) | **Nothing reports the change: the listener keeps running with the old address, cannot read node usage and starts only `capacityMin` runners (`usage_ok: false`).** Its calls to the kube API are probably blocked too, so runner Pods may not be created at all (Not verified; how to confirm is in [`troubleshooting.md`](../operations/troubleshooting.md#queueing-or-wrong-concurrency)) |
 
 On the Mac: skopeo, docker with buildx and helm (for bundling), and uv (`make deploy-*` runs the pinned ansible-core 2.22.1 with `uvx`). `make doctor` lists what is missing.
 
