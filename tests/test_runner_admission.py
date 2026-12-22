@@ -92,6 +92,19 @@ def _legal_pod() -> Doc:
     }
 
 
+PROFILE = "gh-self-runner-runner"
+WITH_PROFILE = {"github_runner_apparmor_profile": PROFILE}
+APPARMOR_ANNOTATION = "container.apparmor.security.beta.kubernetes.io/runner"
+LOCALHOST_PROFILE = {"type": "Localhost", "localhostProfile": PROFILE}
+
+
+def _legal_pod_with_profile() -> Doc:
+    """The baseline Pod of a host with the AppArmor profile: Pod-level Localhost profile."""
+    pod = copy.deepcopy(_legal_pod())
+    pod["spec"]["securityContext"]["appArmorProfile"] = dict(LOCALHOST_PROFILE)
+    return pod
+
+
 def _mutated(change: Any) -> Doc:
     pod = copy.deepcopy(_legal_pod())
     change(pod)
@@ -506,6 +519,9 @@ def test_every_guarded_field_uses_has_before_reading() -> None:
 
 POD_GO = ROOT / "ci-scheduler" / "internal" / "kube" / "pod.go"
 GOLDEN = ROOT / "ci-scheduler" / "internal" / "kube" / "testdata" / "runner-pod.golden.json"
+GOLDEN_APPARMOR = (
+    ROOT / "ci-scheduler" / "internal" / "kube" / "testdata" / "runner-pod-apparmor.golden.json"
+)
 
 
 def _pod_go_consts() -> dict[str, str]:
@@ -611,3 +627,170 @@ def test_the_runner_network_policy_selects_the_pod_the_listener_builds() -> None
     labels = _golden_pod()["metadata"]["labels"]
     assert selector
     assert {k: labels.get(k) for k in selector} == selector
+
+
+# ---------------------------------------------------------------------------
+# AppArmor (docs/prd/2026-12-22-apparmor-profile-for-runner-pods.md)
+# ---------------------------------------------------------------------------
+
+
+def _with_profile_pod(change: Any) -> Doc:
+    pod = _legal_pod_with_profile()
+    change(pod)
+    return pod
+
+
+def _pod_profile(value: Any) -> Any:
+    def change(pod: Doc) -> None:
+        if value is None:
+            pod["spec"]["securityContext"].pop("appArmorProfile", None)
+        else:
+            pod["spec"]["securityContext"]["appArmorProfile"] = value
+
+    return change
+
+
+def _container_profile(value: Any) -> Any:
+    def change(pod: Doc) -> None:
+        pod["spec"]["containers"][0]["securityContext"]["appArmorProfile"] = value
+
+    return change
+
+
+def _init_profile(value: Any) -> Any:
+    return _init_container(securityContext={"appArmorProfile": value})
+
+
+def _annotation(value: str) -> Any:
+    def change(pod: Doc) -> None:
+        pod["metadata"].setdefault("annotations", {})[APPARMOR_ANNOTATION] = value
+
+    return change
+
+
+WITH_PROFILE_DENIED = [
+    ("no appArmorProfile", _pod_profile(None), "Pod-level securityContext.appArmorProfile"),
+    (
+        "no securityContext",
+        lambda p: p["spec"].pop("securityContext"),
+        "Pod-level securityContext.appArmorProfile",
+    ),
+    (
+        "Unconfined",
+        _pod_profile({"type": "Unconfined"}),
+        "Pod-level securityContext.appArmorProfile",
+    ),
+    (
+        "RuntimeDefault",
+        _pod_profile({"type": "RuntimeDefault"}),
+        "Pod-level securityContext.appArmorProfile",
+    ),
+    (
+        "Localhost other",
+        _pod_profile({"type": "Localhost", "localhostProfile": "other"}),
+        "Pod-level securityContext.appArmorProfile",
+    ),
+    (
+        "Localhost without localhostProfile",
+        _pod_profile({"type": "Localhost"}),
+        "Pod-level securityContext.appArmorProfile",
+    ),
+    (
+        "Localhost with a longer name",
+        _pod_profile({"type": "Localhost", "localhostProfile": PROFILE + "-x"}),
+        "Pod-level securityContext.appArmorProfile",
+    ),
+    ("container sets Localhost", _container_profile(LOCALHOST_PROFILE), "container"),
+    ("container sets RuntimeDefault", _container_profile({"type": "RuntimeDefault"}), "container"),
+    ("initContainer sets Localhost", _init_profile(LOCALHOST_PROFILE), "container"),
+    ("initContainer sets Unconfined", _init_profile({"type": "Unconfined"}), "container"),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "change", "expected"), WITH_PROFILE_DENIED, ids=[d[0] for d in WITH_PROFILE_DENIED]
+)
+def test_with_a_profile_the_pod_must_use_exactly_that_profile(
+    label: str, change: Any, expected: str
+) -> None:
+    failed = _failed_messages(_with_profile_pod(change), **WITH_PROFILE)
+    assert any(expected in m and "appArmorProfile" in m for m in failed), (label, failed)
+
+
+WITHOUT_PROFILE_DENIED = [
+    ("Pod sets Localhost", _pod_profile(LOCALHOST_PROFILE)),
+    ("Pod sets RuntimeDefault", _pod_profile({"type": "RuntimeDefault"})),
+    ("Pod sets Unconfined", _pod_profile({"type": "Unconfined"})),
+    ("container sets Localhost", _container_profile(LOCALHOST_PROFILE)),
+    ("container sets Unconfined", _container_profile({"type": "Unconfined"})),
+    ("initContainer sets Localhost", _init_profile(LOCALHOST_PROFILE)),
+    ("initContainer sets RuntimeDefault", _init_profile({"type": "RuntimeDefault"})),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "change"), WITHOUT_PROFILE_DENIED, ids=[d[0] for d in WITHOUT_PROFILE_DENIED]
+)
+def test_without_a_profile_no_apparmor_field_is_allowed(label: str, change: Any) -> None:
+    failed = _failed_messages(_mutated(change))
+    assert any("appArmorProfile" in m and "must not" in m for m in failed), (label, failed)
+
+
+@pytest.mark.parametrize("overrides", [{}, WITH_PROFILE], ids=["no profile", "with profile"])
+@pytest.mark.parametrize("value", ["localhost/x", "unconfined", "runtime/default"])
+def test_the_beta_apparmor_annotation_is_always_denied(
+    overrides: dict[str, Any], value: str
+) -> None:
+    base = _legal_pod_with_profile() if overrides else _legal_pod()
+    _annotation(value)(base)
+    failed = _failed_messages(base, **overrides)
+    assert any("container.apparmor.security.beta.kubernetes.io/" in m for m in failed), failed
+
+
+def test_other_annotations_are_still_allowed() -> None:
+    pod = _legal_pod()
+    pod["metadata"]["annotations"] = {
+        "gh-self-runner/job-repo": "x/y",
+        "apparmor.example/other": "1",
+    }
+    assert _failed_messages(pod) == []
+    pod = _legal_pod_with_profile()
+    pod["metadata"]["annotations"] = {"gh-self-runner/job-repo": "x/y"}
+    assert _failed_messages(pod, **WITH_PROFILE) == []
+
+
+def test_the_legal_pods_pass_with_their_own_render_only() -> None:
+    assert _failed_messages(_legal_pod()) == []
+    assert _failed_messages(_legal_pod_with_profile(), **WITH_PROFILE) == []
+    assert _failed_messages(_legal_pod_with_profile()) != []
+    assert _failed_messages(_legal_pod(), **WITH_PROFILE) != []
+
+
+def test_the_go_goldens_pass_only_the_matching_admission_render() -> None:
+    plain = _golden_pod()
+    profiled = json.loads(GOLDEN_APPARMOR.read_text(encoding="utf-8"))["pod"]
+    image = plain["spec"]["containers"][0]["image"]
+    assert _failed_messages(plain, github_runner_image=image) == []
+    assert _failed_messages(profiled, github_runner_image=image, **WITH_PROFILE) == []
+    assert _failed_messages(profiled, github_runner_image=image) != []
+    assert _failed_messages(plain, github_runner_image=image, **WITH_PROFILE) != []
+    assert profiled["spec"]["securityContext"]["appArmorProfile"] == LOCALHOST_PROFILE
+
+
+def test_the_apparmor_paths_use_has_before_reading() -> None:
+    plain = " ".join(v["expression"] for v in _policy()["spec"]["validations"])
+    profiled = " ".join(v["expression"] for v in _policy(**WITH_PROFILE)["spec"]["validations"])
+    for text, paths in (
+        (plain, ["object.metadata.annotations", "object.spec.securityContext.appArmorProfile"]),
+        (
+            profiled,
+            [
+                "object.metadata.annotations",
+                "object.spec.securityContext.appArmorProfile",
+                "object.spec.securityContext.appArmorProfile.localhostProfile",
+            ],
+        ),
+        (plain + profiled, ["c.securityContext.appArmorProfile"]),
+    ):
+        for path in paths:
+            assert re.search(rf"has\({re.escape(path)}\)", text), path
