@@ -24,12 +24,28 @@
 # The rule uids (the rules in the file, then the retired ones under deleteRules) and the dashboard uid are read from the repo's files
 # rather than written a second time;
 # the three set_fact tasks come first: kube's apply.yml must be rendered into variables first (tests/test_include_role.py)
+# The uid list must be one {{ }} expression: ansible-core 2.19 and later keep its type only then. A {% set %} before it makes the value
+# the string "['a', 'b']", join(',') splits that into characters, every lookup returns 404 and the rules are never deleted (#89).
 - name: Read the alert rule uids from the rule file
   ansible.builtin.set_fact:
     github_runner_alert_uids: >-
-      {% set alert_file = lookup('ansible.builtin.template', 'ci-runner-alerts.yaml.j2') | from_yaml %}
-      {{ (alert_file.groups | map(attribute='rules') | flatten | map(attribute='uid') | list)
-         + (alert_file.deleteRules | default([]) | map(attribute='uid') | list) }}
+      {{ (github_runner_alert_file.groups | map(attribute='rules') | flatten | map(attribute='uid') | list)
+         + (github_runner_alert_file.deleteRules | default([]) | map(attribute='uid') | list) }}
+  vars:
+    github_runner_alert_file: "{{ lookup('ansible.builtin.template', 'ci-runner-alerts.yaml.j2') | from_yaml }}"
+
+# A uid list that is not a list of uids would make the check below query the wrong paths, get 404 and conclude the rules are gone
+- name: Check that the alert rule uids are a list of uids
+  ansible.builtin.assert:
+    that:
+      - github_runner_alert_uids is not string
+      - github_runner_alert_uids is sequence
+      - github_runner_alert_uids | length > 0
+      - github_runner_alert_uids | select('match', '^[A-Za-z0-9_-]{1,40}$') | list | length == github_runner_alert_uids | length
+    fail_msg: >-
+      The alert rule uids read from ci-runner-alerts.yaml.j2 are not a list of Grafana uids
+      ({{ github_runner_alert_uids | type_debug }}: {{ github_runner_alert_uids }}), so the removal cannot check which rules remain.
+    quiet: true
 
 - name: Read the dashboard uid from the dashboard file
   ansible.builtin.set_fact:

@@ -205,7 +205,7 @@ dashboard 與告警規則的生命週期由 `roles/github_runner` 管，跟共�
 1. 先在告警 sidecar 裡問 Grafana 這些規則還在不在（唯讀，`--check` 也會查）。uid 是規則群組裡的八條規則，加上規則檔最上層 `deleteRules` 列的兩個舊探測 uid；部署後兩個舊 uid 已經不在，算是已刪除。都沒了（例如重跑移除）就跳過第 2、3 步，不再建一份只有 `deleteRules` 的 ConfigMap 又刪掉，所以第二次跑是 `changed=0`。
 2. 把告警 ConfigMap 換成只有 `deleteRules`（`apiVersion: 1`、第 1 步的十個 uid、`orgId: 1`）的那一份。名稱、label、資料鍵都不變，sidecar 換掉同一個檔案並 reload，Grafana 就刪掉規則。**Grafana 在檔案消失時不會刪 provisioning 建的規則，只有 `deleteRules` 會刪。** 刪不存在的規則不會失敗。uid 從規則檔讀，不另外寫一份。
 
-3. 在告警 sidecar 裡打 Grafana 的 API，確認每條規則的 `GET /api/v1/provisioning/alert-rules/<uid>` 都回 404。還有規則在就每 5 秒重試，最多 24 次（2 分鐘），之後失敗。
+3. 在告警 sidecar 裡打 Grafana 的 API，確認每條規則的 `GET /api/v1/provisioning/alert-rules/<uid>` 都回 404。還有規則在就每 5 秒重試，最多 24 次（2 分鐘），之後失敗。格式不對的 uid 一定回 404，所以從規則檔讀出的 uid 如果不是非空的 Grafana uid 清單（英數字、`-`、`_`，最多 40 個字元），移除會在步驟 1 之前直接報錯停下；腳本本身也會拒絕這種 uid，不會拿去查。
 4. 確認之後，才刪告警 ConfigMap，再刪 dashboard ConfigMap。已經不在的不算變更。
 5. 等 provider 把 dashboard 刪掉（`GET /api/dashboards/uid/ci-runner` 回 404；每 5 秒一次、最多 12 次）。
 6. 找出所有 uid 是固定的 `gh-self-runner-ci`、或標題是 `CI`（`github_runner_grafana_folder`）的最上層資料夾，不是只看第一個：舊版可能留下兩個叫 `CI` 的資料夾。**每個都是裡面什麼都沒有才刪**（dashboard、子資料夾、告警規則、library panel 都算）；一個都找不到就當作已完成。任何一個清單查詢失敗（404、格式不對）都當錯誤停下，不當成「這類東西沒有」。裡面還有東西的資料夾不刪，只印 `[WARNING]`，不算錯誤；其他資料夾照樣刪。
