@@ -36,11 +36,15 @@ type pollEvent struct {
 type poller struct {
 	set  *setState
 	sess source.Session
+	// log prints capacity_sent; the logger is safe for concurrent use.
+	log func(event string, attrs ...any)
 
 	mu     sync.Mutex
 	cap    int
 	cancel context.CancelFunc
 	used   int
+	// sent is the capacity the last GetMessage carried (0 before the first).
+	sent int
 }
 
 func (p *poller) setCapacity(n int) {
@@ -56,12 +60,21 @@ func (p *poller) setCapacity(n int) {
 }
 
 // begin returns the capacity to poll with and a context that is cancelled if
-// the capacity changes before the poll ends.
+// the capacity changes before the poll ends. It is called right before
+// GetMessage and logs capacity_sent when the capacity differs from the one the
+// previous GetMessage carried, so the log holds exactly the values GitHub
+// received, without one event per poll.
 func (p *poller) begin(parent context.Context) (context.Context, context.CancelFunc, int) {
 	ctx, cancel := context.WithCancel(parent)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.cancel, p.used = cancel, p.cap
+	if p.cap != p.sent {
+		if p.log != nil {
+			p.log("capacity_sent", "scale_set", p.set.ss.Name, "from", p.sent, "to", p.cap)
+		}
+		p.sent = p.cap
+	}
 	return ctx, cancel, p.cap
 }
 
@@ -149,7 +162,7 @@ func (c *Controller) Run(ctx context.Context, iv Intervals) error {
 	events := make(chan pollEvent)
 	pollers := make([]*poller, 0, len(c.sets))
 	for _, s := range c.sets {
-		pollers = append(pollers, &poller{set: s, sess: s.sess})
+		pollers = append(pollers, &poller{set: s, sess: s.sess, log: c.log})
 	}
 	push := func() {
 		for _, p := range pollers {

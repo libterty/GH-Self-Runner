@@ -109,7 +109,9 @@ The listener connects to every scale set at once, and they all share one slot li
 - On SIGTERM the listener closes every session (waiting at most 10 seconds). **If it exits without closing its sessions (OOM kill, node reboot), GitHub refuses a new session for the same scale set for about 75 seconds (409 `RunnerScaleSetSessionConflictException`, measured once in the original deployment environment).** The listener logs `session_conflict_retry` and retries until it succeeds, backing off from 5 seconds, doubling up to 30 seconds; meanwhile new jobs stay queued on GitHub.
 - Errors other than 409 (invalid token, missing scale set) do not go away by waiting: after 3 failures on the same scale set the listener logs `session_open_giving_up` and exits, and the Deployment restarts it.
 - When a session's long-poll fails 6 times in a row (the delay starts at 5 seconds and doubles up to 60 seconds, with ±20% jitter), the listener logs `poll_failed` with `fatal: true` and exits; after the restart it opens the session again.
-- For each scale set the listener prints `poll_ok` (`scale_set`, `assigned`, `running`: the latest `TotalAssignedJobs` and `TotalRunningJobs` the listener holds for the scale set; an empty long-poll carries no statistics, and a message is applied after the event, so the values can lag by one message) on the first long-poll that returns without error after start, then at most once per 5 minutes. An empty long-poll counts as a success. A listener that cannot poll prints none, which is what the alert "Listener is not polling" counts.
+- For each scale set the listener prints `poll_ok` (`scale_set` plus the statistics fields below) on the first long-poll that returns without error after start, then at most once per 5 minutes. An empty long-poll counts as a success. A listener that cannot poll prints none, which is what the alert "Listener is not polling" counts.
+- `poll_ok` and `reconciled` carry every statistic GitHub sends for the scale set, as the listener last holds it: `assigned` (`TotalAssignedJobs`), `running` (`TotalRunningJobs`), `available` (`TotalAvailableJobs`), `acquired` (`TotalAcquiredJobs`), `registered_runners` (`TotalRegisteredRunners`), `busy_runners` (`TotalBusyRunners`) and `idle_runners` (`TotalIdleRunners`). An empty long-poll carries no statistics, and `poll_ok` is printed before a message is applied, so its values can lag by one message. Slots use only `assigned` and `running`.
+- When a message raises a scale set's `TotalAvailableJobs` from 0 to above 0, the listener logs `jobs_available` (`scale_set`, `available`), once until the number drops back to 0. The spike in [ADR-0003](../adr/0003-own-listener-with-two-repo-level-scale-sets.md) saw repository-level scale sets report no waiting job at all, so this event means GitHub's behavior changed. Slots do not use the number.
 
 ### Who decides which job runs first
 
@@ -157,7 +159,7 @@ Slots are counted per scale set, not per job:
 |---|---|
 | Held | The larger of this scale set's runner Pod count and the `TotalAssignedJobs` GitHub reports |
 | Grants | Slots the listener has granted to this scale set that GitHub has not assigned yet. Each increase of `TotalAssignedJobs` takes one off; they are taken back when the scale set's queue gets shorter |
-| Capacity | Held plus grants, sent to GitHub with every long-poll. When capacity changes, the running long-poll is cancelled and restarted instead of waiting out its roughly 50 seconds |
+| Capacity | Held plus grants, sent to GitHub with every long-poll. When capacity changes, the running long-poll is cancelled and restarted instead of waiting out its roughly 50 seconds. Right before a long-poll carries a capacity different from the previous long-poll's, the listener logs `capacity_sent` (`scale_set`, `from`, `to`); when the capacity changes several times between two long-polls, only the value actually sent is logged |
 | Global usage | The sum of held plus grants over all scale sets, plus runner Pods that belong to no known scale set |
 
 Free slots are the slot limit minus global usage. For each free slot the listener picks a job with the rules in [Who decides which job runs first](#who-decides-which-job-runs-first) and logs `slot_granted`. The states of a job as the listener sees it:
@@ -537,13 +539,15 @@ The listener and the reconcile print one JSON object per line, each with `event`
 | Event | Emitted by | Fields | Meaning |
 |---|---|---|---|
 | `listener_start`, `listener_stop` | Listener | `repos`, `namespace` (start only) | Start and exit |
-| `reconciled` | Listener | `scale_set`, `pods`, `assigned`, `running` | Startup reconciliation done, one per scale set |
+| `reconciled` | Listener | `scale_set`, `pods`, `assigned`, `running`, `available`, `acquired`, `registered_runners`, `busy_runners`, `idle_runners` | Startup reconciliation done, one per scale set, with the session's initial statistics |
 | `session_conflict_retry` | Listener | `scale_set`, `attempt`, `retry_in`, `error` | Opening a session got a 409; retrying after a back-off |
 | `session_open_failed`, `session_open_giving_up` | Listener | `scale_set`, `attempt` or `attempts`, `error` | Opening a session failed; after 3 failures on the same scale set the listener gives up and exits |
 | `session_close_failed` | Listener | `scale_set`, `error` | Closing a session at exit failed |
 | `poll_failed` | Listener | `scale_set`, `error`, `fatal` | A long-poll failed; `fatal: true` means 6 in a row and the process exits |
 | `demand_read_failed`, `demand_rate_limited`, `demand_snapshot_expired` | Listener | `repo`, `error` (`age_seconds` for expired) | Reading the queue through REST failed, was paused by a rate limit, or the last queue was dropped after 5 minutes |
 | `capacity_limit` | Listener | `from`, `to`, `usage_ok` | The slot limit changed |
+| `capacity_sent` | Listener | `scale_set`, `from`, `to` | A long-poll for the scale set carries a different capacity than the previous one; `to` is the value sent to GitHub ([Job states and slots](#job-states-and-slots)) |
+| `jobs_available` | Listener | `scale_set`, `available` | GitHub reported available jobs for the scale set, which repository-level scale sets did not do when measured |
 | `slot_granted` | Listener | `repo`, `scale_set`, `job_id`, `priority`, `queue_seconds` | A slot was granted |
 | `slot_repo_capped`, `repo_slots` | Listener | `repo`, `held`, `cap` (plus `limit` for `repo_slots`) | A repository at its cap got no slot; each repository's usage, cap and slot limit ([Per-repository cap](#per-repository-cap)) |
 | `pod_created`, `pod_create_blocked`, `pod_create_failed` | Listener | `scale_set`, `pod` (plus `reason` and `pods` when blocked, `quota_rejected` and `error` when failed) | A runner Pod was created, not created because the hard max was reached, or failed to be created |
@@ -553,7 +557,7 @@ The listener and the reconcile print one JSON object per line, each with `event`
 | `pod_list_failed` | Listener | `error` | Listing Pods failed |
 | `job_started`, `job_completed` | Listener | `scale_set`, `runner`, `job_id` (plus `result` on completion) | GitHub reported a job start or end |
 | `job_queue_time`, `job_cancelled_before_start`, `reconcile_gap` | Reconcile | See `tests/ci_events.py` | See [Queue-time reconcile](#queue-time-reconcile) |
-| `poll_ok` | Listener | `scale_set`, `assigned`, `running` | A long-poll returned without error; the first after start, then at most once per 5 minutes per scale set |
+| `poll_ok` | Listener | `scale_set`, `assigned`, `running`, `available`, `acquired`, `registered_runners`, `busy_runners`, `idle_runners` | A long-poll returned without error; the first after start, then at most once per 5 minutes per scale set |
 | `job_start_overdue` | Listener | `scale_set`, `job_id`, `waited_seconds` | A job assigned to the scale set had no `JobStarted` or `JobCompleted` within 10 minutes; repeated every 10 minutes while it still waits |
 | `reconcile_cycle` | Reconcile | `repos`, `gaps` | A reconcile run finished; not printed when the run was stopped |
 
