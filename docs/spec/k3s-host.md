@@ -117,6 +117,7 @@ Every chart and manifest uses `imagePullPolicy: Never`, so the host never pulls 
 3. Before overwriting `/etc/rancher/k3s/config.yaml`, the Traefik config file or the kubelet Memory QoS drop-in, back up the original as `.bak-<time>` and print the diff, with values on lines that mention token, secret, password, psk or key masked.
 4. Run `install.sh` with `INSTALL_K3S_SKIP_DOWNLOAD=true` (skipped when `/etc/systemd/system/k3s.service` already exists).
 5. Start k3s, enable it at boot, and wait for the node to be Ready (up to 300 seconds).
+   When it is not Ready by then, show kubectl wait's last message, the k3s service state (`ActiveState`, `SubState`, `NRestarts`) and the last 20 lines among the last 200 lines of `journalctl -u k3s` that carry `level=fatal`, `level=error` or a klog `E` prefix, with every `key=value` or `key: value` whose key mentions token, secret, password, psk or key replaced by `<masked>`; then stop. Under `--check` it does not wait, so none of this runs.
 
 k3s settings:
 
