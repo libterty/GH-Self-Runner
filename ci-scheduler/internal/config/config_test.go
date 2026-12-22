@@ -212,3 +212,70 @@ func TestHardMaxIsRequired(t *testing.T) {
 		t.Error("a config without hardMax was accepted")
 	}
 }
+
+func appArmorFile(t *testing.T, extra string) func(string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "c.json")
+	body := `{"repos":["o/a"],"runnerImage":"i","kubeletUrl":"https://k","hardMax":3` + extra + `}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return env(map[string]string{EnvConfigFile: path})
+}
+
+func TestAppArmorProfileFromFile(t *testing.T) {
+	cases := []struct{ name, extra, want string }{
+		{"set", `,"appArmorProfile":"` + RunnerAppArmorProfile + `"`, RunnerAppArmorProfile},
+		{"missing", ``, ""},
+		{"empty", `,"appArmorProfile":""`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := Load(appArmorFile(t, tc.extra))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.AppArmorProfile != tc.want {
+				t.Errorf("AppArmorProfile = %q, want %q", c.AppArmorProfile, tc.want)
+			}
+		})
+	}
+}
+
+func TestAppArmorProfileHasNoEnvVariable(t *testing.T) {
+	m := map[string]string{}
+	for k, v := range minimal {
+		m[k] = v
+	}
+	m["CI_LISTENER_APPARMOR_PROFILE"] = RunnerAppArmorProfile
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AppArmorProfile != "" {
+		t.Errorf("AppArmorProfile = %q, the config file is the only input", c.AppArmorProfile)
+	}
+}
+
+func TestAppArmorProfileIsValidated(t *testing.T) {
+	for _, bad := range []string{
+		"other", "unconfined", "gh-self-runner-runner\n", " gh-self-runner-runner",
+		"gh-self-runner-runner (enforce)", "../x", "gh-self-runner-runner-x",
+	} {
+		c := Defaults()
+		c.Repos, c.HardMax, c.RunnerImage, c.KubeletURL = []string{"o/a"}, 3, "i", "https://k"
+		c.AppArmorProfile = bad
+		err := c.Validate()
+		if err == nil || !strings.Contains(err.Error(), "appArmorProfile") {
+			t.Errorf("%q: err = %v, want an appArmorProfile error", bad, err)
+		}
+	}
+	for _, good := range []string{"", RunnerAppArmorProfile} {
+		c := Defaults()
+		c.Repos, c.HardMax, c.RunnerImage, c.KubeletURL = []string{"o/a"}, 3, "i", "https://k"
+		c.AppArmorProfile = good
+		if err := c.Validate(); err != nil {
+			t.Errorf("%q: %v", good, err)
+		}
+	}
+}

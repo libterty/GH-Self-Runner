@@ -63,6 +63,7 @@ LISTENER_CONFIG_KEYS = {
     "kubeletUrl",
     "githubUrl",
     "githubApiUrl",
+    "appArmorProfile",
 }
 
 

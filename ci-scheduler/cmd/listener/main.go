@@ -48,13 +48,14 @@ func run() error {
 
 	log := controller.NewLogger(os.Stdout)
 	c, err := controller.New(controller.Config{
-		Repos:    cfg.Repos,
-		Prefix:   cfg.ScaleSetPrefix,
-		Image:    cfg.RunnerImage,
-		Owner:    owner,
-		MaxWait:  cfg.MaxWait.D(),
-		Capacity: cfg.Capacity(),
-		RepoMax:  cfg.RepoCaps(),
+		Repos:           cfg.Repos,
+		Prefix:          cfg.ScaleSetPrefix,
+		Image:           cfg.RunnerImage,
+		AppArmorProfile: cfg.AppArmorProfile,
+		Owner:           owner,
+		MaxWait:         cfg.MaxWait.D(),
+		Capacity:        cfg.Capacity(),
+		RepoMax:         cfg.RepoCaps(),
 	}, controller.Deps{
 		Source: source.NewGitHub(token, cfg.GitHubURL, cfg.GitHubAPIURL),
 		Pods:   kube.NewPodClient(cs, cfg.Namespace),
