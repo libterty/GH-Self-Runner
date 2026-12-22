@@ -324,7 +324,7 @@ containerd generates the default profile in memory, so no command on the host pr
    The rules are the profile text inside the template. The Go code around them is not part of the rules.
 4. Compare the rules with `roles/github_runner/files/gh-self-runner-runner.apparmor` in this repository. Template placeholders become this profile's name (`{{.Name}}`) and `abi <abi/3.0>,`. The pool's only change is the signal rules: the template's five `signal ... peer=...` rules are replaced by one `signal (send,receive),`. Every other rule, including `ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,`, must match.
    - If they match, go to step 5.
-   - If a rule was added, removed or changed, open a pull request that updates the file and keeps the two lines. After it is merged, run `make deploy-runner ENV=<env>` on the Mac to load the new profile, then go to step 5.
+   - If a rule was added, removed or changed, open a pull request that updates the file and keeps the `signal (send,receive),` change. After it is merged, run `make deploy-runner ENV=<env>` on the Mac to load the new profile, then go to step 5.
 5. Rerun the [isolation self-test](#run-the-isolation-self-test). It must end with `0 failed`. If step 4 changed the profile, run it after the deploy, so that the new profile is the one in use.
 
 ## Rotate the PATs

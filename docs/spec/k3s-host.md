@@ -263,7 +263,7 @@ On the Mac: skopeo, docker with buildx and helm (for bundling), and uv (`make de
 | `/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-memory-qos.conf` | root, 0600 | The kubelet Memory QoS drop-in |
 | `/etc/rancher/k3s/k3s.yaml` | root, 0600 | The k3s admin kubeconfig, used by Ansible and this repository's helm |
 
-The observability stack's paths on the host are in [`observability.md`](observability.md). The shared pool puts no files on the host; the `/etc/apparmor.d/ci-runner` left by an earlier version is deleted when the pool is removed (see [`ci-runner.md`](ci-runner.md#removing-the-pool)). Target behavior: on a host with AppArmor the pool installs `/etc/apparmor.d/gh-self-runner-runner` (root, `0644`) and loads it; removing the pool unloads and deletes it (see [`ci-runner.md`](ci-runner.md#runner-pod-apparmor-profile)). `[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+The observability stack's paths on the host are in [`observability.md`](observability.md). The shared pool puts no files on the host, except on a host with AppArmor, where it installs `/etc/apparmor.d/gh-self-runner-runner` (root, `0644`) and loads it (see [`ci-runner.md`](ci-runner.md#runner-pod-apparmor-profile)). Removing the pool unloads and deletes that file, and also deletes the `/etc/apparmor.d/ci-runner` left by an earlier version (see [`ci-runner.md`](ci-runner.md#removing-the-pool)).
 
 ### Labels
 

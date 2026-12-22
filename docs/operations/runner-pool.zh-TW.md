@@ -324,7 +324,7 @@ containerd 是在記憶體裡產生預設設定檔的，主機上沒有任何指
    規則就是樣板裡的設定檔文字；規則外面的 Go 程式碼不算規則。
 4. 拿這個 repo 的 `roles/github_runner/files/gh-self-runner-runner.apparmor` 跟它比。樣板的佔位符換成這個設定檔的名稱（`{{.Name}}`）與 `abi <abi/3.0>,`。本 repo 只改 signal 規則：樣板裡五條 `signal ... peer=...` 換成一條 `signal (send,receive),`。其他每一條規則，包括 `ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,`，都要一樣。
    - 一樣就到第 5 步。
-   - 有規則被加、被刪或被改，就開一個 PR 更新檔案，兩行改動要留著。PR 合併後，在 Mac 上跑 `make deploy-runner ENV=<環境>` 載入新設定檔，再到第 5 步。
+   - 有規則被加、被刪或被改，就開一個 PR 更新檔案，保留 `signal (send,receive),` 那一處改動。PR 合併後，在 Mac 上跑 `make deploy-runner ENV=<環境>` 載入新設定檔，再到第 5 步。
 5. 重跑[隔離的自我檢查](#跑隔離的自我檢查)，結果必須是 `0 failed`。如果第 4 步改了設定檔，要在部署之後才跑，這樣跑的才是新的設定檔。
 
 ## 換 PAT

@@ -52,7 +52,7 @@ Chosen option: "Ship a Localhost profile, set on runner Pods when the host has A
 
 ### Confirmation
 
-On a host with AppArmor, `make deploy-runner` followed by the isolation self-test must report `0 failed`. The Go and template tests and the admission tests check the rendered Pod, the admission rule and the profile file's rules, as listed in [the PRD](../prd/2026-12-22-apparmor-profile-for-runner-pods.md).
+On a host with AppArmor, `make deploy-runner` followed by the isolation self-test must report `0 failed`. The Go and template tests and the admission tests check the rendered Pod, the admission rule and the profile file's rules, as listed in [the PRD](../prd/__ARCHIVED__/2026-12-22-apparmor-profile-for-runner-pods.md).
 
 ## Pros and Cons of the Options
 
@@ -80,6 +80,6 @@ On a host with AppArmor, `make deploy-runner` followed by the isolation self-tes
 
 ## More Information
 
-* [PRD: Ship an AppArmor profile for runner Pods](../prd/2026-12-22-apparmor-profile-for-runner-pods.md)
+* [PRD: Ship an AppArmor profile for runner Pods](../prd/__ARCHIVED__/2026-12-22-apparmor-profile-for-runner-pods.md)
 * [Runner Pod AppArmor profile](../spec/ci-runner.md#runner-pod-apparmor-profile) in the spec, which describes how the system works now
 * [#50](https://github.com/libterty/GH-Self-Runner/issues/50), the measurement and the Ubuntu 24.04 check that is still open

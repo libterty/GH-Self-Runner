@@ -1,11 +1,11 @@
 ---
-status: "confirmed"
+status: "implemented"
 ---
 
 # PRD: Ship an AppArmor profile for runner Pods on hosts that have AppArmor
 
 ## 1. Background and goals
-- Pain: on a host whose kernel has AppArmor, containerd applies its default profile to runner Pods, because the Pod sets no `appArmorProfile` ([`docs/spec/ci-runner.md#runner-pod-isolation`](../spec/ci-runner.md#runner-pod-isolation)). On Ubuntu 26.04 the container label stacks (`cri-containerd.apparmor.d//&unconfined (enforce)`), and a job cannot kill its own child process: a test that cancels or times out a child fails with `PermissionError` or waits for the full timeout.
+- Pain: on a host whose kernel has AppArmor, containerd applies its default profile to runner Pods, because the Pod sets no `appArmorProfile` ([`docs/spec/ci-runner.md#runner-pod-isolation`](../../spec/ci-runner.md#runner-pod-isolation)). On Ubuntu 26.04 the container label stacks (`cri-containerd.apparmor.d//&unconfined (enforce)`), and a job cannot kill its own child process: a test that cancels or times out a child fails with `PermissionError` or waits for the full timeout.
 - Evidence: measured on 2026-12-22 on a native amd64 Ubuntu 26.04.1 host (kernel `7.0.0-43-generic`, k3s `v1.37.3+k3s1`) with `v0.4.1`: the isolation self-test failed only "Can kill its own child process", twice, and every other check passed ([#50 comment](https://github.com/libterty/GH-Self-Runner/issues/50#issuecomment-7936883520)). An earlier pool on the same host set a `Localhost` profile on runner Pods and did not hit this.
 - Why now: the pool cannot serve repositories on that host until the self-test passes.
 - Goal: on a host with AppArmor, every runner Pod runs under a profile this repository ships, and the isolation self-test passes all 16 checks. On a host without AppArmor, nothing changes.
@@ -43,9 +43,9 @@ The profile is named `gh-self-runner-runner` and lives at `/etc/apparmor.d/gh-se
 | The listener's config has an unknown key | The listener starts | Unchanged: it stops with `parse config` (the new key `appArmorProfile` is added to the known keys) | None |
 
 ## 4. Scope of change
-- Spec: [`docs/spec/ci-runner.md`](../spec/ci-runner.md): the "System calls" row and the AppArmor paragraphs of "Runner Pod isolation", "Configuration" (the new listener key), "Verification status"; [`docs/spec/k3s-host.md`](../spec/k3s-host.md): the host files the pool installs and removes (line about "The shared pool puts no files on the host").
-- ADR: a new ADR in [`docs/adr/`](../adr/) recording "use a shipped Localhost AppArmor profile where the host has AppArmor, detected at deploy time", replacing the "No AppArmor" reasoning in the spec.
-- Operations: [`docs/operations/troubleshooting.md`](../operations/troubleshooting.md): the `PermissionError` row now says to check that the profile is loaded. [`docs/operations/runner-pool.md`](../operations/runner-pool.md): a new section "After the host's k3s changes" with the compare-and-self-test step, linked from [`docs/operations/deploy.md`](../operations/deploy.md) where k3s is upgraded (both languages).
+- Spec: [`docs/spec/ci-runner.md`](../../spec/ci-runner.md): the "System calls" row and the AppArmor paragraphs of "Runner Pod isolation", "Configuration" (the new listener key), "Verification status"; [`docs/spec/k3s-host.md`](../../spec/k3s-host.md): the host files the pool installs and removes (line about "The shared pool puts no files on the host").
+- ADR: a new ADR in [`docs/adr/`](../../adr/) recording "use a shipped Localhost AppArmor profile where the host has AppArmor, detected at deploy time", replacing the "No AppArmor" reasoning in the spec.
+- Operations: [`docs/operations/troubleshooting.md`](../../operations/troubleshooting.md): the `PermissionError` row now says to check that the profile is loaded. [`docs/operations/runner-pool.md`](../../operations/runner-pool.md): a new section "After the host's k3s changes" with the compare-and-self-test step, linked from [`docs/operations/deploy.md`](../../operations/deploy.md) where k3s is upgraded (both languages).
 - Code: `roles/github_runner/files/gh-self-runner-runner.apparmor` (new), `roles/github_runner/tasks/present.yml`, `roles/github_runner/tasks/absent.yml`, `roles/github_runner/templates/ci-listener.yaml.j2`, `roles/github_runner/templates/ci-runner-admission.yaml.j2`, `ci-scheduler/internal/config/`, `ci-scheduler/internal/kube/pod.go` and `ci-scheduler/internal/kube/testdata/runner-pod.golden.json` (plus a second golden for the profile case), `tests/`.
 
 ## 5. Acceptance criteria
@@ -64,3 +64,10 @@ The profile is named `gh-self-runner-runner` and lives at `/etc/apparmor.d/gh-se
 
 ## 6. Open questions
 - None
+
+## Note from align-spec (2026-12-22)
+Everything in this PRD is built (#97, #98) and was verified on a native amd64 Ubuntu 26.04 host ([#50 comment](https://github.com/libterty/GH-Self-Runner/issues/50#issuecomment-7941378078)). Where the result differs from the text above, the spec describes what is there:
+- The profile has one change from containerd's default, the `signal (send,receive),` rule. The `ptrace ... peer=gh-self-runner-runner,` rule is containerd's own rule with this profile's name, not a second change.
+- Ubuntu 26.04 stacks the container label, so `/proc/self/attr/current` in a runner job prints `gh-self-runner-runner//&unconfined (enforce)`; `/sys/kernel/security/apparmor/profiles` lists `gh-self-runner-runner (enforce)`.
+- On the second deploy the install task reports `ok` and the load task is skipped, because the profile is already loaded.
+- Not run on a real host: a host with AppArmor but without `apparmor_parser`, and `apparmor_parser` failing to load the profile. Both are covered by `tests/test_runner_apparmor.py` only. `Seccomp: 2` was not re-read after the fix; `keyctl` still returned `EPERM`.
