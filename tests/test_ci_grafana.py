@@ -127,10 +127,11 @@ def _configmaps(**overrides: Any) -> dict[str, dict[str, Any]]:
     return {d["metadata"]["name"]: d for d in docs}
 
 
-def test_the_role_ships_the_two_files_the_script_and_the_templates() -> None:
+def test_the_role_ships_the_grafana_files_and_the_apparmor_profile() -> None:
     assert {p.name for p in FILES.iterdir() if p.is_file()} == {
         "ci-runner-dashboard.json",
         "grafana_api.py",
+        "gh-self-runner-runner.apparmor",
     }
     templates = {p.name for p in (ROLE / "templates").iterdir()}
     assert {"ci-grafana.yaml.j2", "ci-grafana-alert-delete.yaml.j2", ALERTS_TEMPLATE} <= templates
@@ -483,7 +484,7 @@ def test_absent_cleans_grafana_last_so_a_grafana_problem_never_blocks_the_pool_r
         if t.get("ansible.builtin.include_tasks") == "grafana_remove.yml"
     )
     assert names.index("Delete the ci-runners namespace") < names.index(include)
-    assert names.index("Delete the old AppArmor profile") < names.index(include)
+    assert names.index("Delete the AppArmor profile files of the pool") < names.index(include)
     assert names.index("Say which scale sets must be deleted on GitHub by hand") < names.index(
         include
     )

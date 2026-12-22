@@ -53,42 +53,49 @@
   changed_when: github_runner_cluster_objects_deleted.stdout | length > 0
   when: kube_cluster_reachable | bool
 
-# An older version installed an AppArmor profile on the host (runner Pods now only use seccomp RuntimeDefault); clean it up if present.
-# If the kernel has no AppArmor (for example OrbStack) or it was never installed, these steps are skipped and do not fail.
-- name: Look for the AppArmor profile an older version installed
+# The host may hold two AppArmor profiles of the pool: ci-runner (an older version, runner Pods no longer use it) and gh-self-runner-runner
+# (the current runner Pod profile, apparmor_apply.yml). Clean up whichever exist. If the kernel has no AppArmor (for example OrbStack) or
+# a file was never installed, the steps for it are skipped and do not fail. Removal does not use apparmor_check.yml: the Pods are gone
+# with the namespace, so the only question is what is on the host.
+- name: Look for the AppArmor profile files of the pool
   ansible.builtin.stat:
-    path: /etc/apparmor.d/ci-runner
-  register: github_runner_old_apparmor_file
+    path: /etc/apparmor.d/{{ item }}
+  loop: [ci-runner, gh-self-runner-runner]
+  register: github_runner_apparmor_files
 
 - name: Look for the AppArmor interface of the kernel
   ansible.builtin.stat:
     path: /sys/kernel/security/apparmor/profiles
-  register: github_runner_apparmor_interface
+  register: github_runner_apparmor_kernel
 
 - name: List the AppArmor profiles loaded in the kernel
   ansible.builtin.command:
     argv: [cat, /sys/kernel/security/apparmor/profiles]
-  register: github_runner_apparmor_loaded
+  register: github_runner_apparmor_listing
   changed_when: false
   check_mode: false
   when:
-    - github_runner_old_apparmor_file.stat.exists
-    - github_runner_apparmor_interface.stat.exists
+    - github_runner_apparmor_kernel.stat.exists
+    - github_runner_apparmor_files.results | selectattr('stat.exists') | list | length > 0
 
-# Unloading needs the profile file itself (to get the profile name), so unload first and then delete the file
-- name: Unload the old AppArmor profile from the kernel
+# Unloading needs the profile file itself (to get the profile name), so unload first and then delete the files
+- name: Unload the AppArmor profiles of the pool from the kernel
   ansible.builtin.command:
-    argv: [apparmor_parser, --remove, /etc/apparmor.d/ci-runner]
+    argv: [apparmor_parser, --remove, "/etc/apparmor.d/{{ item.item }}"]
+  loop: "{{ github_runner_apparmor_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
   changed_when: true
   when:
-    - github_runner_old_apparmor_file.stat.exists
-    - github_runner_apparmor_interface.stat.exists
-    - github_runner_apparmor_loaded.stdout is search('^ci-runner \\(', multiline=True)
+    - item.stat.exists
+    - github_runner_apparmor_kernel.stat.exists
+    - github_runner_apparmor_listing.stdout is search('^' ~ item.item ~ ' \\(', multiline=True)
 
-- name: Delete the old AppArmor profile
+- name: Delete the AppArmor profile files of the pool
   ansible.builtin.file:
-    path: /etc/apparmor.d/ci-runner
+    path: /etc/apparmor.d/{{ item }}
     state: absent
+  loop: [ci-runner, gh-self-runner-runner]
 
 - name: Say which scale sets must be deleted on GitHub by hand
   ansible.builtin.debug:

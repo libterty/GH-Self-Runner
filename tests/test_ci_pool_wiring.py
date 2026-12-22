@@ -118,6 +118,8 @@ def test_the_statefulset_template_is_gone() -> None:
 def test_only_the_tasks_of_the_pool_are_left() -> None:
     assert sorted(p.name for p in TASKS.glob("*.yml")) == [
         "absent.yml",
+        "apparmor_apply.yml",
+        "apparmor_check.yml",
         "grafana_apply.yml",
         "grafana_check.yml",
         "grafana_remove.yml",
@@ -523,6 +525,31 @@ def test_the_config_follows_the_variables() -> None:
     )
 
 
+def test_the_listener_profile_is_empty_by_default_and_follows_the_host_fact() -> None:
+    assert _config()["appArmorProfile"] == ""
+    assert _config(github_runner_apparmor_profile="gh-self-runner-runner")["appArmorProfile"] == (
+        "gh-self-runner-runner"
+    )
+
+
+def test_the_inventory_cannot_override_the_listener_profile() -> None:
+    config = _config(
+        github_runner_apparmor_profile="gh-self-runner-runner",
+        github_runner_listener_settings={
+            **_vars()["github_runner_listener_settings"],
+            "appArmorProfile": "evil",
+        },
+    )
+    assert config["appArmorProfile"] == "gh-self-runner-runner"
+    config = _config(
+        github_runner_listener_settings={
+            **_vars()["github_runner_listener_settings"],
+            "appArmorProfile": "evil",
+        },
+    )
+    assert config["appArmorProfile"] == ""
+
+
 def test_the_config_holds_no_token() -> None:
     text = json.dumps(_config())
     assert not re.search(r"github_pat|ghp_|token", text, re.IGNORECASE)
@@ -552,6 +579,7 @@ def test_a_changed_config_restarts_the_listener() -> None:
 
     assert checksum() == checksum()
     assert checksum() != checksum(github_runner_max_runners=4)
+    assert checksum() != checksum(github_runner_apparmor_profile="gh-self-runner-runner")
 
 
 # ---------------------------------------------------------------------------

@@ -77,6 +77,8 @@ def pool_vars() -> dict[str, Any]:
     return {
         **group_vars("github_runner.yml"),
         "github_runner_repos": example["github_runner_repos"],
+        # Set by apparmor_check.yml from the host, never an inventory value: "" renders no profile
+        "github_runner_apparmor_profile": "",
     }
 
 
