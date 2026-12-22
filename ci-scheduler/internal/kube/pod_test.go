@@ -29,14 +29,15 @@ func baseParams() RunnerParams {
 	}
 }
 
-func TestRunnerPodMatchesGolden(t *testing.T) {
-	pod, secret := RunnerPod(baseParams())
+// assertGolden compares the Pod and Secret for p with the file at path.
+func assertGolden(t *testing.T, p RunnerParams, path string) {
+	t.Helper()
+	pod, secret := RunnerPod(p)
 	got, err := json.MarshalIndent(map[string]any{"pod": pod, "secret": secret}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got = append(got, '\n')
-	const path = "testdata/runner-pod.golden.json"
 	if *update {
 		if err := os.WriteFile(path, got, 0o644); err != nil {
 			t.Fatal(err)
@@ -51,8 +52,22 @@ func TestRunnerPodMatchesGolden(t *testing.T) {
 	}
 }
 
+func TestRunnerPodMatchesGolden(t *testing.T) {
+	assertGolden(t, baseParams(), "testdata/runner-pod.golden.json")
+}
+
+func appArmorParams() RunnerParams {
+	p := baseParams()
+	p.AppArmorProfile = "gh-self-runner-runner"
+	return p
+}
+
+func TestRunnerPodWithAppArmorMatchesGolden(t *testing.T) {
+	assertGolden(t, appArmorParams(), "testdata/runner-pod-apparmor.golden.json")
+}
+
 // assertSecurityInvariants checks every field the runner isolation spec fixes.
-func assertSecurityInvariants(t *testing.T, pod *corev1.Pod) {
+func assertSecurityInvariants(t *testing.T, pod *corev1.Pod, wantProfile string) {
 	t.Helper()
 	s := pod.Spec
 	if s.AutomountServiceAccountToken == nil || *s.AutomountServiceAccountToken {
@@ -75,14 +90,26 @@ func assertSecurityInvariants(t *testing.T, pod *corev1.Pod) {
 	if sc == nil || sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot ||
 		*sc.RunAsUser != 1001 || *sc.RunAsGroup != 1001 || *sc.FSGroup != 1001 ||
 		sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault ||
-		sc.SeccompProfile.LocalhostProfile != nil || sc.AppArmorProfile != nil {
+		sc.SeccompProfile.LocalhostProfile != nil {
 		t.Errorf("pod securityContext = %+v", sc)
+	}
+	switch aa := sc.AppArmorProfile; {
+	case wantProfile == "" && aa != nil:
+		t.Errorf("pod appArmorProfile = %+v, want nil", aa)
+	case wantProfile != "" && (aa == nil || aa.Type != corev1.AppArmorProfileTypeLocalhost ||
+		aa.LocalhostProfile == nil || *aa.LocalhostProfile != wantProfile):
+		t.Errorf("pod appArmorProfile = %+v, want Localhost %q", aa, wantProfile)
 	}
 	if len(s.InitContainers) != 0 || len(s.Containers) != 1 {
 		t.Fatalf("want exactly one container, got %d init and %d", len(s.InitContainers), len(s.Containers))
 	}
 	c := s.Containers[0]
 	csc := c.SecurityContext
+	for _, ctr := range append(append([]corev1.Container(nil), s.InitContainers...), s.Containers...) {
+		if ctr.SecurityContext != nil && ctr.SecurityContext.AppArmorProfile != nil {
+			t.Errorf("container %q must not set appArmorProfile", ctr.Name)
+		}
+	}
 	if csc == nil || *csc.AllowPrivilegeEscalation || !*csc.RunAsNonRoot ||
 		csc.Privileged != nil && *csc.Privileged ||
 		csc.Capabilities == nil || len(csc.Capabilities.Drop) != 1 || csc.Capabilities.Drop[0] != "ALL" ||
@@ -136,8 +163,12 @@ func envNames(c corev1.Container) []string {
 }
 
 func TestRunnerPodSecurityInvariants(t *testing.T) {
-	pod, _ := RunnerPod(baseParams())
-	assertSecurityInvariants(t, pod)
+	for name, p := range map[string]RunnerParams{"no profile": baseParams(), "apparmor": appArmorParams()} {
+		t.Run(name, func(t *testing.T) {
+			pod, _ := RunnerPod(p)
+			assertSecurityInvariants(t, pod, p.AppArmorProfile)
+		})
+	}
 }
 
 func TestRunnerPodLabelsAndEnv(t *testing.T) {
@@ -214,34 +245,37 @@ func TestRunnerPodHostileJobMetadata(t *testing.T) {
 	}
 	clean, _ := RunnerPod(baseParams())
 	wantEnv := envNames(clean.Spec.Containers[0])
-	for _, h := range hostile {
-		p := baseParams()
-		p.Repo, p.Ref, p.Event = h, h, h
-		pod, _ := RunnerPod(p)
+	for _, profile := range []string{"", "gh-self-runner-runner"} {
+		for _, h := range hostile {
+			p := baseParams()
+			p.AppArmorProfile = profile
+			p.Repo, p.Ref, p.Event = h, h, h
+			pod, _ := RunnerPod(p)
 
-		assertSecurityInvariants(t, pod)
-		if got := envNames(pod.Spec.Containers[0]); strings.Join(got, ",") != strings.Join(wantEnv, ",") {
-			t.Errorf("%q: env names = %v, want %v", h, got, wantEnv)
-		}
-		for k, v := range pod.Labels {
-			if errs := validation.IsQualifiedName(k); len(errs) > 0 {
-				t.Errorf("%q: label key %q invalid: %v", h, k, errs)
+			assertSecurityInvariants(t, pod, profile)
+			if got := envNames(pod.Spec.Containers[0]); strings.Join(got, ",") != strings.Join(wantEnv, ",") {
+				t.Errorf("%q: env names = %v, want %v", h, got, wantEnv)
 			}
-			if errs := validation.IsValidLabelValue(v); len(errs) > 0 {
-				t.Errorf("%q: label %s=%q invalid: %v", h, k, v, errs)
+			for k, v := range pod.Labels {
+				if errs := validation.IsQualifiedName(k); len(errs) > 0 {
+					t.Errorf("%q: label key %q invalid: %v", h, k, errs)
+				}
+				if errs := validation.IsValidLabelValue(v); len(errs) > 0 {
+					t.Errorf("%q: label %s=%q invalid: %v", h, k, v, errs)
+				}
 			}
-		}
-		for _, e := range pod.Spec.Containers[0].Env {
-			if strings.Contains(e.Value, "$(") && !strings.Contains(e.Value, "$$(") {
-				t.Errorf("%q: env %s=%q has an unescaped $(", h, e.Name, e.Value)
+			for _, e := range pod.Spec.Containers[0].Env {
+				if strings.Contains(e.Value, "$(") && !strings.Contains(e.Value, "$$(") {
+					t.Errorf("%q: env %s=%q has an unescaped $(", h, e.Name, e.Value)
+				}
+				if len(e.Value) > 1100 {
+					t.Errorf("%q: env %s not truncated", h, e.Name)
+				}
 			}
-			if len(e.Value) > 1100 {
-				t.Errorf("%q: env %s not truncated", h, e.Name)
-			}
-		}
-		for k, v := range pod.Annotations {
-			if len(v) > 1100 || strings.ContainsAny(v, "\n\r") {
-				t.Errorf("%q: annotation %s unsafe", h, k)
+			for k, v := range pod.Annotations {
+				if len(v) > 1100 || strings.ContainsAny(v, "\n\r") {
+					t.Errorf("%q: annotation %s unsafe", h, k)
+				}
 			}
 		}
 	}

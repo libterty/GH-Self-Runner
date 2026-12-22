@@ -1,15 +1,20 @@
 # Deploy the shared pool (docs/spec/ci-runner.md#deployment-and-registration). Order:
-# check the config and private repos → the listener PAT (stop if it is missing, nothing changed yet) → confirm Grafana has the dashboard and
-# alert sidecars
+# check the config and private repos → whether the host has AppArmor (read-only; stop if apparmor_parser is missing) →
+# the listener PAT (stop if it is missing, nothing changed yet) → confirm Grafana has the dashboard and alert sidecars
 # (read-only, stop if missing) → create the deploy directories (a host without deploy_k3s.yml has none) → import the runner and tools images →
 # namespace → quota and NetworkPolicy → delete the old probe objects → listener and reconcile NetworkPolicy →
-# admission rules → the listener PAT Secret → listener config and Deployment → reconcile CronJob →
+# the runner Pod AppArmor profile (only on an AppArmor host) → admission rules → the listener PAT Secret → listener config and Deployment → reconcile CronJob →
 # the CI dashboard and alert rules (ConfigMaps that Grafana's sidecars load).
 # There is no registration token: the listener creates runners on demand with JIT config. A rerun with no config change gives changed=0
 # (except the PAT Secret: server-side apply always counts as changed).
 
 - name: Check the repo list
   ansible.builtin.include_tasks: validate.yml
+
+# Does the host have AppArmor? Read-only (also under --check) and before any change, so a missing apparmor_parser stops the run with
+# nothing changed. Sets github_runner_apparmor_profile, which the admission rules and the listener config read
+- name: Check whether the host has AppArmor
+  ansible.builtin.include_tasks: apparmor_check.yml
 
 # Only a 404 counts as private: 200 is public, and any other status code (including a 403 rate limit) or an unreachable API also stops the run.
 # No credentials are sent: a private repo answers an anonymous request with 404. Read-only, runs under --check too
@@ -209,6 +214,12 @@
   vars:
     kube_manifest_name: ci-runner-netpol
     kube_manifest: "{{ github_runner_netpol_manifest }}"
+
+# On an AppArmor host: install and load the runner Pod profile before admission and the listener config name it, so no Pod can ask for a
+# profile the kernel does not have. A load failure stops the run here
+- name: Install and load the runner Pod AppArmor profile
+  ansible.builtin.include_tasks: apparmor_apply.yml
+  when: github_runner_apparmor_profile | length > 0
 
 # Lock down the template of the Pods the listener creates; it must take effect before the listener starts
 - name: Render the runner Pod admission policy

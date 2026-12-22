@@ -1,4 +1,4 @@
-{#- Lock down the Pods the listener creates and the Secrets it writes (docs/spec/ci-runner.md#separated-permissions). Parameter: github_runner_image (the runner image, name plus tag).
+{#- Lock down the Pods the listener creates and the Secrets it writes (docs/spec/ci-runner.md#separated-permissions). Parameters: github_runner_image (the runner image, name plus tag), github_runner_apparmor_profile (the AppArmor profile name the host loaded, or "" without AppArmor; set by apparmor_check.yml).
       Two policies plus bindings: ci-runner-pod-template governs Pods, ci-listener-secrets governs Secrets (explained above that one).
 
       A listener that can create Pods can have a Pod mount any Secret in the same namespace, use any ServiceAccount, request a GPU,
@@ -10,7 +10,10 @@
       but matchConditions guard the front, so an error only affects the listener.
       The containers and initContainers lists are not concatenated (the types do not always line up on a real apiserver); each is checked separately.
       seccomp may only be RuntimeDefault: Pod Security restricted also accepts Localhost, but Localhost can point to any profile on the host,
-      and runner Pods use no AppArmor, so seccomp is the only syscall restriction, which is why it is locked to containerd's default.
+      seccomp is locked to containerd's default.
+      AppArmor: with a profile, the Pod-level securityContext.appArmorProfile must be Localhost with exactly that profile and no container may set its own;
+      without one, nothing may set appArmorProfile. In both cases the beta annotation container.apparmor.security.beta.kubernetes.io/* is denied
+      (defense in depth: the field is the only supported way, and an annotation could point a container at another profile).
       ephemeralContainers are not checked: they can only be added through the pods/ephemeralcontainers subresource, which a Pod CREATE cannot carry,
       and the listener's Role has no such subresource. -#}
 {%- macro every_container(predicate) -%}
@@ -32,6 +35,8 @@
 {%- for key, value in runner_labels.items() -%}
 {%- set _ = runner_label_checks.append("'" ~ key ~ "' in object.metadata.labels && object.metadata.labels['" ~ key ~ "'] == '" ~ value ~ "'") -%}
 {%- endfor -%}
+{%- set apparmor_profile = github_runner_apparmor_profile -%}
+{%- set pod_apparmor = 'has(object.spec.securityContext) && has(object.spec.securityContext.appArmorProfile)' -%}
 {%- set flat = {
   'listenerUser': "request.userInfo.username == '" ~ ('system:serviceaccount:' ~ github_runner_namespace ~ ':ci-listener') ~ "'",
   'noHostNetwork': '!(has(object.spec.hostNetwork) && object.spec.hostNetwork)',
@@ -52,6 +57,12 @@
   'noPrivilegeEscalation': every_container('!(has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation)'),
   'podSeccompRuntimeDefault': "has(object.spec.securityContext) && has(object.spec.securityContext.seccompProfile) && object.spec.securityContext.seccompProfile.type == 'RuntimeDefault'",
   'containerSeccompRuntimeDefault': every_container("!(has(c.securityContext) && has(c.securityContext.seccompProfile)) || c.securityContext.seccompProfile.type == 'RuntimeDefault'"),
+  'podApparmorLocalhost': pod_apparmor ~ " && object.spec.securityContext.appArmorProfile.type == 'Localhost'"
+                          ~ " && has(object.spec.securityContext.appArmorProfile.localhostProfile)"
+                          ~ " && object.spec.securityContext.appArmorProfile.localhostProfile == '" ~ apparmor_profile ~ "'",
+  'noPodApparmor': '!(' ~ pod_apparmor ~ ')',
+  'noContainerApparmor': every_container('!(has(c.securityContext) && has(c.securityContext.appArmorProfile))'),
+  'noApparmorAnnotation': "!has(object.metadata.annotations) || !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/'))",
   'noEnvFrom': every_container('!has(c.envFrom) || size(c.envFrom) == 0'),
   'secretRefsOwnJit': every_container('!has(c.env) || !c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && e.valueFrom.secretKeyRef.name != variables.jitSecretName)'),
   'runnerLabels': 'has(object.metadata.labels) && ' ~ (runner_label_checks | join(' && ')),
@@ -100,6 +111,14 @@ spec:
 {{ rule('noPrivilegeEscalation', 'Pods created by the listener must not set allowPrivilegeEscalation') }}
 {{ rule('podSeccompRuntimeDefault', 'Pods created by the listener must explicitly set Pod-level seccompProfile.type: RuntimeDefault (not Unconfined or Localhost)') }}
 {{ rule('containerSeccompRuntimeDefault', 'If a container of a Pod created by the listener sets seccompProfile, it must be RuntimeDefault (not Unconfined or Localhost)') }}
+{% if apparmor_profile | length > 0 %}
+{{ rule('podApparmorLocalhost', 'Pods created by the listener must set Pod-level securityContext.appArmorProfile to type Localhost with localhostProfile ' ~ apparmor_profile ~ ' (not Unconfined, RuntimeDefault or another profile)') }}
+{{ rule('noContainerApparmor', 'A container of a Pod created by the listener must not set securityContext.appArmorProfile (only the Pod-level appArmorProfile is allowed)') }}
+{% else %}
+{{ rule('noPodApparmor', 'This host has no AppArmor profile for runner Pods: Pods created by the listener must not set Pod-level securityContext.appArmorProfile') }}
+{{ rule('noContainerApparmor', 'This host has no AppArmor profile for runner Pods: a container of a Pod created by the listener must not set securityContext.appArmorProfile') }}
+{% endif %}
+{{ rule('noApparmorAnnotation', 'Pods created by the listener must not carry a container.apparmor.security.beta.kubernetes.io/ annotation (use only the appArmorProfile field)') }}
 {{ rule('noEnvFrom', 'Pods created by the listener must not use envFrom') }}
 {{ rule('secretRefsOwnJit', 'secretKeyRef of Pods created by the listener may only point to jit-<Pod name>') }}
 {{ rule('runnerLabels', 'Pods created by the listener must have the labels app.kubernetes.io/name: ci-runner and app.kubernetes.io/component: runner (the runner NetworkPolicy selects them by these two labels)') }}

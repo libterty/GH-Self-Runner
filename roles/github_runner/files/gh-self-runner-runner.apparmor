@@ -1,0 +1,42 @@
+# AppArmor profile of the runner Pods (docs/spec/ci-runner.md#runner-pod-apparmor-profile).
+# Source: containerd v2.3.7 contrib/apparmor/template.go (the k3s v2.3.7-k3s1 default profile), with one intended change:
+# the signal rules (peer=unconfined, runc, crun, the daemon profile, the profile itself) collapse into a single
+# `signal (send,receive),` without peer.
+# Why: on Ubuntu 26.04 a stacked label makes the peer rules miss, so the runner can no longer signal its child
+# processes (job steps are not killed).
+# `abi <abi/3.0>,` is unconditional: a host without that macro fails the copy's validate and the run stops
+# before anything changes. Compare this file with containerd's template whenever k3s changes
+# (docs/operations/runner-pool.md).
+abi <abi/3.0>,
+
+#include <tunables/global>
+
+profile gh-self-runner-runner flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network,
+  capability,
+  file,
+  umount,
+  signal (send,receive),
+
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9/],[^1-9/][^0-9/],[^1-9s/][^0-9y/][^0-9s/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  deny mount,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,
+}

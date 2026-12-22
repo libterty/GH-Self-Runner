@@ -1,6 +1,7 @@
 {# The shared pool's listener (docs/spec/ci-runner.md#separated-permissions, docs/spec/ci-runner.md#shared-pool-and-listener, docs/spec/ci-runner.md#cluster-objects).
       Parameters: github_runner_tools_image (the content of bundle/ci-tools-image, name plus tag), github_runner_image (the runner image),
-      github_runner_node_ip (the kubelet address), github_runner_listener_pat_sha256 (the PAT hash).
+      github_runner_node_ip (the kubelet address), github_runner_listener_pat_sha256 (the PAT hash), github_runner_apparmor_profile (the host's profile name or ""; merged after
+      github_runner_listener_settings so the inventory cannot override it).
       - ConfigMap ci-listener-config: the listener's JSON config (CI_LISTENER_CONFIG points to it). Keys must be
           fields of ci-scheduler/internal/config/config.go (extra keys are rejected on load). There is no token: the PAT lives only in the Secret ci-listener-pat.
           The config's sha256 goes into the Pod template annotation, so any config change recreates the Pod via the Deployment. The PAT works the same way: present.yml computes
@@ -21,7 +22,8 @@
   'runnerImage': github_runner_image,
   'namespace': github_runner_namespace,
   'kubeletUrl': 'https://' ~ github_runner_node_ip ~ ':10250',
-} | combine(github_runner_listener_settings) | to_json %}
+} | combine(github_runner_listener_settings)
+  | combine({'appArmorProfile': github_runner_apparmor_profile}) | to_json %}
 apiVersion: v1
 kind: ServiceAccount
 metadata:

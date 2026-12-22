@@ -1,0 +1,20 @@
+# Install and load the runner Pod AppArmor profile (only included when the host has AppArmor, see apparmor_check.yml).
+# The name comes only from github_runner_apparmor_profile, and the file in files/ is named after it.
+# validate: a broken file never lands in /etc/apparmor.d. The load has no failed_when: a load failure stops the run before the admission
+# rules and the listener config change, so no Pod can ask for a profile the kernel does not have.
+- name: Install the runner AppArmor profile
+  ansible.builtin.copy:
+    src: "{{ github_runner_apparmor_profile }}.apparmor"
+    dest: "/etc/apparmor.d/{{ github_runner_apparmor_profile }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: apparmor_parser --skip-kernel-load %s
+  register: github_runner_apparmor_installed
+
+# Loaded again when the file changed, or when the kernel lost it (a reboot without the cache, or a manual unload)
+- name: Load the runner AppArmor profile into the kernel
+  ansible.builtin.command:
+    argv: [apparmor_parser, --replace, --write-cache, "/etc/apparmor.d/{{ github_runner_apparmor_profile }}"]
+  changed_when: true
+  when: github_runner_apparmor_installed.changed or not github_runner_apparmor_loaded | bool

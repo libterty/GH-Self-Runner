@@ -99,6 +99,8 @@ Each target needs `ENV=` and has a matching `-check` target for a dry run:
 | `make deploy-observability ENV=local` | Install or upgrade Loki, Grafana and Alloy | `deploy-k3s` has run: it first checks read-only that k3s is Ready and helm and the deploy directories exist, and stops otherwise |
 | `make deploy-runner ENV=local` | Deploy or upgrade the shared pool and put the CI dashboard and alert rules into Grafana | A reachable k3s and Grafana with the dashboard and alert sidecars (for example after `deploy-observability`; otherwise it stops before changing anything). It creates its own deploy directories, so `deploy-k3s` is not required; PATs are read as in [Step 3 — Deploy](#step-3--deploy) |
 
+When `make deploy-k3s` installs or upgrades k3s on a host with AppArmor, also do the steps in [After the host's k3s changes](runner-pool.md#after-the-hosts-k3s-changes). A k3s upgrade that someone else makes on a shared cluster needs the same steps.
+
 ## Verify the deployment
 
 ### Cluster objects
@@ -226,7 +228,7 @@ The script stops k3s and deletes the k3s binary, its systemd unit, `/etc/rancher
 - It deletes `/usr/local/bin/kubectl`, `crictl` and `ctr` whenever they are symlinks, wherever they point. The install created them only where the command did not exist yet, so on a machine where `kubectl` was already a symlink to another tool (for example Docker Desktop's), the uninstall breaks that tool. Setting `INSTALL_K3S_SYMLINK=skip` at install time does not help: it only stops the install from creating the links, and the uninstall still deletes any symlink at those paths.
 - It leaves `/etc/rancher/node` (the k3s node password) and the empty directories `/etc/rancher` and `/var/lib/rancher`.
 
-1. Remove the shared pool first as in [`runner-pool.md`](runner-pool.md#remove-everything), including `make remove-runner ENV=<env>` and the GitHub steps. Besides warning about the scale sets, `make remove-runner` deletes the AppArmor profile `/etc/apparmor.d/ci-runner` that an older version left on the host, which the k3s uninstall does not touch.
+1. Remove the shared pool first as in [`runner-pool.md`](runner-pool.md#remove-everything), including `make remove-runner ENV=<env>` and the GitHub steps. Besides warning about the scale sets, `make remove-runner` unloads and deletes the AppArmor profile `/etc/apparmor.d/gh-self-runner-runner`, and deletes `/etc/apparmor.d/ci-runner` that an older version left on the host. The k3s uninstall touches neither.
 2. On the host, check where the three commands point:
 
    ```bash

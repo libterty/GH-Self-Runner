@@ -19,6 +19,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/capacity"
+	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/config"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/kube"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/nodeusage"
 	"github.com/libterty/GH-Self-Runner/ci-scheduler/internal/source"
@@ -84,10 +85,16 @@ func newEnv(t *testing.T, repos []string, lo, hi int) *env {
 // newEnvCaps is newEnv with per-repo slot caps (nil: no cap).
 func newEnvCaps(t *testing.T, repos []string, lo, hi int, caps map[string]int) *env {
 	t.Helper()
+	return newEnvProfile(t, repos, lo, hi, caps, "")
+}
+
+// newEnvProfile is newEnvCaps with the runner Pods' AppArmor profile.
+func newEnvProfile(t *testing.T, repos []string, lo, hi int, caps map[string]int, profile string) *env {
+	t.Helper()
 	e := &env{t: t, src: source.NewFake(), cs: fake.NewSimpleClientset(), usage: &fakeUsage{}, logs: &bytes.Buffer{}, now: t0}
 	cc := capacity.DefaultConfig()
 	cc.Min, cc.Max = lo, hi
-	c, err := New(Config{Repos: repos, Image: "runner:test", Owner: "listener-0", Capacity: cc, RepoMax: caps}, Deps{
+	c, err := New(Config{Repos: repos, Image: "runner:test", Owner: "listener-0", Capacity: cc, RepoMax: caps, AppArmorProfile: profile}, Deps{
 		Source: e.src,
 		Pods:   kube.NewPodClient(e.cs, ns),
 		Usage:  e.usage,
@@ -392,6 +399,32 @@ func TestPodCreatedOnlyForTheAssignedJobsWithoutOne(t *testing.T) {
 	e.message("a-pr", 1, 0) // fewer assigned than Pods creates nothing
 	if n := len(e.pods()); n != 2 {
 		t.Fatalf("pods = %d after assigned dropped, want 2", n)
+	}
+}
+
+func TestPodsCarryTheConfiguredAppArmorProfile(t *testing.T) {
+	for _, profile := range []string{"", config.RunnerAppArmorProfile} {
+		e := newEnvProfile(t, []string{"o/a"}, 2, 5, nil, profile)
+		e.setup()
+		e.message("a-pr", 1, 0)
+		e.c.Settle(context.Background())
+		pods := e.pods()
+		if len(pods) != 1 {
+			t.Fatalf("profile %q: pods = %d, want 1", profile, len(pods))
+		}
+		aa := pods[0].Spec.SecurityContext.AppArmorProfile
+		if profile == "" {
+			if aa != nil {
+				t.Errorf("no profile configured, pod has %+v", aa)
+			}
+			continue
+		}
+		if aa == nil || aa.Type != corev1.AppArmorProfileTypeLocalhost || aa.LocalhostProfile == nil || *aa.LocalhostProfile != profile {
+			t.Errorf("pod appArmorProfile = %+v, want Localhost %q", aa, profile)
+		}
+		if csc := pods[0].Spec.Containers[0].SecurityContext; csc.AppArmorProfile != nil {
+			t.Errorf("container appArmorProfile = %+v, want nil", csc.AppArmorProfile)
+		}
 	}
 }
 

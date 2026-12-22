@@ -68,12 +68,14 @@ const (
 
 // Config is what the controller needs beyond its dependencies.
 type Config struct {
-	Repos    []string // owner/name
-	Prefix   string   // scale set name prefix
-	Image    string   // runner image
-	Owner    string   // session owner id, e.g. the listener Pod name
-	MaxWait  time.Duration
-	Capacity capacity.Config
+	Repos  []string // owner/name
+	Prefix string   // scale set name prefix
+	Image  string   // runner image
+	// AppArmorProfile is the Localhost profile set on runner Pods; "" sets none.
+	AppArmorProfile string
+	Owner           string // session owner id, e.g. the listener Pod name
+	MaxWait         time.Duration
+	Capacity        capacity.Config
 	// RepoMax caps the slots one repo (both its scale sets) holds at once. A
 	// repo without an entry is only bounded by the pool limit.
 	RepoMax map[string]int
@@ -689,12 +691,13 @@ func (c *Controller) createPod(ctx context.Context, s *setState, name string) er
 		return err
 	}
 	return c.deps.Pods.CreateRunner(ctx, kube.RunnerParams{
-		PodName:      name,
-		ScaleSetName: s.ss.Name,
-		Image:        c.cfg.Image,
-		JITConfig:    jit,
-		Repo:         s.ss.Repo,
-		Event:        s.kind,
+		PodName:         name,
+		ScaleSetName:    s.ss.Name,
+		Image:           c.cfg.Image,
+		AppArmorProfile: c.cfg.AppArmorProfile,
+		JITConfig:       jit,
+		Repo:            s.ss.Repo,
+		Event:           s.kind,
 	})
 }
 

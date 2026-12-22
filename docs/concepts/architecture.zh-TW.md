@@ -53,7 +53,7 @@
 
 - 可能跑在共用池的 job **不得**部署、執行 `sudo`、引用 secret，生效的 `permissions` 也不能有 `write`。這個 repo 的 `tests/test_ci_workflow.py` 用這套規則檢查 [`examples/consumer-workflows/`](../../examples/consumer-workflows/) 的範本。被服務的 repo 要自己守住這些規則；它們是防手誤的護欄，不是隔離邊界。
 - listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret，所以 `ci-runner-pod-template` 把它建的 Pod 鎖在固定範本。Pod Security `restricted` 不檢查 `automountServiceAccountToken` 與資源上限，漏了的 Pod 照樣跑得起來，這個缺口靠 admission 規則、`tests/` 的範本測試與隔離自我檢查（`runner-selftest.yml`）補上。
-- runner Pod 不用 AppArmor（不是每個核心都有，OrbStack 就沒有），系統呼叫由 seccomp `RuntimeDefault` 限制，admission 只准這個值。核心有 AppArmor 的主機上，containerd 照樣會套它的預設設定檔，所以新主機要跑自我檢查，確認 kill 得了子程序。
+- 核心有 AppArmor 的主機上，runner Pod 用本 repo 提供、部署時載入的設定檔 `gh-self-runner-runner`。這份設定檔是 containerd 的預設設定檔，只放寬了 signal 規則，讓 job 能對自己的子程序送信號。沒有 AppArmor 的主機（不是每個核心都有，OrbStack 就沒有），runner Pod 不設 AppArmor 設定檔。兩種情況下，系統呼叫都由 seccomp `RuntimeDefault` 限制，admission 只准這個值。細節，以及 k3s 升級後要做什麼，見 [runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)。新主機要跑自我檢查，確認 kill 得了子程序。
 - 被服務 repo 的任何 repo admin 都能透過 PR 讓自己改過的 workflow 跑在這池 runner 上。repo 改成 public 之前，必須先從共用池拿掉；部署時也會不帶憑證查 GitHub API，repo 是 public 就停。
 - 對帳的 PAT 只有 Actions: Read-only 與 Metadata: Read-only，拿它觸發、取消、重跑或刪除 workflow run，GitHub 都會拒絕。部署不檢查這件事：還留著 Actions 寫入的 PAT 照樣能用，所以縮減權限要靠管理者自己做（[換 PAT](../operations/runner-pool.zh-TW.md#換掉-pat)）。
 

@@ -1,7 +1,7 @@
 // Package kube builds the runner Pod the listener creates and talks to the
-// Kubernetes API about it. The Pod comes from one fixed template that mirrors
-// roles/github_runner/templates/ci-runner-statefulset.yaml.j2; job metadata
-// can only reach env vars, labels and annotations, never a security field.
+// Kubernetes API about it. The Pod comes from one fixed template in this file
+// (docs/spec/ci-runner.md#runner-pod-isolation); job metadata can only reach
+// env vars, labels and annotations, never a security field.
 package kube
 
 import (
@@ -63,7 +63,10 @@ type RunnerParams struct {
 	PodName      string
 	ScaleSetName string
 	Image        string
-	JITConfig    string // secret: only ever written to the Secret
+	// AppArmorProfile is a Localhost profile name for the Pod, or "" for none.
+	// Trusted listener config, never job metadata.
+	AppArmorProfile string
+	JITConfig       string // secret: only ever written to the Secret
 	// Job metadata: untrusted, only reaches env, labels and annotations.
 	Repo  string
 	Ref   string
@@ -110,8 +113,8 @@ func RunnerPod(p RunnerParams) (*corev1.Pod, *corev1.Secret) {
 				RunAsUser:    ptr.To(runnerUID),
 				RunAsGroup:   ptr.To(runnerUID),
 				FSGroup:      ptr.To(runnerUID),
-				// containerd's default seccomp profile. AppArmor is not used: not every kernel has it (OrbStack does not),
-				// and admission (ci-runner-admission.yaml.j2) only allows RuntimeDefault.
+				// containerd's default seccomp profile. AppArmor comes from the listener config (p.AppArmorProfile) and is
+				// off by default: not every kernel has it (OrbStack does not). Admission locks the value per host.
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 			},
 			TerminationGracePeriodSeconds: ptr.To(int64(30)),
@@ -175,6 +178,12 @@ func RunnerPod(p RunnerParams) (*corev1.Pod, *corev1.Secret) {
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{jitSecretKey: []byte(p.JITConfig)},
+	}
+	if p.AppArmorProfile != "" {
+		pod.Spec.SecurityContext.AppArmorProfile = &corev1.AppArmorProfile{
+			Type:             corev1.AppArmorProfileTypeLocalhost,
+			LocalhostProfile: ptr.To(p.AppArmorProfile),
+		}
 	}
 	return pod, secret
 }

@@ -21,6 +21,10 @@ const (
 	EnvConfigFile = "CI_LISTENER_CONFIG"
 
 	DefaultTokenFile = "/run/ci-listener-pat/token"
+
+	// RunnerAppArmorProfile is the only profile name appArmorProfile accepts
+	// besides "". The host loads it; admission pins runner Pods to it.
+	RunnerAppArmorProfile = "gh-self-runner-runner"
 )
 
 // Duration is a JSON string like "15s".
@@ -65,6 +69,9 @@ type Config struct {
 	KubeletURL             string   `json:"kubeletUrl"`     // https://<node ip>:10250
 	GitHubURL              string   `json:"githubUrl"`      //
 	GitHubAPIURL           string   `json:"githubApiUrl"`   //
+	// AppArmorProfile is "" (no profile) or RunnerAppArmorProfile. It has no
+	// environment variable: the config file is its only input.
+	AppArmorProfile string `json:"appArmorProfile"`
 }
 
 // Defaults are the provisional values from docs/spec/ci-runner.md#configuration.
@@ -212,6 +219,9 @@ func (c Config) Validate() error {
 	}
 	if c.KubeletURL == "" {
 		errs = append(errs, errors.New("kubeletUrl is empty"))
+	}
+	if c.AppArmorProfile != "" && c.AppArmorProfile != RunnerAppArmorProfile {
+		errs = append(errs, fmt.Errorf("appArmorProfile %q must be empty or %q", c.AppArmorProfile, RunnerAppArmorProfile))
 	}
 	if c.Namespace == "" || c.TokenFile == "" {
 		errs = append(errs, errors.New("namespace and tokenFile must be set"))

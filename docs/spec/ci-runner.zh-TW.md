@@ -258,7 +258,7 @@ listener 也以同樣的 JSON 格式（`event`、`ts`）印出它的動作，名
 | 對帳（ServiceAccount `ci-reconcile`，不掛 token） | 讀自己的 PAT；用它只列 run 與 run 底下的 job（`GET`） | 連 kube API、讀 listener 的 PAT、建立、取消、重跑或刪除任何 workflow run |
 
 - **listener 能建 Pod，就等於能讓 Pod 掛載同 namespace 的任何 Secret**，所以 ValidatingAdmissionPolicy `ci-runner-pod-template` 鎖住它建的 Pod（只對 `system:serviceaccount:ci-runners:ci-listener` 建的 Pod 生效，`failurePolicy: Fail`）。listener 建的 Pod 只准：volume 全是 emptyDir；不掛 hostPath 與 Secret volume；ServiceAccount 是 `ci-runner` 且明寫 `automountServiceAccountToken: false`；每個 container 的映像是當次部署的 runner 映像；不要求 `nvidia.com/gpu` 這類延伸資源；不設 `runtimeClassName`；`priorityClassName` 是 `ci-runner-low`；沒有 `imagePullSecrets`；不是 privileged；不 `allowPrivilegeEscalation`；Pod 層級明寫 `seccompProfile.type: RuntimeDefault`，容器有設 `seccompProfile` 時也只能是 `RuntimeDefault`（不能是 `Unconfined` 或 `Localhost`）；沒有 `envFrom`；`secretKeyRef` 只能指向 `jit-<Pod 名稱>`；沒有 hostNetwork、hostPID、hostIPC；帶 label `app.kubernetes.io/name: ci-runner` 與 `app.kubernetes.io/component: runner`。這兩個 label 就是 runner 的 NetworkPolicy 用來選 Pod 的 label（見 [runner Pod 的網路](#runner-pod-的網路)），少鎖一個，listener 就能建出 NetworkPolicy 選不到、網路不受限的 Pod。
-- 同一條規則也鎖 `appArmorProfile`。有 AppArmor 的主機上，listener 建的 Pod 必須在 Pod 層寫 `appArmorProfile: {type: Localhost, localhostProfile: gh-self-runner-runner}`，容器不能寫 `appArmorProfile`；`Unconfined`、`RuntimeDefault`、別的 `Localhost` 設定檔與沒寫都會被拒絕。沒有 AppArmor 的主機上，Pod 或容器寫了任何 `appArmorProfile` 都會被拒絕。拒絕的訊息會寫出是哪一條規則沒過。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
+- 同一條規則也鎖 `appArmorProfile`。有 AppArmor 的主機上，listener 建的 Pod 必須在 Pod 層寫 `appArmorProfile: {type: Localhost, localhostProfile: gh-self-runner-runner}`，容器不能寫 `appArmorProfile`；`Unconfined`、`RuntimeDefault`、別的 `Localhost` 設定檔與沒寫都會被拒絕。沒有 AppArmor 的主機上，Pod 或容器寫了任何 `appArmorProfile` 都會被拒絕。拒絕的訊息會寫出是哪一條規則沒過。listener 建的 Pod 不能帶以 `container.apparmor.security.beta.kubernetes.io/` 開頭的 annotation，不論主機有沒有 AppArmor。`[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
 - listener 的 Role 有 secrets 的 `create` 與 `delete`（JIT 設定的 Secret 名稱是動態的，不能用 `resourceNames` 限制），所以 ValidatingAdmissionPolicy `ci-listener-secrets` 只准它建立、更新、刪除名稱 `jit-` 開頭、型別 `Opaque` 的 Secret。**少了這組規則，listener 能刪掉 `ci-listener-pat`、`ci-reconcile-pat` 再用自己的內容重建，或建一個 `kubernetes.io/service-account-token` 的 Secret 讓叢集替別的 ServiceAccount 簽 token，而且不會有任何東西報錯。**
 - 不給 `nodes/proxy`：它能通往 kubelet 執行容器命令的介面。讀節點使用率只要 `nodes/stats` 的 `get`（kubelet 的 summary）與 nodes 的 `get`（Node 的容量）。
 - 兩個 PAT 放在不同的 Secret，以檔案掛給各自的 Pod（`defaultMode: 0440`），不用環境變數。
@@ -293,12 +293,13 @@ Pod Security `restricted` 只強制執行身分、提權、系統呼叫三列與
 
 `[planned: 2026-12-22-apparmor-profile-for-runner-pods]`
 
-有 AppArmor 的主機上，runner Pod 套用設定檔 `gh-self-runner-runner`。它由這個 repo 提供（`roles/github_runner/files/gh-self-runner-runner.apparmor`），裝成 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）。規則照 containerd 的預設設定檔（`cri-containerd.apparmor.d`），只改兩處：
+有 AppArmor 的主機上，runner Pod 套用設定檔 `gh-self-runner-runner`。它由這個 repo 提供（`roles/github_runner/files/gh-self-runner-runner.apparmor`），裝成 `/etc/apparmor.d/gh-self-runner-runner`（root、`0644`）。規則照 containerd 的預設設定檔（`cri-containerd.apparmor.d`，來自 k3s 所帶 containerd 版本的 `contrib/apparmor/template.go`；2026-12-22 量到的主機是 v2.3.7），名稱換成 `gh-self-runner-runner`，加上 `abi <abi/3.0>,`，只改一處：五條限定 peer 的 `signal` 規則合成
 
 ```text
 signal (send,receive),
-ptrace (trace,read,tracedby,readby) peer=gh-self-runner-runner,
 ```
+
+`ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,` 是 containerd 原本就有的規則，只是換成這個設定檔的名稱。
 
 runner Pod 有自己的 PID namespace，信號只送得到同一個 Pod 裡的程序。runner 的 job 裡 `/proc/self/attr/current` 會印出 `gh-self-runner-runner (enforce)`。listener 與對帳的 Pod 仍用 containerd 的預設設定檔：兩者都不會 kill 子程序。
 
@@ -310,7 +311,7 @@ GIVEN 主機沒有 AppArmor，WHEN 跑 `make deploy-runner`，THEN 不裝檔案�
 
 - 重跑時檔案沒變、設定檔也已載入，設定檔的 task 回報 `ok`，listener 不會因此重建。
 - 主機重開機後，AppArmor 服務會從 `/etc/apparmor.d/` 重新載入設定檔。沒載入（例如被人卸載）時，runner Pod 起不來，走現有的重試與 `pod_retries_exhausted`；重跑 `make deploy-runner` 就會再載入。
-- 規則是某個時間點的 containerd 預設設定檔的複本。**有 AppArmor 的主機上 k3s 換了版本，包括共用叢集由別人升級時，管理者 MUST 拿 containerd 產生的規則跟 `gh-self-runner-runner` 比對，並重跑[隔離的自我檢查](#隔離的自我檢查)**（步驟寫在 [`runner-pool.zh-TW.md`](../operations/runner-pool.zh-TW.md)）；否則 containerd 之後新加的限制，runner Pod 不會有，自我檢查也抓不到。
+- 規則是某個時間點的 containerd 預設設定檔的複本。**有 AppArmor 的主機上 k3s 換了版本，包括共用叢集由別人升級時，管理者 MUST 拿 containerd 產生的規則跟 `gh-self-runner-runner` 比對，並重跑[隔離的自我檢查](#隔離的自我檢查)**（步驟見 [主機的 k3s 變更之後](../operations/runner-pool.zh-TW.md#主機的-k3s-變更之後)）；否則 containerd 之後新加的限制，runner Pod 不會有，自我檢查也抓不到。
 
 ### 資源上限
 

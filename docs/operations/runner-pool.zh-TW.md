@@ -4,7 +4,7 @@
 
 適用對象：維護 CI runner 共用池的管理者。會用 SSH、sudo、kubectl 與 `gh`；改 repo variable 與建 fine-grained PAT 要被服務 repo 的 admin。
 
-部署或升版共用池（包括[升級到 v0.4.0](#升級到-v040)）、存或換 GitHub PAT、確認健康、調整並行數、跑隔離的自我檢查、把 CI 退回 GitHub-hosted，或把整個共用池拿掉時看這份。出問題時看 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節)。加一個 repo 與拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；k3s、觀測元件與打包見 [`deploy.zh-TW.md`](deploy.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
+部署或升版共用池（包括[升級到 v0.4.0](#升級到-v040)與[主機的 k3s 變更之後](#主機的-k3s-變更之後)）、存或換 GitHub PAT、確認健康、調整並行數、跑隔離的自我檢查、把 CI 退回 GitHub-hosted，或把整個共用池拿掉時看這份。出問題時看 [`troubleshooting.zh-TW.md`](troubleshooting.zh-TW.md#從症狀找章節)。加一個 repo 與拿掉一個 repo 見 [`../getting-started/onboard-a-repository.zh-TW.md`](../getting-started/onboard-a-repository.zh-TW.md)；k3s、觀測元件與打包見 [`deploy.zh-TW.md`](deploy.zh-TW.md)；共用池怎麼運作見 [`../spec/ci-runner.zh-TW.md`](../spec/ci-runner.zh-TW.md)。
 
 共用池在 2026-12-18 於 `local`（Mac 上 OrbStack 的 arm64 機器）從頭部署過一次，驗到哪些見 [CI runner 的驗證狀態](../spec/ci-runner.zh-TW.md#驗證到哪裡)。目前還沒有正式主機。
 
@@ -64,6 +64,8 @@
 5. 照[確認健康](#確認健康)檢查。
 
 **listener 重建時，新的 job 會在 GitHub 排隊一段時間。** Deployment 用 `Recreate`：舊的 listener 先收到 SIGTERM、關掉 session，新的再起來。到新的 listener 對每個 scale set 印出一筆 `reconciled` 之前，新的 job 都留在 GitHub 排隊（要多久沒量過）。已經在跑的 runner Pod 不受影響。
+
+**第一次在有 AppArmor 的主機上部署。** 挑一個沒有 job 在跑的時段。這次部署會先套用新的 admission 規則，再重建 listener，所以舊 listener 建的 Pod（它們沒設 AppArmor 設定檔）會被擋下並重試，直到新的 listener 跑起來。即使第 2 步通常會跳過，這次也要先跑 `make deploy-bundle`：listener 設定多了鍵 `appArmorProfile`，用舊的工具映像建的 listener 不認得它，會以 `parse config <path>: json: unknown field "appArmorProfile"` 失敗並 crash-loop。部署在主機上做什麼，見 [runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)。
 
 要連 k3s 與觀測元件一起部署時，改跑 `make deploy-site ENV=local`，見 [`deploy.zh-TW.md`](deploy.zh-TW.md#合併後重新部署)。
 
@@ -294,6 +296,37 @@ v0.4.0 拿掉了探測：原本對每個被服務的 repo 觸發 `ci-probe.yml` 
 
 沒有探測的 PAT 時 listener 照樣部署，對帳那一段印 `[SKIPPED]`，「Reconcile is not running」會一直響到給了 PAT 為止；舊的探測物件不管怎樣都會刪。排隊時間的面板與「Queue time exceeds SLO」改讀 `container="reconcile"`，所以升級前的資料（在 `container="probe"` 底下）不會再出現在 dashboard 上；Loki 會保留 720 小時。
 
+## 主機的 k3s 變更之後
+
+有 AppArmor 的主機上，runner Pod 用設定檔 `gh-self-runner-runner`，它是 containerd 預設設定檔的複本，只改了 signal 規則一處（[runner Pod 的 AppArmor 設定檔](../spec/ci-runner.zh-TW.md#runner-pod-的-apparmor-設定檔)）。k3s 換版本時，這份複本不會自己跟著 containerd 變。在每台有 AppArmor 的主機上，k3s 裝好或升級之後都要做這幾步，共用叢集由別人升級也一樣。沒有 AppArmor 的主機不用做。
+
+containerd 是在記憶體裡產生預設設定檔的，主機上沒有任何指令會印出它的規則。這個比對是拿 containerd 在那個版本的原始碼，跟設定檔比。
+
+1. 確認主機有 AppArmor。兩個指令都要印出各自那一行：
+
+   ```bash
+   tr ',' '\n' < /sys/kernel/security/lsm | grep -x apparmor
+   test -e /sys/kernel/security/apparmor/profiles && echo profiles-present
+   ```
+
+   它們印出 `apparmor` 與 `profiles-present`。第一個指令沒有輸出，代表主機沒有 AppArmor，步驟到這裡結束。
+2. 找出主機上 k3s 跑的 containerd 版本：
+
+   ```bash
+   sudo k3s ctr version
+   ```
+
+   讀 `Server` 底下的 `Version` 那一行，那才是 containerd 的版本；`Client` 底下的不是。
+3. 在 GitHub 上打開那個版本的 containerd AppArmor 樣板。containerd 的 tag 前面有 `v`，版本 `2.0.0` 的 tag 是 `v2.0.0`：
+
+   `https://github.com/containerd/containerd/blob/<tag>/contrib/apparmor/template.go`
+
+   規則就是樣板裡的設定檔文字；規則外面的 Go 程式碼不算規則。
+4. 拿這個 repo 的 `roles/github_runner/files/gh-self-runner-runner.apparmor` 跟它比。樣板的佔位符換成這個設定檔的名稱（`{{.Name}}`）與 `abi <abi/3.0>,`。本 repo 只改 signal 規則：樣板裡五條 `signal ... peer=...` 換成一條 `signal (send,receive),`。其他每一條規則，包括 `ptrace (trace,tracedby,read,readby) peer=gh-self-runner-runner,`，都要一樣。
+   - 一樣就到第 5 步。
+   - 有規則被加、被刪或被改，就開一個 PR 更新檔案，兩行改動要留著。PR 合併後，在 Mac 上跑 `make deploy-runner ENV=<環境>` 載入新設定檔，再到第 5 步。
+5. 重跑[隔離的自我檢查](#跑隔離的自我檢查)，結果必須是 `0 failed`。如果第 4 步改了設定檔，要在部署之後才跑，這樣跑的才是新的設定檔。
+
 ## 換 PAT
 
 第一次存、PAT 快到期，或懷疑外洩時做。每種情況步驟都一樣。
@@ -484,7 +517,7 @@ listener 起不來、session 開不了、PAT 失效、runner Pod 一直建不起
 
 之後要再裝，從[部署或重新部署](#部署或重新部署)開始，要 listener 的 PAT；listener 啟動時找不到 scale set 會自己建。
 
-主機上有舊版留下的 AppArmor 設定檔 `/etc/apparmor.d/ci-runner` 時，移除會一起刪掉（核心裡載入過就先卸載）。要連 k3s 與觀測元件一起拿掉見 [`deploy.zh-TW.md`](deploy.zh-TW.md#移除)。
+移除時也會卸載並刪掉 AppArmor 設定檔 `/etc/apparmor.d/gh-self-runner-runner`；舊版留在主機上的 `/etc/apparmor.d/ci-runner` 也會刪掉。每個設定檔在核心有 AppArmor 且已載入時先卸載，沒有 AppArmor 的主機就跳過卸載。要連 k3s 與觀測元件一起拿掉見 [`deploy.zh-TW.md`](deploy.zh-TW.md#移除)。
 
 ## 指令速查
 
