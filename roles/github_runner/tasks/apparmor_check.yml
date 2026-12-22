@@ -56,4 +56,4 @@
 - name: Find out whether the runner profile is loaded
   ansible.builtin.set_fact:
     github_runner_apparmor_loaded: >-
-      {{ github_runner_apparmor_profiles_read.stdout | default('') is search('^gh-self-runner-runner \\(', multiline=True) }}
+      {{ github_runner_apparmor_profiles_read.stdout | default('') is search('^gh-self-runner-runner [(]', multiline=True) }}

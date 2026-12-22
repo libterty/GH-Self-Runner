@@ -89,7 +89,7 @@
   when:
     - item.stat.exists
     - github_runner_apparmor_kernel.stat.exists
-    - github_runner_apparmor_listing.stdout is search('^' ~ item.item ~ ' \\(', multiline=True)
+    - github_runner_apparmor_listing.stdout is search('^' ~ item.item ~ ' [(]', multiline=True)
 
 - name: Delete the AppArmor profile files of the pool
   ansible.builtin.file:

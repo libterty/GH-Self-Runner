@@ -467,3 +467,22 @@ def test_the_old_profile_file_is_gone_and_the_new_one_is_applied_only_by_apparmo
         if "ansible.builtin.copy" in t and "apparmor" in str(t["ansible.builtin.copy"])
     ]
     assert copies == [("apparmor_apply.yml", "Install the runner AppArmor profile")]
+
+
+def test_no_regex_in_the_role_relies_on_a_backslash() -> None:
+    """A backslash in a Jinja regex is not reliable across ansible-core's templating.
+
+    With ansible-core 2.22, `is search('^gh-self-runner-runner \\(')` in a set_fact
+    template reached `re` as `^gh-self-runner-runner (` and failed every deploy
+    (measured on 2026-12-22, before anything changed). Use a character class such
+    as `[(]` instead of an escape.
+    """
+    tasks = TASKS.glob("*.yml")
+    offenders = [
+        f"{path.name}:{number}"
+        for path in tasks
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if re.search(r"\b(search|match|regex_search|regex_replace|regex_findall)\(", line)
+        and "\\" in line
+    ]
+    assert offenders == []
